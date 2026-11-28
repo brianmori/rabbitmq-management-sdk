@@ -65,6 +65,10 @@ typecheck:
 audit:
     uv run pip-audit
 
+# Bump the package version and refresh uv.lock
+prepare-release bump:
+    uv version --bump {{quote(bump)}} --no-sync
+
 # Build the library for distribution
 build:
     uv build

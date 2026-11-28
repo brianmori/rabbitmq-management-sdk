@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-28
+
 ### Added
 
 - List configured dynamic shovels in the client's virtual host with
@@ -19,9 +21,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   after routing contract outcomes.
 - `ClusterAuditor.trace_topology()` follows captured edges upstream or
   downstream from a resource and reports path ends and depth cutoffs.
+- Delete queues conditionally with `QueueDeleteOptions`, requiring an empty
+  queue, no consumers, or both.
 - List streams across virtual-host queue pages and update age and byte
   retention through a dedicated regular policy. See the
   [management HTTP example](docs/stream-lifecycle.md).
+- Audit stream age and byte retention with `ClusterAuditor.stream_retention()`
+  and inspect captured segment-size settings.
 
 ### Changed
 
@@ -275,7 +281,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   broker-version detection, Basic-Auth and mTLS support, an exponential-backoff
   retry transport, and a `RabbitMQError` exception hierarchy.
 
-[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.3.0...v0.4.0
