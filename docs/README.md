@@ -28,7 +28,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 - [List configured dynamic shovels by virtual host](../README.md#shovels).
 - [Configure quorum queues on RabbitMQ 4.3](quorum-queue-configuration.md).
 - [Inspect queue limits](queue-limits.md) and [classify stream retention](queue-limits.md#classify-stream-retention).
-- [Inventory captured vhost permissions and limits](vhost-permissions.md).
+- [Inventory captured vhost permissions and limits](vhost-permissions.md) and [look up a principal across vhosts](vhost-permissions.md#look-up-a-principal-across-vhosts).
 - [Find resources that selected a policy](policy-inventory.md).
 - [Review binding durability and RabbitMQ 4.3 declaration compatibility](declaration-compatibility.md).
 

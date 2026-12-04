@@ -16,6 +16,7 @@ from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.exceptions import TopologyValidationError
+from rabbitmq_management_sdk.topology.principal_permissions import CapturedUser
 from rabbitmq_management_sdk.topology.vhost_permissions import VhostPermissionsInventory
 
 if TYPE_CHECKING:
@@ -1010,6 +1011,8 @@ class ClusterTopology:
 
     ``vhost_permissions`` retains projected permission declarations and
     vhost count limits. It defaults to an inventory without captured evidence.
+    ``captured_users`` retains names and management tags. It is None when
+    the users section was omitted.
     ``policy_inventory`` retains declaration headers and selection evidence
     without resource observations or policy definition payloads.
 
@@ -1027,6 +1030,7 @@ class ClusterTopology:
     vhosts: frozenset[VirtualHostMetadata] = frozenset()
     vhost_permissions: VhostPermissionsInventory = field(default_factory=VhostPermissionsInventory)
     policy_inventory: PolicyInventory = field(default_factory=PolicyInventory)
+    captured_users: tuple[CapturedUser, ...] | None = None
     _nodes: frozenset[TopologyNode] = field(init=False, repr=False, compare=False, hash=False)
     _all_node_ids: frozenset[NodeId] = field(init=False, repr=False, compare=False, hash=False)
     _nodes_by_id: Mapping[NodeId, TopologyNode] = field(init=False, repr=False, compare=False, hash=False)
@@ -1038,6 +1042,12 @@ class ClusterTopology:
         _require_optional_instance(self.cluster_label, str, "ClusterTopology.cluster_label")
         _require_instance(self.vhost_permissions, VhostPermissionsInventory, "ClusterTopology.vhost_permissions")
         _require_instance(self.policy_inventory, PolicyInventory, "ClusterTopology.policy_inventory")
+        if self.captured_users is not None:
+            if not isinstance(self.captured_users, tuple) or any(
+                not isinstance(user, CapturedUser) for user in self.captured_users
+            ):
+                raise TopologyValidationError("ClusterTopology.captured_users must be a tuple of CapturedUser or None")
+            object.__setattr__(self, "captured_users", tuple(sorted(self.captured_users)))
         if any(row.declaration.id.cluster_id != self.cluster_id for row in self.policy_inventory.policies) or any(
             row.resource.cluster_id != self.cluster_id for row in self.policy_inventory.selections
         ):
@@ -1097,6 +1107,7 @@ class ClusterTopology:
             frozenset[VirtualHostMetadata],
             VhostPermissionsInventory,
             PolicyInventory,
+            tuple[CapturedUser, ...] | None,
         ],
     ]:
         """Serialize canonical graph data and rebuild derived caches on load."""
@@ -1113,6 +1124,7 @@ class ClusterTopology:
                 self.vhosts,
                 self.vhost_permissions,
                 self.policy_inventory,
+                self.captured_users,
             ),
         )
 

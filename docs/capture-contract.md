@@ -128,7 +128,7 @@ for broker backup and restore.
 
 | Input | Required shape and scope | What it establishes |
 | --- | --- | --- |
-| Definitions | Cluster-wide `ClusterDefinitionsResponse` / `admin.export_definitions()` | Declarations, routing configuration, policies and runtime parameters, ordinary and topic permissions, vhost count caps, available version and cluster metadata |
+| Definitions | Cluster-wide `ClusterDefinitionsResponse` / `admin.export_definitions()` | Declarations, routing configuration, policies and runtime parameters, user names and management tags, ordinary and topic permissions, vhost count caps, available version and cluster metadata |
 | Queue observations | Complete queue array, with every page collected | Observed types and exclusivity, regular/operator policy selection, effective policy definition, and available quorum members, leader, and online members |
 | Exchange observations | Complete exchange array from the same broker/window | Selected policies when reported and referenced exchanges omitted from definitions |
 | Local host mapping | Caller-supplied `in_cluster_amqp_hosts` | Which hosted shovel endpoint candidates belong to this cluster |
@@ -208,6 +208,9 @@ See [queue limits and retention](queue-limits.md#read-capture-evidence) for
 the field presence and effective policy evidence used by the limits audit.
 See the [vhost permissions and limits inventory](vhost-permissions.md) for
 cluster definitions evidence for vhost-level queue and connection caps.
+The [principal lookup](vhost-permissions.md#look-up-a-principal-across-vhosts)
+uses tags and grants from the existing bundle and tracks presence for each
+of the three sections independently.
 See [reverse policy lookup](policy-inventory.md) for resource-level selection
 evidence and the limits of standard exchange observations.
 

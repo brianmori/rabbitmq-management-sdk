@@ -33,6 +33,21 @@ class VhostPermission:
         ):
             raise TopologyValidationError("VhostPermission fields must be strings")
 
+    @property
+    def configure_is_wildcard(self) -> bool:
+        """Return whether the configure pattern is literally ``.*``."""
+        return self.configure_pattern == ".*"
+
+    @property
+    def write_is_wildcard(self) -> bool:
+        """Return whether the write pattern is literally ``.*``."""
+        return self.write_pattern == ".*"
+
+    @property
+    def read_is_wildcard(self) -> bool:
+        """Return whether the read pattern is literally ``.*``."""
+        return self.read_pattern == ".*"
+
 
 @dataclass(frozen=True, slots=True, order=True)
 class VhostTopicPermission:
@@ -49,6 +64,16 @@ class VhostTopicPermission:
             isinstance(value, str) for value in (self.principal, self.exchange, self.write_pattern, self.read_pattern)
         ):
             raise TopologyValidationError("VhostTopicPermission fields must be strings")
+
+    @property
+    def write_is_wildcard(self) -> bool:
+        """Return whether the write pattern is literally ``.*``."""
+        return self.write_pattern == ".*"
+
+    @property
+    def read_is_wildcard(self) -> bool:
+        """Return whether the read pattern is literally ``.*``."""
+        return self.read_pattern == ".*"
 
 
 class VhostLimitStatus(StrEnum):

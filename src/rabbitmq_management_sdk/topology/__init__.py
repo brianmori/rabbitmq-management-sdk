@@ -85,6 +85,11 @@ from rabbitmq_management_sdk.topology.ordering import (
     edge_sort_key,
     node_sort_key,
 )
+from rabbitmq_management_sdk.topology.principal_permissions import (
+    CapturedUser,
+    PrincipalPermissions,
+    PrincipalPermissionsInventory,
+)
 from rabbitmq_management_sdk.topology.queue_inventory import QueueTypeGroup, QueueTypeInventory, VhostQueueInventory
 from rabbitmq_management_sdk.topology.queue_limits import QueueLimits, StreamRetention, StreamRetentionStatus
 from rabbitmq_management_sdk.topology.quorum import QuorumConfigurationIssue, QuorumQueueConfiguration
@@ -122,6 +127,7 @@ __all__ = [
     "BindingDurability",
     "BindingDurabilityKind",
     "CaptureComparison",
+    "CapturedUser",
     "ClusterTopology",
     "ComparisonEvidence",
     "ComparisonGap",
@@ -161,6 +167,8 @@ __all__ = [
     "PolicySelectionChange",
     "PolicySelectionComparison",
     "PolicySelectionStatus",
+    "PrincipalPermissions",
+    "PrincipalPermissionsInventory",
     "QueueDeclarationCompatibility",
     "QueueDeclarationStatus",
     "QueueLimits",
