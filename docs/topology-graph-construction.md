@@ -431,10 +431,11 @@ literal where the protocol defines it that way. See
 Nonempty binding argument maps are stored as sorted JSON text, including any
 explicitly supplied `null` values. `TopologyEdge.arguments` is `None` for both
 omitted and empty maps. `TopologyEdge.arguments_captured` records whether the
-map was supplied and survives capture replay and trusted graph transfer. Edge
-identity uses endpoints, kind, routing key, and normalized arguments. When
-duplicate rows normalize to the same edge, an explicitly supplied map retains
-its evidence regardless of row order. The [topic binding audit](exchange-routing-coverage.md#find-redundant-literal-topic-bindings)
+map was supplied and survives capture replay and trusted graph transfer. Graph
+equality and hashing include this evidence. Edge identity uses endpoints,
+kind, routing key, and normalized arguments. When duplicate rows normalize to
+the same edge, an explicitly supplied map retains its evidence regardless of
+row order. The [topic binding audit](exchange-routing-coverage.md#find-redundant-literal-topic-bindings)
 uses both fields to require explicit empty maps.
 
 Only binding edges may carry `arguments`. Alternate-exchange edges cannot

@@ -120,6 +120,7 @@ def test_graph_transfer_preserves_evidence_and_distinguishes_empty_and_missing_k
     )
     assert uncaptured == auditor.topology.edges
     topology = replace(auditor.topology, edges=uncaptured)
+    assert topology != auditor.topology
     assert ClusterAuditor.from_topology(topology).redundant_topic_bindings() == ()
 
 

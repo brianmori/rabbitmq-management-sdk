@@ -171,7 +171,7 @@ the same cluster and vhost:
 | Direct | Exact equality against a known dead-letter routing key. |
 | Topic | Dot-separated words: `*` matches one, `#` matches zero or more. A binding consisting solely of `#` words accepts any original routing key. |
 | Fanout | Every binding matches, independently of routing keys. |
-| Headers | Nonempty header predicates are unknown. Empty predicates match for `all`/`all-with-x` and do not match for `any`/`any-with-x`. Ordinary modes ignore `x-*` arguments. |
+| Headers | Omitted argument maps yield `incomplete_binding`. Captured maps with required headers leave matching unknown. Empty predicates match for `all`/`all-with-x`. For `any`/`any-with-x` an empty predicate matches nothing. Ordinary modes ignore `x-*` arguments. |
 | Default exchange as DLX (`""`) | A known key names a queue directly; implicit bindings need not appear in definitions. |
 | Other types or unsupported contexts | Explicit `unsupported_routing_semantics` uncertainty. |
 

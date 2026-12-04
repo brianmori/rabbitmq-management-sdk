@@ -175,7 +175,7 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | A matching vhost limit runtime parameter has `value: []` | Both caps are explicitly empty in that parameter. A missing `parameters` section does not establish this. A supplied embedded vhost limit object can provide fallback evidence. |
 | A recognized argument-map key is omitted | No value for that key was captured. Policy/default resolution may still be needed. |
 | An exchange's entire argument map is omitted | A matching observation can supply the map. If both maps are unavailable, the capture cannot rule out a direct alternate. An explicit `arguments: {}` captures a map with no direct alternate. |
-| A binding's argument map is omitted | Only an explicit `arguments: {}` provides empty-map evidence for the [topic binding audit](exchange-routing-coverage.md#find-redundant-literal-topic-bindings). |
+| A binding's argument map is omitted | Headers matching remains unresolved. The [topic binding audit](exchange-routing-coverage.md#find-redundant-literal-topic-bindings) requires an explicit `arguments: {}`. |
 | An argument-map key is explicitly `null` | Preserve the null. Quorum configuration records it as uncertain evidence rather than silently substituting a default. |
 | Observed `policy` or `operator_policy` is explicitly `null` | An explicit null records no selection for that policy kind. An omitted selector can leave quorum, policy inventory, dead-letter, and alternate-exchange evidence uncertain. |
 | The `policies` section is omitted | The capture can leave a policy-derived DLX or alternate exchange unknown when direct settings and observations do not settle the route. An explicit `policies: []` records an empty list. |

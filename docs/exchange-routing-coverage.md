@@ -171,9 +171,11 @@ exchange used as the origin routes a known key to the same-named queue without
 requiring an exported binding. See RabbitMQ's
 [exchange routing documentation](https://www.rabbitmq.com/docs/4.2/exchanges).
 
-No message-header input is accepted in this version. Nonempty header
-predicates remain undetermined. Empty predicates and the four `x-match` modes
-use the existing DLX semantics. Unsupported exchange types and nested default
+Headers matching uses captured binding arguments. An omitted map yields
+`incomplete_binding`, and a map with required headers yields
+`message_headers_not_captured`. An explicit `arguments: {}` matches through
+the default `all` mode. See the [DLX routing rules](dead-letter-coverage.md#routing-and-uncertainty)
+for the four `x-match` modes. Unsupported exchange types and nested default
 exchange targets remain explicit uncertainties.
 
 An alternate exchange is an optional fallback. At each exchange, the router

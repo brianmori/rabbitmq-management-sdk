@@ -240,17 +240,16 @@ def test_missing_headers_arguments_affect_only_the_publication_that_uses_them() 
     unknown = {field: value for field, value in known.items() if field != "arguments"}
     before = ClusterAuditor(_capture(exchanges=[direct, headers], bindings=[main, known]))
     after = ClusterAuditor(_capture(exchanges=[direct, headers], bindings=[main, unknown]))
-    worker_contract = _contract()
+    worker_contract = _contract(_CLUSTER)
     headers_contract = RoutingContract(
         "Header exchange reaches worker",
-        NodeId(_VHOST, "matching", NodeKind.EXCHANGE),
+        NodeId(_VHOST, "matching", NodeKind.EXCHANGE, _CLUSTER),
         "",
         worker_contract.conditions,
     )
 
-    headers_result, direct_result = before.compare(
-        after, routing_contracts=[headers_contract, worker_contract]
-    ).routing_contracts
+    contracts = [headers_contract, worker_contract]
+    headers_result, direct_result = before.compare(after, routing_contracts=contracts).routing_contracts
 
     assert headers_result.before.verdict is RoutingVerdict.SATISFIED
     assert headers_result.after.verdict is RoutingVerdict.UNDETERMINED
@@ -259,6 +258,13 @@ def test_missing_headers_arguments_affect_only_the_publication_that_uses_them() 
         RoutingIssue(NodeId(_VHOST, "matching", NodeKind.EXCHANGE, _CLUSTER), RoutingUncertainty.INCOMPLETE_BINDING),
     )
     assert direct_result.before == direct_result.after
+    for auditor, expected in (
+        (before, (headers_result.before.result, direct_result.before.result)),
+        (after, (headers_result.after.result, direct_result.after.result)),
+    ):
+        assert auditor.evaluate_routing_contracts(contracts) == expected
+        rebuilt = ClusterAuditor.from_topology(auditor.topology)
+        assert rebuilt.audit(routing_contracts=contracts).routing_contracts == expected
 
 
 def test_supplemented_exchange_is_not_a_declaration_removal() -> None:

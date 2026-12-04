@@ -1218,6 +1218,21 @@ class TestClusterTopology:
         assert captured.all_node_ids == topology.all_node_ids
         assert captured.edges == topology.edges
 
+    def test_binding_argument_evidence_affects_topology_equality(self) -> None:
+        exchange, queue = _exchange("v", "events"), _queue("v", "worker")
+        edge = TopologyEdge(exchange.id, queue.id, EdgeKind.BINDING, "key")
+        omitted = ClusterTopology(frozenset({exchange}), frozenset({queue}), frozenset(), frozenset({edge}))
+        captured = replace(omitted, edges=frozenset({replace(edge, arguments_captured=True)}))
+
+        assert omitted.edges == captured.edges
+        assert omitted != captured
+        restored = pickle.loads(pickle.dumps(captured))
+        assert restored == captured
+        assert hash(restored) == hash(captured)
+        cache = {omitted: "omitted", captured: "captured"}
+        assert cache[omitted] == "omitted"
+        assert cache[restored] == "captured"
+
     def test_rejects_conflicting_vhost_metadata(self) -> None:
         with pytest.raises(TopologyValidationError, match="conflicting virtual host metadata"):
             ClusterTopology(

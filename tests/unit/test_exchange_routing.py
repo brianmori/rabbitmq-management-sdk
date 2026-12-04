@@ -141,6 +141,19 @@ def test_nonempty_headers_remain_unknown_with_a_supplied_routing_key() -> None:
     assert result.issues[0].reason == RoutingUncertainty.MESSAGE_HEADERS_NOT_CAPTURED
 
 
+def test_omitted_headers_arguments_leave_exchange_coverage_undetermined() -> None:
+    captured = _auditor("headers")
+    data = captured.definitions.model_dump(by_alias=True, exclude_unset=True)
+    del data["bindings"][0]["arguments"]
+    omitted = ClusterAuditor(type(captured.definitions).model_validate(data))
+
+    assert _entry(captured, "accepted").status == RoutingStatus.DESTINATION_POSSIBLE
+    result = _entry(omitted, "accepted")
+    assert result.status == RoutingStatus.UNDETERMINED
+    assert result.destinations == ()
+    assert [issue.reason for issue in result.issues] == [RoutingUncertainty.INCOMPLETE_BINDING]
+
+
 def test_unsupported_plugin_semantics_remain_explicit() -> None:
     auditor = ClusterAuditor(_response(exchanges=[_exchange("plugin", "v", "x-plugin")]))
     (result,) = auditor.exchange_routing_coverage()

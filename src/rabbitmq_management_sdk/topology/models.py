@@ -1023,6 +1023,8 @@ class ClusterTopology:
     ``policy_inventory`` retains declaration headers and selection evidence
     without resource observations or policy definition payloads.
 
+    Binding argument capture evidence participates in graph equality and hashing.
+
     The typed node collections retain resource attributes. ``nodes``,
     ``all_node_ids``, and ``nodes_by_id`` provide cached unified graph views.
     """
@@ -1038,6 +1040,7 @@ class ClusterTopology:
     vhost_permissions: VhostPermissionsInventory = field(default_factory=VhostPermissionsInventory)
     policy_inventory: PolicyInventory = field(default_factory=PolicyInventory)
     captured_users: tuple[CapturedUser, ...] | None = None
+    _bindings_without_captured_arguments: frozenset[TopologyEdge] = field(init=False, repr=False)
     _nodes: frozenset[TopologyNode] = field(init=False, repr=False, compare=False, hash=False)
     _all_node_ids: frozenset[NodeId] = field(init=False, repr=False, compare=False, hash=False)
     _nodes_by_id: Mapping[NodeId, TopologyNode] = field(init=False, repr=False, compare=False, hash=False)
@@ -1095,6 +1098,11 @@ class ClusterTopology:
                 )
 
         nodes = frozenset(all_nodes)
+        object.__setattr__(
+            self,
+            "_bindings_without_captured_arguments",
+            frozenset(edge for edge in self.edges if edge.kind == EdgeKind.BINDING and not edge.arguments_captured),
+        )
         object.__setattr__(self, "_nodes", nodes)
         object.__setattr__(self, "_all_node_ids", frozenset(seen))
         object.__setattr__(self, "_nodes_by_id", MappingProxyType(dict(seen)))

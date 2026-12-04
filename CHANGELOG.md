@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and `principal_permissions_inventory()`. Review management tags and ordinary
   and topic grants across vhosts. [Principal lookup example](docs/vhost-permissions.md#look-up-a-principal-across-vhosts).
 
+### Fixed
+
+- Include binding argument capture evidence in topology equality and hashing.
+- Report routing uncertainty for headers bindings with omitted argument maps.
+
 ## [0.7.0] - 2026-11-28
 
 ### Added

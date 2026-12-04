@@ -256,6 +256,19 @@ def test_header_bindings_without_required_headers_are_decidable(arguments: dict[
     assert result.status == (Status.DESTINATION_POSSIBLE if expected else Status.NO_DESTINATION)
 
 
+def test_omitted_headers_arguments_leave_dlx_coverage_undetermined() -> None:
+    captured = _auditor("headers")
+    data = captured.definitions.model_dump(by_alias=True, exclude_unset=True)
+    del data["bindings"][0]["arguments"]
+    omitted = ClusterAuditor(ClusterDefinitionsResponse.model_validate(data))
+
+    assert _work(captured).status == Status.DESTINATION_POSSIBLE
+    result = _work(omitted)
+    assert result.status == Status.UNDETERMINED
+    assert result.destinations == ()
+    assert [issue.reason for issue in result.issues] == [Uncertainty.INCOMPLETE_BINDING]
+
+
 def test_with_x_modes_require_x_headers() -> None:
     result = _work(_auditor("headers", binding_arguments={"x-match": "all-with-x", "x-custom": "value"}))
     assert result.status == Status.UNDETERMINED
