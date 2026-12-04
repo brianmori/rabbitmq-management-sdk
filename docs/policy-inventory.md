@@ -1,10 +1,13 @@
-# Reverse policy selection lookup
+# Policy inventory and selection findings
 
 `ClusterAuditor.policy_lookup()` answers which captured queues or exchanges
 the broker reported as selecting a regular or operator policy. It works
 offline with RabbitMQ 4.2 and 4.3 captures. `policy_inventory()` and
 `audit().policy_inventory` expose the same declarations and the selection
 evidence for individual resources.
+`catch_all_policy_scopes()`, `potential_policy_priority_ties()`, and
+`policy_shadowing()` use that inventory and are also available as fields of
+`audit()`.
 
 ## Look up a declared policy
 
@@ -31,7 +34,7 @@ definitions = ClusterDefinitionsResponse.model_validate({
     "policies": [{
         "name": "retention",
         "vhost": vhost,
-        "pattern": r"^[abc]$",
+        "pattern": ".*",
         "apply-to": "queues",
         "priority": 10,
         "definition": {"message-ttl": 60000},
@@ -115,3 +118,125 @@ and capture window. Preserve field presence when saving them.
 trusted graph transfer. The inventory retains declaration headers and
 selection facts. Effective policy settings belong to the separate
 [quorum audit](quorum-queue-auditing.md) and [queue limits audit](queue-limits.md).
+
+## Review observed coverage of a catch-all policy
+
+`catch_all_policy_scopes()` recognizes the exact pattern text `.*`. Each
+`CatchAllPolicyScope` contains a `declaration` with its identity, kind, vhost,
+`apply_to` scope, and priority. Its `selected_resources` come from broker-reported
+names. `missing_selections` contains `not_captured` rows in the same vhost and
+policy kind for resources within the declaration's `apply_to` scope. An explicit
+null remains `no_selection` in the inventory. A policy with zero observed
+selections can still be in use.
+
+Continue the in-memory example above with the same `auditor`.
+
+```python
+(scope,) = auditor.catch_all_policy_scopes()
+print("Observed selections", [resource.name for resource in scope.selected_resources])
+print("Unavailable", [row.resource.name for row in scope.missing_selections])
+```
+
+```text
+Observed selections ['a']
+Unavailable ['c']
+```
+
+## Review potential priority ties
+
+`potential_policy_priority_ties()` returns each unordered pair as a
+`PotentialPolicyPriorityTie` with `first` and `second` declarations. The policies
+must share a cluster, vhost, policy kind, exact pattern text, and priority. Their
+`apply_to` scopes must overlap. For example, `all` overlaps `queues`, and
+`queues` overlaps `quorum_queues`. The `queues` and `exchanges` scopes are disjoint.
+Repeated identical headers contribute once. A conflicting set of headers for one
+policy identity leaves its declaration ambiguous.
+
+The comparison uses literal pattern equality and can find a pair with zero
+matching resources in the capture. Any actual selection still comes from the
+broker's named observation. The findings return immutable tuples in canonical
+order and leave operational severity to the caller.
+
+Run this example from the repository root with the SDK installed. It replays the
+saved RabbitMQ 4.2 capture. The two policies share the pattern `^orders\.q$`,
+the `queues` scope, and priority `10` in vhost `policy`.
+
+```python
+from pathlib import Path
+
+from rabbitmq_management_sdk import ClusterAuditor
+
+root = Path("tests/integration/rmq-4.2")
+auditor = ClusterAuditor.from_files(
+    root / "full-export-definitions.json",
+    queues_path=root / "queues-get-all-no-stats.json",
+    exchanges_path=root / "exchanges-get-all-no-stats.json",
+    in_cluster_amqp_hosts={"localhost"},
+)
+tie = next(row for row in auditor.potential_policy_priority_ties() if row.first.pattern == r"^orders\.q$")
+for declaration in (tie.first, tie.second):
+    coverage = auditor.policy_lookup(declaration.id)
+    assert coverage is not None
+    print(declaration.id.name, [resource.name for resource in coverage.selected_resources])
+```
+
+```text
+tie-dlx-a []
+tie-dlx-b ['orders.q']
+```
+
+## Review policy shadowing
+
+A priority-20 policy for `quorum_queues` can take precedence over a priority-10
+policy for `queues` with the same pattern. The lower-priority declaration can
+still apply to classic queues and streams. `policy_shadowing()` compares readable
+declarations with identical pattern text in the same cluster, vhost, and policy
+kind. It works from definitions alone, including when the capture has no matching
+resources. [RabbitMQ policy priorities](https://www.rabbitmq.com/docs/4.2/policies#policy-priorities).
+
+Each `PolicyShadowing` row contains the lower-priority `declaration` and every
+overlapping `higher_priority_policies` declaration. `covered_resource_types`
+combines their overlap with the lower-priority scope. `remaining_resource_types`
+lists the types left in that scope by this comparison. The supported types are
+`classic`, `exchange`, `quorum`, and `stream`. `fully_shadowed` is true when the
+combined coverage leaves no supported type in the lower-priority scope. For
+example, `queues` and `exchanges` can together cover an `all` declaration. Use
+`policy_lookup()` for actual broker-reported selections.
+
+Run this example with the SDK installed. It uses captured declaration headers
+and needs no queue or exchange observations.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
+    ClusterDefinitionsResponse,
+)
+
+definitions = ClusterDefinitionsResponse.model_validate({
+    "vhosts": [{"name": "/orders"}],
+    "policies": [
+        {
+            "name": name,
+            "vhost": "/orders",
+            "pattern": r"^orders\.",
+            "apply-to": scope,
+            "priority": priority,
+            "definition": {"max-length-bytes": 100000},
+        }
+        for name, scope, priority in (
+            ("baseline", "queues", 10),
+            ("quorum-first", "quorum_queues", 20),
+        )
+    ],
+})
+(finding,) = ClusterAuditor(definitions).policy_shadowing()
+print(finding.declaration.id.name, finding.fully_shadowed)
+print("Covered", finding.covered_resource_types)
+print("Remaining", finding.remaining_resource_types)
+```
+
+```text
+baseline False
+Covered ('quorum',)
+Remaining ('classic', 'stream')
+```

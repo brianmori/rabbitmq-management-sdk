@@ -85,6 +85,11 @@ from rabbitmq_management_sdk.topology.ordering import (
     edge_sort_key,
     node_sort_key,
 )
+from rabbitmq_management_sdk.topology.policy_inventory import (
+    CatchAllPolicyScope,
+    PolicyShadowing,
+    PotentialPolicyPriorityTie,
+)
 from rabbitmq_management_sdk.topology.principal_permissions import (
     CapturedUser,
     PrincipalPermissions,
@@ -129,6 +134,7 @@ __all__ = [
     "BindingDurabilityKind",
     "CaptureComparison",
     "CapturedUser",
+    "CatchAllPolicyScope",
     "ClusterTopology",
     "ComparisonEvidence",
     "ComparisonGap",
@@ -168,6 +174,8 @@ __all__ = [
     "PolicySelectionChange",
     "PolicySelectionComparison",
     "PolicySelectionStatus",
+    "PolicyShadowing",
+    "PotentialPolicyPriorityTie",
     "PrincipalPermissions",
     "PrincipalPermissionsInventory",
     "QueueDeclarationCompatibility",

@@ -30,7 +30,10 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 - [Configure quorum queues on RabbitMQ 4.3](quorum-queue-configuration.md).
 - [Inspect queue limits](queue-limits.md) and [classify stream retention](queue-limits.md#classify-stream-retention).
 - [Inventory captured vhost permissions and limits](vhost-permissions.md) and [look up a principal across vhosts](vhost-permissions.md#look-up-a-principal-across-vhosts).
-- [Find resources that selected a policy](policy-inventory.md).
+- [Find resources that selected a policy](policy-inventory.md), review
+  [catch-all coverage](policy-inventory.md#review-observed-coverage-of-a-catch-all-policy),
+  and inspect [potential priority ties](policy-inventory.md#review-potential-priority-ties)
+  and [policy shadowing](policy-inventory.md#review-policy-shadowing).
 - [Review binding durability and RabbitMQ 4.3 declaration compatibility](declaration-compatibility.md).
 
 ## Capture and implementation reference

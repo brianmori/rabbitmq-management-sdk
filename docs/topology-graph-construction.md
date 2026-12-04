@@ -191,7 +191,7 @@ hosts are namespaces, so retaining them does not add routing nodes or edges.
 
 | Input | Topology facts it supplies |
 | --- | --- |
-| `ClusterDefinitionsResponse` | Declared queues and exchanges, bindings and presence of their argument maps, regular policies, runtime operator-policy parameters for quorum settings, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
+| `ClusterDefinitionsResponse` | Declared queues and exchanges, bindings and presence of their argument maps, regular and operator policy declarations, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
 | `QueueResponse` records | Selected regular/operator policy names and effective policy definitions, direct dead-letter arguments when the definition argument map is omitted, queue-type consistency, observed exclusivity, and available quorum members, leader, and online members for declared queues |
 | `ExchangeResponse` records | Selected policy names when supplied, omitted alternate-exchange arguments, and attributes for referenced broker-created exchanges omitted by definitions exports |
 | `in_cluster_amqp_hosts` | Evidence that hosted AMQP shovel endpoints belong to this cluster |
@@ -216,9 +216,12 @@ after direct construction, capture replay, and trusted graph transfer.
 
 `ClusterTopology.policy_inventory` retains declaration headers and explicit
 selection evidence, including the distinction between omitted and null
-observation fields. The existing routing selection adapter continues to
-resolve DLX and alternate routes separately. See the
-[policy lookup evidence](policy-inventory.md#interpret-the-inventory).
+observation fields. It retains the types of observation-only queues so a
+queue-type scope can identify those with missing selection evidence after graph
+transfer. The inventory supplies the inputs for
+[catch-all coverage](policy-inventory.md#review-observed-coverage-of-a-catch-all-policy),
+[potential priority ties](policy-inventory.md#review-potential-priority-ties), and
+[policy shadowing](policy-inventory.md#review-policy-shadowing).
 
 Queue and exchange snapshots are an optional all-or-nothing pair at the public
 facade. They must be complete lists from the same broker and capture window.

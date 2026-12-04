@@ -37,7 +37,12 @@ from rabbitmq_management_sdk.topology.fanout import fanout_exchange_bindings
 from rabbitmq_management_sdk.topology.models import ClusterTopology, NodeId, PolicyId, PolicyInventory
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key
 from rabbitmq_management_sdk.topology.parser import parse_cluster_topology
-from rabbitmq_management_sdk.topology.policy_inventory import policy_inventory
+from rabbitmq_management_sdk.topology.policy_inventory import (
+    catch_all_policy_scopes,
+    policy_inventory,
+    policy_shadowing,
+    potential_policy_priority_ties,
+)
 from rabbitmq_management_sdk.topology.principal_permissions import (
     PrincipalPermissionsInventory,
     build_principal_permissions_inventory,
@@ -81,6 +86,11 @@ if TYPE_CHECKING:
         QueueNode,
         ShovelNode,
         TopologyEdge,
+    )
+    from rabbitmq_management_sdk.topology.policy_inventory import (
+        CatchAllPolicyScope,
+        PolicyShadowing,
+        PotentialPolicyPriorityTie,
     )
     from rabbitmq_management_sdk.topology.principal_permissions import PrincipalPermissions
     from rabbitmq_management_sdk.topology.queue_limits import QueueLimits, StreamRetention
@@ -131,6 +141,9 @@ class TopologyAuditReport:
         default_factory=PrincipalPermissionsInventory
     )
     redundant_topic_bindings: tuple[RedundantTopicBinding, ...] = ()
+    catch_all_policy_scopes: tuple[CatchAllPolicyScope, ...] = ()
+    potential_policy_priority_ties: tuple[PotentialPolicyPriorityTie, ...] = ()
+    policy_shadowing: tuple[PolicyShadowing, ...] = ()
 
 
 class ClusterAuditor:
@@ -563,6 +576,18 @@ class ClusterAuditor:
             raise TopologyAnalysisError(f"policy must be PolicyId, got {type(policy).__name__}")
         return self.policy_inventory().by_policy.get(policy)
 
+    def catch_all_policy_scopes(self) -> tuple[CatchAllPolicyScope, ...]:
+        """Return literal catch-all declarations with named selections and evidence gaps."""
+        return catch_all_policy_scopes(self._topology)
+
+    def potential_policy_priority_ties(self) -> tuple[PotentialPolicyPriorityTie, ...]:
+        """Return pairs of equal-priority policies with identical patterns and overlapping scopes."""
+        return potential_policy_priority_ties(self._topology)
+
+    def policy_shadowing(self) -> tuple[PolicyShadowing, ...]:
+        """Return policies whose scopes are partly or fully covered by higher priorities."""
+        return policy_shadowing(self._topology)
+
     def binding_durability(self) -> tuple[BindingDurability, ...]:
         """Return endpoint durability and classification for every captured binding."""
         return binding_durability(self._topology)
@@ -700,4 +725,7 @@ class ClusterAuditor:
             stream_retention=self.stream_retention(),
             principal_permissions_inventory=self.principal_permissions_inventory(),
             redundant_topic_bindings=self.redundant_topic_bindings(),
+            catch_all_policy_scopes=self.catch_all_policy_scopes(),
+            potential_policy_priority_ties=self.potential_policy_priority_ties(),
+            policy_shadowing=self.policy_shadowing(),
         )

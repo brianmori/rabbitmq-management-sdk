@@ -15,6 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Find literal topic bindings covered by a wildcard binding on the same exchange
   and destination with `ClusterAuditor.redundant_topic_bindings()` and the aggregate
   audit. [Topic binding guide](docs/exchange-routing-coverage.md#find-redundant-literal-topic-bindings).
+- Audit captured policies with `ClusterAuditor` and its aggregate report.
+  `catch_all_policy_scopes()` shows broker-observed coverage and unavailable
+  selection evidence for literal `.*` patterns. `potential_policy_priority_ties()`
+  finds equal-priority declarations with identical patterns and overlapping
+  scopes. `policy_shadowing()` shows the resource types covered by higher-priority
+  policies with identical patterns. See the [policy audit guide](docs/policy-inventory.md).
 
 ### Fixed
 
