@@ -939,6 +939,22 @@ class TestTopologyEdge:
         assert edge_a != edge_b
         assert len({edge_a, edge_b}) == 2
 
+    def test_argument_capture_evidence_does_not_change_binding_identity(self) -> None:
+        source = NodeId("v", "ex", NodeKind.EXCHANGE)
+        target = NodeId("v", "q", NodeKind.QUEUE)
+        unknown = TopologyEdge(source, target, EdgeKind.BINDING, "key")
+        captured = TopologyEdge(source, target, EdgeKind.BINDING, "key", arguments_captured=True)
+
+        assert not unknown.arguments_captured
+        assert captured.arguments_captured
+        assert unknown == captured
+        assert hash(unknown) == hash(captured)
+
+    def test_argument_capture_evidence_requires_a_binding(self) -> None:
+        exchange = NodeId("v", "ex", NodeKind.EXCHANGE)
+        with pytest.raises(TopologyValidationError, match="arguments_captured is only valid for binding edges"):
+            TopologyEdge(exchange, exchange, EdgeKind.ALTERNATE_EXCHANGE, arguments_captured=True)
+
     def test_hashable(self) -> None:
         edge = TopologyEdge(
             source=NodeId(vhost="v", name="a", kind=NodeKind.EXCHANGE),

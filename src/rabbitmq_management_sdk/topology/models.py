@@ -910,8 +910,11 @@ class TopologyEdge:
             runtime messages have no routing key. An empty string remains a
             distinct, meaningful RabbitMQ routing key.
         arguments: Canonical, key-sorted JSON for binding arguments. It is
-            ``None`` for a binding with no supplied arguments and for every
-            other edge kind. Explicit JSON ``null`` values are preserved.
+            ``None`` for omitted or empty binding maps and for other edge
+            kinds. Explicit JSON ``null`` values within a map are preserved.
+        arguments_captured: Whether the binding argument map was supplied,
+            including an explicit empty object. Edge identity uses the source,
+            target, kind, routing key, and normalized arguments.
     """
 
     source: NodeId
@@ -919,6 +922,7 @@ class TopologyEdge:
     kind: EdgeKind
     routing_key: str | None = None
     arguments: str | None = None
+    arguments_captured: bool = field(default=False, compare=False, kw_only=True)
 
     def __post_init__(self) -> None:
         """Validate endpoint kinds and edge-specific optional fields."""
@@ -927,6 +931,7 @@ class TopologyEdge:
         _require_instance(self.kind, EdgeKind, "TopologyEdge.kind")
         _require_optional_instance(self.routing_key, str, "TopologyEdge.routing_key")
         _require_optional_instance(self.arguments, str, "TopologyEdge.arguments")
+        _require_instance(self.arguments_captured, bool, "TopologyEdge.arguments_captured")
 
         source_kind, target_kind = self.source.kind, self.target.kind
         valid_kinds_by_edge = {
@@ -955,6 +960,8 @@ class TopologyEdge:
             )
         if self.kind != EdgeKind.BINDING and self.arguments is not None:
             raise TopologyValidationError("TopologyEdge.arguments is only valid for binding edges")
+        if self.kind != EdgeKind.BINDING and self.arguments_captured:
+            raise TopologyValidationError("TopologyEdge.arguments_captured is only valid for binding edges")
         if self.kind == EdgeKind.ALTERNATE_EXCHANGE and self.routing_key is not None:
             raise TopologyValidationError("TopologyEdge.routing_key must be None for alternate-exchange edges")
         if (

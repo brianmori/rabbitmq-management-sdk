@@ -164,6 +164,55 @@ def test_collect_multiple_pages_and_replay_existing_audit(tmp_path: Path, monkey
     assert comparison.policy_selections.changed == ()
 
 
+def test_topic_binding_redundancy_survives_capture_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    vhost = "/"
+    exchange = _exchange("events", vhost, type_="topic")
+    queue = _queue("worker", vhost)
+    omitted = _binding("events", "worker", "orders.cancelled", vhost=vhost)
+    del omitted["arguments"]
+    definitions = {
+        "global_parameters": [{"name": "internal_cluster_id", "value": "cluster"}],
+        "vhosts": [_vhost(vhost)],
+        "queues": [queue],
+        "exchanges": [exchange],
+        "bindings": [
+            _binding("events", "worker", "orders.#", vhost=vhost),
+            _binding("events", "worker", "orders.created", vhost=vhost),
+            _binding("events", "worker", "orders.updated", vhost=vhost, arguments={"custom": None}),
+            omitted,
+        ],
+    }
+    observations = {
+        "/api/queues": [
+            _observed_queue("worker", vhost, type="classic", arguments={"x-queue-type": "classic"}).model_dump(
+                mode="json", by_alias=True, exclude_unset=True
+            )
+        ],
+        "/api/exchanges": [dict(exchange, policy=None, operator_policy=None)],
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.path
+        if path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        return httpx2.Response(200, json=_page(request, observations[path]))
+
+    with _client(monkeypatch, handler) as client:
+        capture = client.collect_audit_capture()
+    path = tmp_path / "capture.json"
+    capture.save(path)
+    loaded = AuditCapture.load(path)
+    replay = loaded.to_auditor()
+
+    (finding,) = replay.redundant_topic_bindings()
+    assert (finding.literal_binding.routing_key, finding.wildcard_binding.routing_key) == ("orders.created", "orders.#")
+    assert replay.audit().redundant_topic_bindings == capture.to_auditor().redundant_topic_bindings() == (finding,)
+    comparison = compare_captures(capture, loaded).bindings
+    assert comparison.added == comparison.removed == ()
+    gap = (ComparisonGap.BINDING_ARGUMENTS_UNAVAILABLE,)
+    assert comparison.evidence == ComparisonEvidence(before=gap, after=gap)
+
+
 def test_principal_lookup_orders_grants_and_survives_replay_and_graph_transfer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

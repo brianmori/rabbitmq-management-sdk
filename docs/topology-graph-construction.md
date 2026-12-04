@@ -191,7 +191,7 @@ hosts are namespaces, so retaining them does not add routing nodes or edges.
 
 | Input | Topology facts it supplies |
 | --- | --- |
-| `ClusterDefinitionsResponse` | Declared queues and exchanges, bindings, regular policies, runtime operator-policy parameters for quorum settings, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
+| `ClusterDefinitionsResponse` | Declared queues and exchanges, bindings and presence of their argument maps, regular policies, runtime operator-policy parameters for quorum settings, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
 | `QueueResponse` records | Selected regular/operator policy names and effective policy definitions, direct dead-letter arguments when the definition argument map is omitted, queue-type consistency, observed exclusivity, and available quorum members, leader, and online members for declared queues |
 | `ExchangeResponse` records | Selected policy names when supplied, omitted alternate-exchange arguments, and attributes for referenced broker-created exchanges omitted by definitions exports |
 | `in_cluster_amqp_hosts` | Evidence that hosted AMQP shovel endpoints belong to this cluster |
@@ -428,12 +428,14 @@ key, so the captured parameter yields `None`. An empty destination key remains
 literal where the protocol defines it that way. See
 [directional shovel resource evidence](#resource-evidence-and-edge-admission).
 
-Binding arguments are stored as canonical, sorted JSON text. A binding
-arguments dictionary cannot be placed directly in a hashable frozen edge, and
-discarding it would collapse different headers bindings into one value. The
-canonical string remains lossless and deterministic: fields absent from the
-wire payload stay absent, while explicitly supplied `null` values are
-preserved.
+Nonempty binding argument maps are stored as sorted JSON text, including any
+explicitly supplied `null` values. `TopologyEdge.arguments` is `None` for both
+omitted and empty maps. `TopologyEdge.arguments_captured` records whether the
+map was supplied and survives capture replay and trusted graph transfer. Edge
+identity uses endpoints, kind, routing key, and normalized arguments. When
+duplicate rows normalize to the same edge, an explicitly supplied map retains
+its evidence regardless of row order. The [topic binding audit](exchange-routing-coverage.md#find-redundant-literal-topic-bindings)
+uses both fields to require explicit empty maps.
 
 Only binding edges may carry `arguments`. Alternate-exchange edges cannot
 carry a configured routing key because the message retains its existing key.
