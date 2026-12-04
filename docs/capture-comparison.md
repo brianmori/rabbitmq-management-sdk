@@ -52,6 +52,83 @@ validated in-memory responses. `before_auditor.compare(after_auditor, ...)`
 is the same operation with the auditor as the baseline. Auditors and bundles
 can be mixed. The comparison reads the evidence already held by the inputs.
 
+## Review effective changes after a policy edit
+
+A queue can keep selecting `retention` while its effective message TTL drops
+from one hour to one minute. `effective_queue_settings.changed` identifies
+the affected queue and gives both resolved values with their available evidence.
+For example, an operator byte cap can keep a queue's effective size limit
+steady while its selected regular policy changes that limit. The effective
+comparison leaves out settings whose status and value stay the same.
+
+Run this example with the SDK installed. It builds two in-memory snapshots
+with a broker-reported selection of `retention` on each side.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
+
+
+def capture(ttl_ms: int) -> ClusterAuditor:
+    queue = {
+        "name": "orders.q",
+        "vhost": "/orders",
+        "durable": True,
+        "auto_delete": False,
+        "arguments": {"x-queue-type": "classic"},
+    }
+    definitions = ClusterDefinitionsResponse.model_validate({
+        "rabbitmq_version": "4.3.8",
+        "global_parameters": [{"name": "internal_cluster_id", "value": "orders-broker"}],
+        "vhosts": [{"name": "/orders"}],
+        "queues": [queue],
+        "policies": [{
+            "name": "retention",
+            "vhost": "/orders",
+            "pattern": r"^orders\.",
+            "apply-to": "queues",
+            "priority": 10,
+            "definition": {"message-ttl": ttl_ms},
+        }],
+        "parameters": [],
+    })
+    observation = QueueResponse.model_validate({
+        **queue,
+        "type": "classic",
+        "state": "running",
+        "node": "rabbit@captured",
+        "policy": "retention",
+        "operator_policy": None,
+    })
+    return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+
+comparison = capture(3_600_000).compare(capture(60_000))
+for row in comparison.effective_queue_settings.changed:
+    print(row.queue.name, row.setting, row.before.value, "->", row.after.value)
+```
+
+```text
+orders.q message_ttl_ms 3600000 -> 60000
+```
+
+`QueueSettingChange` rows cover queues in both topologies within the shared
+vhost scope. Settings include queue length and byte limits, overflow, message
+TTL, queue expiry, stream age and byte retention, and the configured dead-letter
+exchange. Values reuse the queue resolvers and the normalized dead-letter
+configuration. The default exchange is represented by the empty string.
+Routing contracts cover queue destinations reached through exchanges. Use the
+declaration and selection comparisons to investigate the source of a change,
+which can include a policy edit, a queue argument, or a broker version change.
+[Queue setting resolution](queue-limits.md#how-effective-settings-are-resolved).
+
+Read `effective_queue_settings.unavailable` when either value is unknown or
+opaque. An `unset` value records established absence, and `not_applicable`
+records a setting outside that queue type's supported features. `changed` and
+`unavailable` are ordered by queue identity and setting name. Queue additions
+and removals remain in the `queues` declaration comparison.
+
 ## Read the comparison
 
 | Result field | Evidence and order |
@@ -59,6 +136,7 @@ can be mixed. The comparison reads the evidence already held by the inputs.
 | `vhosts`, `queues`, `exchanges`, `shovels`, `regular_policies`, `operator_policies` | Added and removed identities from captured definitions. The `attributes` rows name changed or unavailable fields for identities present on both sides. Queue and exchange shapes use captured declaration arguments and flags. Vhosts compare their default queue type, regular policies compare their selector and definition fields, and operator policies compare their captured configuration. Shovels report endpoint and acknowledgement changes under `value` and name the supported transfer settings that changed. A shovel URI comparison uses its credential-free capture form. |
 | `bindings` | Added and removed binding edges in canonical edge order. Endpoints, destination kind, routing key, and the complete argument map form the identity. Parallel bindings stay distinct. An argument change removes one binding identity and adds another. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
+| `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, with before-and-after values and resolution evidence. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |
 
 Identity uses the broker's `internal_cluster_id`. A captured name, label, or
@@ -91,9 +169,10 @@ explicit null differs from a missing field, and capture-local redaction
 tokens cannot establish equality across captures. A redacted shovel transfer
 setting is indeterminate. Supplemented exchanges and runtime statistics provide
 other audit evidence and do not count as declarations. A topology-only auditor
-can still supply retained policy observations. Its definition-based categories
-and capture-backed routing outcomes are indeterminate because it lacks the
-original section presence.
+can still supply retained policy observations and effective queue settings. The
+effective comparison reports the available queue setting changes alongside the
+missing definitions gap. Definition-based categories and capture-backed routing
+outcomes are indeterminate without the original section presence.
 
 The comparison cannot establish cluster visibility or atomicity for
 sequential reads. Record account visibility, collection scope, and timing

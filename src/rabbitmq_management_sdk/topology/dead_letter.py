@@ -12,6 +12,8 @@ from rabbitmq_management_sdk.topology.ordering import node_sort_key
 from rabbitmq_management_sdk.topology.routing import _ExchangeRouter
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from rabbitmq_management_sdk.topology.models import ClusterTopology, TopologyEdge
 
 
@@ -132,39 +134,72 @@ class DeadLetterCoverage:
             raise TopologyValidationError("DeadLetterCoverage not_applicable is reserved for streams")
 
 
+@dataclass(frozen=True, slots=True)
+class _DeadLetterSettings:
+    exchange: NodeId | None = None
+    routing_key: str | None = None
+    uncertainty: DeadLetterUncertainty | None = None
+
+
+def _dead_letter_edges(topology: ClusterTopology) -> dict[NodeId, list[TopologyEdge]]:
+    by_queue: dict[NodeId, list[TopologyEdge]] = {}
+    for edge in topology.edges:
+        if edge.kind == EdgeKind.DEAD_LETTER:
+            by_queue.setdefault(edge.source, []).append(edge)
+    return by_queue
+
+
+def _dead_letter_settings(queue: QueueNode, edges: Sequence[TopologyEdge]) -> _DeadLetterSettings:
+    """Read normalized exchange and routing key evidence before traversal."""
+    edge = edges[0] if len(edges) == 1 else None
+    exchange = edge.target if edge else None
+    routing_key = edge.routing_key if edge else None
+    if queue.queue_type == "stream":
+        return _DeadLetterSettings(exchange, routing_key)
+    if queue.queue_type not in {"classic", "quorum"}:
+        return _DeadLetterSettings(exchange, routing_key, DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE)
+    if len(edges) > 1:
+        return _DeadLetterSettings(uncertainty=DeadLetterUncertainty.CONFLICTING_ROUTES)
+    if exchange is not None:
+        return _DeadLetterSettings(exchange, routing_key)
+
+    delivery = queue.quorum_delivery
+    quorum_evidence = delivery is not None and delivery.dead_letter_exchange.status in {
+        ConfigurationStatus.KNOWN,
+        ConfigurationStatus.UNKNOWN,
+    }
+    if not queue.dead_letter_route_unknown and not quorum_evidence:
+        return _DeadLetterSettings()
+
+    name = queue.unresolved_dead_letter_exchange
+    if name is None and delivery is not None:
+        name = delivery.dead_letter_exchange.value
+    exchange = NodeId(queue.id.vhost, name, NodeKind.EXCHANGE, queue.id.cluster_id) if name is not None else None
+    return _DeadLetterSettings(exchange, uncertainty=DeadLetterUncertainty.DLX_ROUTE_NOT_CAPTURED)
+
+
 class _DeadLetterRouter:
     """Resolve queue-specific settings and delegate exchange traversal."""
 
     def __init__(self, topology: ClusterTopology) -> None:
         self.router = _ExchangeRouter(topology)
-        self.dead_letters: dict[NodeId, list[TopologyEdge]] = {}
-        for edge in topology.edges:
-            if edge.kind == EdgeKind.DEAD_LETTER:
-                self.dead_letters.setdefault(edge.source, []).append(edge)
+        self.dead_letters = _dead_letter_edges(topology)
 
     def coverage(self, queue: QueueNode) -> DeadLetterCoverage:
-        edges = self.dead_letters.get(queue.id, ())
-        edge = edges[0] if len(edges) == 1 else None
-        exchange = edge.target if edge else None
-        routing_key = edge.routing_key if edge else None
+        settings = _dead_letter_settings(queue, self.dead_letters.get(queue.id, ()))
+        exchange, routing_key = settings.exchange, settings.routing_key
         if queue.queue_type == "stream":
             return DeadLetterCoverage(queue, DeadLetterCoverageStatus.NOT_APPLICABLE, exchange, routing_key)
-        if queue.queue_type not in {"classic", "quorum"}:
+        if settings.uncertainty is not None:
             return DeadLetterCoverage(
                 queue,
                 DeadLetterCoverageStatus.UNDETERMINED,
                 exchange,
                 routing_key,
-                issues=(DeadLetterRoutingIssue(queue.id, DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE),),
-            )
-        if len(edges) > 1:
-            return DeadLetterCoverage(
-                queue,
-                DeadLetterCoverageStatus.UNDETERMINED,
-                issues=(DeadLetterRoutingIssue(queue.id, DeadLetterUncertainty.CONFLICTING_ROUTES),),
+                issues=(DeadLetterRoutingIssue(queue.id, settings.uncertainty),),
             )
         if exchange is None:
-            return self._coverage_without_dlx_edge(queue)
+            return DeadLetterCoverage(queue, DeadLetterCoverageStatus.NO_DLX)
         if exchange not in self.router.exchanges:
             return DeadLetterCoverage(queue, DeadLetterCoverageStatus.MISSING_EXCHANGE, exchange, routing_key)
         evidence = self.router.trace(exchange, routing_key)
@@ -179,27 +214,6 @@ class _DeadLetterRouter:
             routing_key,
             tuple(evidence.destinations),
             issues,
-        )
-
-    @staticmethod
-    def _coverage_without_dlx_edge(queue: QueueNode) -> DeadLetterCoverage:
-        delivery = queue.quorum_delivery
-        quorum_evidence = delivery is not None and delivery.dead_letter_exchange.status in {
-            ConfigurationStatus.KNOWN,
-            ConfigurationStatus.UNKNOWN,
-        }
-        if not queue.dead_letter_route_unknown and not quorum_evidence:
-            return DeadLetterCoverage(queue, DeadLetterCoverageStatus.NO_DLX)
-
-        name = queue.unresolved_dead_letter_exchange
-        if name is None and delivery is not None:
-            name = delivery.dead_letter_exchange.value
-        exchange = NodeId(queue.id.vhost, name, NodeKind.EXCHANGE, queue.id.cluster_id) if name is not None else None
-        return DeadLetterCoverage(
-            queue,
-            DeadLetterCoverageStatus.UNDETERMINED,
-            dead_letter_exchange=exchange,
-            issues=(DeadLetterRoutingIssue(queue.id, DeadLetterUncertainty.DLX_ROUTE_NOT_CAPTURED),),
         )
 
 

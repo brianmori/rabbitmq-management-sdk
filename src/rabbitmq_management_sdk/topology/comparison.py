@@ -10,7 +10,7 @@ from rabbitmq_management_sdk.topology.models import NodeId, PolicyId
 from rabbitmq_management_sdk.topology.routing_contracts import RoutingVerdict
 
 if TYPE_CHECKING:
-    from rabbitmq_management_sdk.topology.models import PolicySelection, TopologyEdge
+    from rabbitmq_management_sdk.topology.models import ConfigurationValue, PolicySelection, TopologyEdge
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
 
 
@@ -105,6 +105,30 @@ class PolicySelectionComparison:
 
 
 @dataclass(frozen=True, slots=True)
+class QueueSettingChange:
+    """Before and after effective values for a setting on a shared queue."""
+
+    queue: NodeId
+    setting: str
+    before: ConfigurationValue[int] | ConfigurationValue[str]
+    after: ConfigurationValue[int] | ConfigurationValue[str]
+
+
+@dataclass(frozen=True, slots=True)
+class QueueSettingsComparison:
+    """Effective queue setting changes and pairs with unresolved values."""
+
+    changed: tuple[QueueSettingChange, ...] = ()
+    unavailable: tuple[QueueSettingChange, ...] = ()
+    evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether scope or unknown setting evidence limits the comparison."""
+        return self.evidence.indeterminate or bool(self.unavailable)
+
+
+@dataclass(frozen=True, slots=True)
 class RoutingContractOutcome:
     """One side's evaluated result or the gaps that prevented evaluation."""
 
@@ -133,7 +157,7 @@ class RoutingContractComparison:
 
 @dataclass(frozen=True, slots=True)
 class CaptureComparison:
-    """Same-cluster declaration, binding, policy selection, and routing changes.
+    """Same-cluster declaration, binding, policy, queue setting, and routing changes.
 
     Scope tuples name caller-declared vhost projections. A None scope denotes
     an input expected to cover the cluster. Routing contracts are in caller
@@ -152,3 +176,4 @@ class CaptureComparison:
     bindings: BindingComparison
     policy_selections: PolicySelectionComparison
     routing_contracts: tuple[RoutingContractComparison, ...] = ()
+    effective_queue_settings: QueueSettingsComparison = field(default_factory=QueueSettingsComparison)

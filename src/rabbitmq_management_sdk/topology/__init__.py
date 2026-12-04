@@ -16,6 +16,8 @@ from rabbitmq_management_sdk.topology.comparison import (
     DeclarationComparison,
     PolicySelectionChange,
     PolicySelectionComparison,
+    QueueSettingChange,
+    QueueSettingsComparison,
     RoutingContractComparison,
     RoutingContractOutcome,
 )
@@ -183,6 +185,8 @@ __all__ = [
     "QueueLimits",
     "QueueLimitsConfiguration",
     "QueueNode",
+    "QueueSettingChange",
+    "QueueSettingsComparison",
     "QueueTypeGroup",
     "QueueTypeInventory",
     "QuorumBrokerConcentration",

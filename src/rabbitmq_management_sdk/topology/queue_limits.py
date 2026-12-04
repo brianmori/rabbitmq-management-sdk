@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from typing import Never
 
     from rabbitmq_management_sdk.topology.dead_letter import DeadLetterCoverage
-    from rabbitmq_management_sdk.topology.models import ClusterTopology, NodeId, QuorumDeliveryConfiguration
+    from rabbitmq_management_sdk.topology.models import ClusterTopology, NodeId, QueueNode, QuorumDeliveryConfiguration
     from rabbitmq_management_sdk.topology.queue_configuration import _Resolver, _Value
 
 _AGE_UNIT_MS = {
@@ -198,43 +198,42 @@ def stream_retention(topology: ClusterTopology) -> tuple[StreamRetention, ...]:
     return tuple(results)
 
 
+def _retained_queue_limits(queue: QueueNode) -> QueueLimitsConfiguration:
+    """Read resolved limits or supply applicability for a hand-built node."""
+    if queue.queue_limits is not None:
+        return queue.queue_limits
+    if queue.queue_type == "stream":
+        return QueueLimitsConfiguration(
+            max_length=_NOT_APPLICABLE,
+            max_length_bytes=_NOT_APPLICABLE,
+            overflow=_NOT_APPLICABLE,
+            message_ttl_ms=_NOT_APPLICABLE,
+            queue_expiry_ms=_NOT_APPLICABLE,
+        )
+    if queue.queue_type in {"classic", "quorum"}:
+        delivery = queue.quorum_delivery
+        return QueueLimitsConfiguration(
+            broker_version=delivery.broker_version if delivery is not None else None,
+            overflow=delivery.overflow if delivery is not None else ConfigurationValue(),
+            stream_max_age_ms=_NOT_APPLICABLE,
+            stream_max_length_bytes=_NOT_APPLICABLE,
+            stream_max_segment_size_bytes=_NOT_APPLICABLE,
+        )
+    unknown: ConfigurationValue[Never] = ConfigurationValue(
+        uncertainties=(ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE,)
+    )
+    return QueueLimitsConfiguration(
+        max_length=unknown,
+        max_length_bytes=unknown,
+        overflow=unknown,
+        message_ttl_ms=unknown,
+        queue_expiry_ms=unknown,
+        stream_max_age_ms=unknown,
+        stream_max_length_bytes=unknown,
+        stream_max_segment_size_bytes=unknown,
+    )
+
+
 def queue_limits(coverage: tuple[DeadLetterCoverage, ...]) -> tuple[QueueLimits, ...]:
     """Pair retained limits with the same canonically ordered DLX results."""
-    results = []
-    for dlx in coverage:
-        queue = dlx.queue
-        limits = queue.queue_limits
-        if limits is None:
-            if queue.queue_type == "stream":
-                limits = QueueLimitsConfiguration(
-                    max_length=_NOT_APPLICABLE,
-                    max_length_bytes=_NOT_APPLICABLE,
-                    overflow=_NOT_APPLICABLE,
-                    message_ttl_ms=_NOT_APPLICABLE,
-                    queue_expiry_ms=_NOT_APPLICABLE,
-                )
-            elif queue.queue_type in {"classic", "quorum"}:
-                delivery = queue.quorum_delivery
-                limits = QueueLimitsConfiguration(
-                    broker_version=delivery.broker_version if delivery is not None else None,
-                    overflow=delivery.overflow if delivery is not None else ConfigurationValue(),
-                    stream_max_age_ms=_NOT_APPLICABLE,
-                    stream_max_length_bytes=_NOT_APPLICABLE,
-                    stream_max_segment_size_bytes=_NOT_APPLICABLE,
-                )
-            else:
-                unknown: ConfigurationValue[Never] = ConfigurationValue(
-                    uncertainties=(ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE,)
-                )
-                limits = QueueLimitsConfiguration(
-                    max_length=unknown,
-                    max_length_bytes=unknown,
-                    overflow=unknown,
-                    message_ttl_ms=unknown,
-                    queue_expiry_ms=unknown,
-                    stream_max_age_ms=unknown,
-                    stream_max_length_bytes=unknown,
-                    stream_max_segment_size_bytes=unknown,
-                )
-        results.append(QueueLimits(limits, dlx))
-    return tuple(results)
+    return tuple(QueueLimits(_retained_queue_limits(dlx.queue), dlx) for dlx in coverage)
