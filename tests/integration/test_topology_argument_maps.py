@@ -21,6 +21,7 @@ from rabbitmq_management_sdk.resources.v4.admin.services import AdminManager
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
 from rabbitmq_management_sdk.resources.v4.exchanges.services import ExchangeManager
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
+from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 from rabbitmq_management_sdk.topology import EdgeKind
 
 pytestmark = pytest.mark.integration
@@ -224,3 +225,25 @@ def test_reserved_wire_key_validation_retains_public_exception_boundaries(
         cause = file_error.value.__cause__
 
     assert isinstance(cause, ValidationError)
+
+
+@pytest.mark.parametrize("byte_limit", [False, True])
+def test_boolean_queue_byte_limits_retain_manager_parse_errors(byte_limit: bool) -> None:
+    queue = _queue("worker", "/", **{"x-queue-type": "classic", "x-max-length-bytes": byte_limit})
+    observation = {**queue, "type": "classic", "exclusive": False, "node": "rabbit@a", "state": "running"}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        return httpx2.Response(200, json={"queues": [queue]} if request.url.path == "/api/definitions" else observation)
+
+    with Httpx2Adapter("localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        with pytest.raises(MalformedResponseError) as definitions_error:
+            AdminManager(adapter, False).export_definitions()
+        with pytest.raises(MalformedResponseError) as queue_error:
+            QueueManager(adapter, "%2F", False).get("worker")
+
+    for error in (definitions_error, queue_error):
+        cause = error.value.__cause__
+        assert isinstance(cause, ValidationError)
+        (issue,) = cause.errors()
+        assert issue["loc"][-1] == "x-max-length-bytes"
+        assert issue["input"] is byte_limit

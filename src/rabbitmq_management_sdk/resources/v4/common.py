@@ -3,10 +3,19 @@ from __future__ import annotations
 from enum import StrEnum
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import BeforeValidator, Field
 
 # RabbitMQ accepts a positive integer and one case-sensitive stream duration unit.
 type StreamMaxAge = Annotated[str, Field(pattern=r"\A0*[1-9][0-9]*[YMDhms]\z")]
+
+
+def _reject_boolean_byte_limit(value: object) -> object:
+    if isinstance(value, bool):
+        raise ValueError("x-max-length-bytes cannot be a boolean")
+    return value
+
+
+type _CapturedMaxLengthBytes = Annotated[int, BeforeValidator(_reject_boolean_byte_limit)]
 
 
 class DelayedRetryType(StrEnum):

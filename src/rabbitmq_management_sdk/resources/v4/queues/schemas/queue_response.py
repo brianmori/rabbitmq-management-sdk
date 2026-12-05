@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import Field
 
 from rabbitmq_management_sdk.resources.base import RabbitMQResponse
-from rabbitmq_management_sdk.resources.v4.common import DelayedRetryType
+from rabbitmq_management_sdk.resources.v4.common import DelayedRetryType, _CapturedMaxLengthBytes
 from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_response import PolicyDefinitionResponse
 
 # ---------------------------------------------------------------------------
@@ -19,7 +19,7 @@ class ClassicQueueResponse(RabbitMQResponse):
     queue_type: Literal["classic"] = Field(alias="x-queue-type")
     message_ttl: int | None = Field(None, alias="x-message-ttl")
     max_length: int | None = Field(None, alias="x-max-length")
-    max_length_bytes: int | None = Field(None, alias="x-max-length-bytes")
+    max_length_bytes: _CapturedMaxLengthBytes | None = Field(None, alias="x-max-length-bytes")
     overflow: str | None = Field(None, alias="x-overflow")
     dead_letter_exchange: str | None = Field(None, alias="x-dead-letter-exchange")
     dead_letter_routing_key: str | None = Field(None, alias="x-dead-letter-routing-key")
@@ -38,7 +38,7 @@ class QuorumQueueResponse(RabbitMQResponse):
     overflow: str | None = Field(None, alias="x-overflow")
     single_active_consumer: bool | None = Field(None, alias="x-single-active-consumer")
     max_length: int | None = Field(None, alias="x-max-length")
-    max_length_bytes: int | None = Field(None, alias="x-max-length-bytes")
+    max_length_bytes: _CapturedMaxLengthBytes | None = Field(None, alias="x-max-length-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-quorum-initial-group-size")
     delayed_retry_type: DelayedRetryType | None = Field(None, alias="x-delayed-retry-type")
     delayed_retry_min: int | None = Field(None, alias="x-delayed-retry-min")
@@ -51,7 +51,7 @@ class StreamQueueResponse(RabbitMQResponse):
     """Arguments echoed back by the server for a stream queue."""
 
     queue_type: Literal["stream"] = Field(alias="x-queue-type")
-    max_length_bytes: int | None = Field(None, alias="x-max-length-bytes")
+    max_length_bytes: _CapturedMaxLengthBytes | None = Field(None, alias="x-max-length-bytes")
     max_age: str | None = Field(None, alias="x-max-age")
     stream_max_segment_size: int | None = Field(None, alias="x-stream-max-segment-size-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-initial-cluster-size")

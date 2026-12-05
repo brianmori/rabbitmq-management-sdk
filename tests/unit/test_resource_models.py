@@ -151,6 +151,7 @@ def test_validation_name_flags_never_reinterpret_literal_dictionary_keys(
     "model, wire_key",
     [
         (ExportQueueArguments, "x-max-length"),
+        (ExportQueueArguments, "x-max-length-bytes"),
         (ExportPolicySettings, "max-length"),
         (PolicyDefinitionResponse, "max-length"),
         (VhostExportLimits, "max-connections"),

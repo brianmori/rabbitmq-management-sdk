@@ -99,7 +99,9 @@ See RabbitMQ 4.3.6's [policy validation](https://github.com/rabbitmq/rabbitmq-se
 and [queue leader locator values](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_queue_location.erl#L30-L39).
 
 `QueueResponse` retains `x-max-length-bytes` in captured classic, quorum, and
-stream argument maps. Its optional top-level placement fields include
+stream argument maps. Queue observations and definitions exports reject
+boolean values for this key and preserve explicit nulls. The optional
+top-level placement fields on `QueueResponse` include
 `members`, `leader`, and `online`. Topology construction copies these lists
 into immutable evidence for declared quorum queues. See
 [quorum resilience capture inputs](quorum-resilience.md#capture-and-interpret-the-evidence).
