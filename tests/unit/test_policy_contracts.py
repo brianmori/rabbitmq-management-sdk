@@ -391,6 +391,32 @@ def test_byte_contract_leaves_negative_hand_built_limits_undetermined(queue_type
     assert setting.uncertainties == (ConfigurationUncertainty.INVALID_VALUE,)
 
 
+@pytest.mark.parametrize("queue_limits", [None, QueueLimitsConfiguration()], ids=["no-limits", "limits"])
+@pytest.mark.parametrize(
+    ("retained", "verdict"),
+    [
+        pytest.param(None, RoutingVerdict.UNDETERMINED, id="no-dlx-evidence"),
+        pytest.param(
+            ConfigurationValue[str](status=ConfigurationStatus.UNSET, uncertainties=()),
+            RoutingVerdict.VIOLATED,
+            id="explicit-unset-dlx",
+        ),
+    ],
+)
+def test_dlx_contract_on_topology_uses_dlx_evidence_independently_of_queue_limits(
+    queue_limits: QueueLimitsConfiguration | None, retained: ConfigurationValue[str] | None, verdict: RoutingVerdict
+) -> None:
+    queue = QueueNode(_WORKER, "classic", True, queue_limits=queue_limits, classic_dead_letter_exchange=retained)
+    topology = ClusterTopology(frozenset(), frozenset({queue}), frozenset(), frozenset(), cluster_id=_CLUSTER)
+    auditor = ClusterAuditor.from_topology(topology)
+    contract = PolicyContract("requires parking", _WORKER, (PolicyCondition.dead_letter_exchange_is(_PARKING),))
+
+    (result,) = auditor.evaluate_policy_contracts([contract])
+
+    assert result.verdict is verdict
+    assert result.conditions[0].evidence == (retained if retained is not None else ConfigurationValue[str]())
+
+
 def test_dlx_contract_detects_unset_graph_configuration_with_named_edge() -> None:
     queue = QueueNode(
         _WORKER,

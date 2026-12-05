@@ -249,9 +249,9 @@ def _effective_dead_letter_exchange(queue: QueueNode, edges: Sequence[TopologyEd
             else (ConfigurationEvidence(ConfigurationSource.DERIVED, "dead_letter_exchange", name),)
         )
         return ConfigurationValue(name, ConfigurationStatus.KNOWN, evidence, ())
-    if settings.uncertainty is None and (queue.queue_limits is not None or retained is not None):
-        return retained or ConfigurationValue(status=ConfigurationStatus.UNSET, uncertainties=())
-    return retained if retained is not None and retained.status is ConfigurationStatus.UNKNOWN else ConfigurationValue()
+    if retained is not None and (settings.uncertainty is None or retained.status is ConfigurationStatus.UNKNOWN):
+        return retained
+    return ConfigurationValue()
 
 
 def _comparable_dead_letter_exchange(
