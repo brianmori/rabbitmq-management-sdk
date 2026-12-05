@@ -1,4 +1,4 @@
-"""Compare retained definitions, policy observations, and routing evidence offline."""
+"""Compare retained definitions, policy observations, queue settings, and routing offline."""
 
 from __future__ import annotations
 
@@ -20,12 +20,28 @@ from rabbitmq_management_sdk.topology.comparison import (
     DeclarationComparison,
     PolicySelectionChange,
     PolicySelectionComparison,
+    QueueSettingChange,
+    QueueSettingsComparison,
     RoutingContractComparison,
     RoutingContractOutcome,
 )
-from rabbitmq_management_sdk.topology.models import NodeId, NodeKind, PolicyId, PolicyKind, PolicySelectionStatus
+from rabbitmq_management_sdk.topology.dead_letter import (
+    _captured_exchange_ids,
+    _comparable_dead_letter_exchange,
+    _dead_letter_edges,
+)
+from rabbitmq_management_sdk.topology.models import (
+    ConfigurationStatus,
+    NodeId,
+    NodeKind,
+    PolicyId,
+    PolicyKind,
+    PolicySelectionStatus,
+)
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key, node_sort_key
 from rabbitmq_management_sdk.topology.parser import _binding_edge
+from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
+from rabbitmq_management_sdk.topology.queue_limits import _retained_queue_limits
 from rabbitmq_management_sdk.topology.routing_contracts import _validate_contracts, evaluate_routing_contracts
 
 if TYPE_CHECKING:
@@ -34,8 +50,9 @@ if TYPE_CHECKING:
     from pydantic import JsonValue
 
     from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
-    from rabbitmq_management_sdk.topology.models import PolicySelection, TopologyEdge
+    from rabbitmq_management_sdk.topology.models import PolicySelection, QueueNode, TopologyEdge
     from rabbitmq_management_sdk.topology.ordering import NodeSortKey
+    from rabbitmq_management_sdk.topology.queue_configuration import _ResolvedSetting
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract
 
 
@@ -269,6 +286,58 @@ def _compare_policy_selections(
     )
 
 
+def _effective_queue_settings(
+    queue: QueueNode, dead_letters: Sequence[TopologyEdge], captured_exchanges: set[NodeId]
+) -> dict[str, _ResolvedSetting]:
+    limits = _retained_queue_limits(queue)
+    settings: dict[str, _ResolvedSetting] = {
+        "max_length": limits.max_length,
+        "max_length_bytes": limits.max_length_bytes,
+        "message_ttl_ms": limits.message_ttl_ms,
+        "overflow": limits.overflow,
+        "queue_expiry_ms": limits.queue_expiry_ms,
+        "stream_max_age_ms": limits.stream_max_age_ms,
+        "stream_max_length_bytes": limits.stream_max_length_bytes,
+    }
+    return {name: _comparable_setting(value) for name, value in settings.items()} | {
+        "dead_letter_exchange": _comparable_dead_letter_exchange(queue, dead_letters, captured_exchanges)
+    }
+
+
+def _compare_effective_queue_settings(
+    before: _Input, after: _Input, cluster_id: str, scope: _Vhosts, evidence: ComparisonEvidence
+) -> QueueSettingsComparison:
+    before_topology, after_topology = before.auditor.topology, after.auditor.topology
+    old = {
+        replace(queue.id, cluster_id=cluster_id): queue
+        for queue in before_topology.queues
+        if _in_scope(queue.id.vhost, scope)
+    }
+    new = {
+        replace(queue.id, cluster_id=cluster_id): queue
+        for queue in after_topology.queues
+        if _in_scope(queue.id.vhost, scope)
+    }
+    shared = old.keys() & new.keys()
+    if not shared:
+        return QueueSettingsComparison(evidence=evidence)
+
+    old_edges, new_edges = _dead_letter_edges(before_topology), _dead_letter_edges(after_topology)
+    old_exchanges, new_exchanges = _captured_exchange_ids(before_topology), _captured_exchange_ids(after_topology)
+    changed, unavailable = [], []
+    for identity in sorted(shared, key=node_sort_key):
+        left_queue, right_queue = old[identity], new[identity]
+        left_settings = _effective_queue_settings(left_queue, old_edges.get(left_queue.id, ()), old_exchanges)
+        right_settings = _effective_queue_settings(right_queue, new_edges.get(right_queue.id, ()), new_exchanges)
+        for setting in sorted(left_settings):
+            left, right = left_settings[setting], right_settings[setting]
+            if ConfigurationStatus.UNKNOWN in (left.status, right.status):
+                unavailable.append(QueueSettingChange(identity, setting, left, right))
+            elif (left.status, left.value) != (right.status, right.value):
+                changed.append(QueueSettingChange(identity, setting, left, right))
+    return QueueSettingsComparison(tuple(changed), tuple(unavailable), evidence)
+
+
 def _map_contract(contract: RoutingContract, source_id: str | None, target_id: str | None) -> RoutingContract:
     def map_resource(resource: NodeId) -> NodeId:
         if resource.cluster_id == source_id or (source_id is None and resource.cluster_id == ""):
@@ -355,7 +424,7 @@ def compare_captures(
     after_vhosts: Collection[str] | None = None,
     routing_contracts: Sequence[RoutingContract] = (),
 ) -> CaptureComparison:
-    """Compare declarations, bindings, policy selections, and routing offline.
+    """Compare declarations, bindings, policy selections, effective settings, and routing offline.
 
     Args:
         before: Baseline audit input.
@@ -485,5 +554,8 @@ def _compare(
                 _routing_outcomes(after, contracts, cluster_id),
                 strict=True,
             )
+        ),
+        effective_queue_settings=_compare_effective_queue_settings(
+            before, after, cluster_id, scope, evidence("queues")
         ),
     )

@@ -21,11 +21,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   finds equal-priority declarations with identical patterns and overlapping
   scopes. `policy_shadowing()` shows the resource types covered by higher-priority
   policies with identical patterns. See the [policy audit guide](docs/policy-inventory.md).
+- Compare effective settings for shared queues with `compare_captures()` and
+  `ClusterAuditor.compare()`. Report before-and-after limits, TTL, stream
+  retention, and configured dead-letter exchanges with their evidence, even
+  when the broker-reported policy name stays the same.
 
 ### Fixed
 
 - Include binding argument capture evidence in topology equality and hashing.
 - Report routing uncertainty for headers bindings with omitted argument maps.
+- Preserve conflicting dead-letter exchange evidence as unavailable in capture
+  comparisons. Use independently captured exchange names to compare literal
+  targets that resemble credential text.
+- Recover byte limits from matching queue observations when the definitions
+  export omits the argument map.
 
 ## [0.7.0] - 2026-11-28
 

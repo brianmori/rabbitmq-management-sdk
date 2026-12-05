@@ -12,7 +12,11 @@ from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError, compa
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
     BindingComparison,
+    ComparisonEvidence,
     ComparisonGap,
+    ConfigurationSource,
+    ConfigurationStatus,
+    ConfigurationUncertainty,
     NodeId,
     NodeKind,
     PolicyKind,
@@ -149,6 +153,239 @@ def test_declaration_attributes_and_observed_policy_selections() -> None:
         (row.before.resource, row.before.kind, row.before.policy_name, row.after.policy_name)
         for row in result.policy_selections.changed
     ] == [(worker, PolicyKind.REGULAR, "retention", None), (worker, PolicyKind.OPERATOR, None, "operator")]
+
+
+def test_effective_queue_settings_compare_resolved_values_when_policy_name_is_unchanged() -> None:
+    def snapshot(cluster_id: str | None, ttl: int, length: int, byte_limit: int, exchange: str) -> ClusterAuditor:
+        policy = _policy(
+            "retention",
+            ".*",
+            "queues",
+            10,
+            vhost=_VHOST,
+            definition={
+                "message-ttl": ttl,
+                "max-length": length,
+                "max-length-bytes": byte_limit,
+                "dead-letter-exchange": exchange,
+            },
+        )
+        return ClusterAuditor(
+            _capture(
+                cluster_id,
+                rabbitmq_version="4.3.8",
+                queues=[
+                    _queue("worker", _VHOST),
+                    _queue(
+                        "archive",
+                        _VHOST,
+                        **{"x-message-ttl": 30_000, "x-max-length-bytes": 100, "x-dead-letter-exchange": "parking"},
+                    ),
+                    _queue("outside", "other"),
+                ],
+                vhosts=[_vhost(_VHOST), _vhost("other")],
+                policies=[policy],
+                parameters=[
+                    {
+                        "component": "operator_policy",
+                        "vhost": _VHOST,
+                        "name": "cap",
+                        "value": {
+                            "pattern": ".*",
+                            "apply-to": "queues",
+                            "priority": 0,
+                            "definition": {"max-length": 5},
+                        },
+                    }
+                ],
+            ),
+            queues=[
+                _observed_queue(
+                    name,
+                    _VHOST,
+                    type="classic",
+                    arguments={"x-queue-type": "classic"},
+                    policy="retention",
+                    operator_policy="cap",
+                )
+                for name in ("worker", "archive")
+            ],
+            exchanges=[],
+        )
+
+    before = snapshot(None, 3_600_000, 100, 1_000, "parking")
+    after = snapshot(_CLUSTER, 60_000, 200, 2_000, "")
+    report = before.compare(after, cluster_id=_CLUSTER, before_vhosts=[_VHOST], after_vhosts=[_VHOST])
+    effective = report.effective_queue_settings
+    assert report.policy_selections.changed == ()
+    assert report.regular_policies.attributes[0].changed_fields == ("definition",)
+    assert not effective.indeterminate
+    assert all(row.queue == NodeId(_VHOST, "worker", NodeKind.QUEUE, _CLUSTER) for row in effective.changed)
+    assert [(row.setting, row.before.value, row.after.value) for row in effective.changed] == [
+        ("dead_letter_exchange", "parking", ""),
+        ("max_length_bytes", 1_000, 2_000),
+        ("message_ttl_ms", 3_600_000, 60_000),
+    ]
+    assert effective.changed[0].after.status is ConfigurationStatus.KNOWN
+    ttl_change = effective.changed[-1]
+    assert {(item.source, item.policy_name, item.value) for item in ttl_change.before.evidence} == {
+        (ConfigurationSource.REGULAR_POLICY, "retention", 3_600_000),
+    }
+
+    transferred = (
+        ClusterAuditor.from_topology(before.topology)
+        .compare(after, cluster_id=_CLUSTER, before_vhosts=[_VHOST], after_vhosts=[_VHOST])
+        .effective_queue_settings
+    )
+    assert transferred.changed == effective.changed
+    assert transferred.unavailable == ()
+    assert transferred.evidence == ComparisonEvidence(before=(ComparisonGap.DEFINITIONS_NOT_CAPTURED,))
+
+
+def test_effective_queue_settings_distinguish_unavailable_from_unset() -> None:
+    definitions = _capture(
+        rabbitmq_version="4.2.9",
+        queues=[_queue("worker", _VHOST)],
+        bindings=[],
+        policies=[
+            _policy(
+                "retention",
+                ".*",
+                "queues",
+                10,
+                vhost=_VHOST,
+                definition={"message-ttl": 100, "dead-letter-exchange": "parking"},
+            )
+        ],
+    )
+    possible = ClusterAuditor(definitions, queues=[_worker_observation(policy="retention")], exchanges=[])
+    omitted = ClusterAuditor(definitions, queues=[_worker_observation()], exchanges=[])
+    explicit_null = ClusterAuditor(definitions, queues=[_worker_observation(policy=None)], exchanges=[])
+
+    uncertain = possible.compare(omitted).effective_queue_settings
+    assert uncertain.changed == ()
+    assert uncertain.indeterminate
+    assert [(row.setting, row.after.status) for row in uncertain.unavailable] == [
+        ("dead_letter_exchange", ConfigurationStatus.UNKNOWN),
+        ("message_ttl_ms", ConfigurationStatus.UNKNOWN),
+    ]
+    assert uncertain.unavailable[-1].after.uncertainties == (ConfigurationUncertainty.POLICY_SELECTION_NOT_CAPTURED,)
+
+    removed = possible.compare(explicit_null).effective_queue_settings
+    assert not removed.indeterminate
+    assert [(row.setting, row.after.status, row.after.value) for row in removed.changed] == [
+        ("dead_letter_exchange", ConfigurationStatus.UNSET, None),
+        ("message_ttl_ms", ConfigurationStatus.UNSET, None),
+    ]
+
+
+def test_effective_settings_keep_opaque_routes_unavailable() -> None:
+    capture = ClusterAuditor(
+        _capture(
+            rabbitmq_version="4.3.8",
+            queues=[_queue("worker", _VHOST, **{"x-dead-letter-exchange": "[redacted 1]"})],
+            bindings=[],
+        )
+    )
+    outcome = capture.compare(capture).effective_queue_settings
+    assert outcome.changed == ()
+    (unavailable,) = outcome.unavailable
+    assert unavailable.setting == "dead_letter_exchange"
+    assert unavailable.before.status is unavailable.after.status is ConfigurationStatus.UNKNOWN
+    assert unavailable.before.value is unavailable.after.value is None
+    assert "[redacted 1]" not in repr(outcome)
+
+
+@pytest.mark.parametrize("queue_type", ["classic", "quorum"])
+def test_effective_settings_keep_conflicting_dead_letter_sources_unavailable(queue_type: str) -> None:
+    definitions = _capture(
+        rabbitmq_version="4.3.8",
+        vhosts=[_vhost(_VHOST, queue_type)],
+        queues=[_queue("worker", _VHOST)],
+        bindings=[],
+        policies=[
+            _policy("retention", ".*", "queues", 10, vhost=_VHOST, definition={"dead-letter-exchange": "parking"})
+        ],
+    )
+
+    def capture(effective_exchange: str) -> ClusterAuditor:
+        observation = _observed_queue(
+            "worker",
+            _VHOST,
+            type=queue_type,
+            arguments={"x-queue-type": queue_type},
+            policy="retention",
+            operator_policy=None,
+            effective_policy_definition={"dead-letter-exchange": effective_exchange},
+        )
+        return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+    before = capture("parking")
+    after = capture("different")
+    outcome = before.compare(after).effective_queue_settings
+    assert outcome.changed == ()
+    (row,) = outcome.unavailable
+    assert row.setting == "dead_letter_exchange"
+    assert row.before.value == "parking"
+    assert row.after.status is ConfigurationStatus.UNKNOWN
+    assert row.after.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+    assert {item.value for item in row.after.evidence} == {"parking", "different"}
+    assert not after.topology.edges
+    assert before.compare(ClusterAuditor.from_topology(after.topology)).effective_queue_settings.unavailable == (row,)
+
+
+@pytest.mark.parametrize(
+    ("queue_type", "setting"),
+    [("classic", "max_length_bytes"), ("quorum", "max_length_bytes"), ("stream", "stream_max_length_bytes")],
+)
+def test_effective_settings_compare_observed_byte_limits_when_argument_map_is_omitted(
+    queue_type: str, setting: str
+) -> None:
+    def capture(limit: int, *, arguments_captured: bool) -> ClusterAuditor:
+        queue = _queue("worker", _VHOST)
+        if not arguments_captured:
+            del queue["arguments"]
+        definitions = _capture(
+            rabbitmq_version="4.3.8", vhosts=[_vhost(_VHOST, queue_type)], queues=[queue], bindings=[]
+        )
+        observation = _observed_queue(
+            "worker",
+            _VHOST,
+            type=queue_type,
+            policy=None,
+            operator_policy=None,
+            arguments={"x-queue-type": queue_type, "x-max-length-bytes": limit},
+        )
+        return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+    before = capture(1024, arguments_captured=False)
+    after = capture(2048, arguments_captured=False)
+    (row,) = before.compare(after).effective_queue_settings.changed
+    assert row.setting == setting
+    assert (row.before.value, row.after.value) == (1024, 2048)
+    assert {item.source for item in (*row.before.evidence, *row.after.evidence)} == {
+        ConfigurationSource.OBSERVED_QUEUE_ARGUMENT
+    }
+    explicit = capture(1024, arguments_captured=True).compare(capture(2048, arguments_captured=True))
+    assert explicit.effective_queue_settings.changed == ()
+
+
+def test_effective_settings_compare_dlx_names_confirmed_by_exchange_declarations() -> None:
+    def capture(name: str) -> ClusterAuditor:
+        return ClusterAuditor(
+            _capture(
+                rabbitmq_version="4.3.8",
+                queues=[_queue("worker", _VHOST, **{"x-dead-letter-exchange": name})],
+                bindings=[],
+                exchanges=[_exchange(name, _VHOST)],
+            )
+        )
+
+    comparison = capture("orders://parking").compare(capture("orders://archive")).effective_queue_settings
+    (change,) = comparison.changed
+    assert change.setting == "dead_letter_exchange"
+    assert (change.before.value, change.after.value) == ("orders://parking", "orders://archive")
+    assert not comparison.indeterminate
 
 
 def test_missing_section_and_selectors_are_indeterminate() -> None:

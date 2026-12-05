@@ -129,7 +129,10 @@ source, and selected policy names when their definitions supplied values.
 
 Capture the arguments, regular policies, and runtime parameters, plus the
 complete queue and exchange observation pair when selection evidence is
-needed. An omitted section or argument map cannot establish absence. A queue
+needed. When a definitions argument map is omitted, matching classic, quorum,
+and stream observations can supply `x-max-length-bytes` for the appropriate
+limit. An explicit definitions map, including an empty map, remains authoritative.
+An omitted section or argument map cannot establish absence. A queue
 node constructed without limits metadata keeps applicable settings unknown,
 with the existing overflow value available for a quorum node that has delivery
 metadata. Plugin queue types can be represented in graph values, with

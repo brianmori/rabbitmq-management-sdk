@@ -3,15 +3,16 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal, cast
 
 from pydantic import ValidationError
 
+from rabbitmq_management_sdk._capture_text import _is_opaque_capture_text, _is_redaction_placeholder
 from rabbitmq_management_sdk.exceptions import TopologyParseError
 from rabbitmq_management_sdk.resources.v4.common import DeadLetterStrategy, OverflowBehaviour
-from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QuorumQueueResponse, StreamQueueResponse
+from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QuorumQueueResponse
 from rabbitmq_management_sdk.topology.models import (
     ConfigurationEvidence,
     ConfigurationSource,
@@ -33,6 +34,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
 
 type _Value = ConfigurationValue[str | int]
+type _ResolvedSetting = ConfigurationValue[int] | ConfigurationValue[str]
 type _Merge = Literal["left", "right", "min", "max", "limit"]
 type _Policy = tuple[str, Mapping[str, object]]
 
@@ -48,7 +50,11 @@ _POLICY_MERGES: dict[str, _Merge] = {
     "expires": "min",
 }
 _MAX_DECLARED_EXPIRY_MS = 315_360_000_000
-_OBSERVED_QUORUM_ARGUMENT_KEYS = frozenset(field.alias for field in QuorumQueueResponse.model_fields.values())
+_OBSERVED_ARGUMENT_KEYS = {
+    "classic": frozenset({"x-dead-letter-exchange", "x-max-length-bytes"}),
+    "quorum": frozenset(field.alias for field in QuorumQueueResponse.model_fields.values()),
+    "stream": frozenset({"x-max-length-bytes", "x-stream-max-segment-size-bytes"}),
+}
 _OBSERVED_QUORUM_ARGUMENT_CHOICES = {
     "x-dead-letter-strategy": frozenset(DeadLetterStrategy),
     "x-overflow": frozenset(OverflowBehaviour),
@@ -60,6 +66,20 @@ def captured_broker_version(definitions: ClusterDefinitionsResponse) -> tuple[st
     version = definitions.rabbitmq_version or definitions.rabbit_version or definitions.product_version
     match = re.fullmatch(r"4\.([23])\.\d+(?:[-+].*)?", version or "")
     return version, int(match[1]) if match else None
+
+
+def _comparable_setting(value: _ResolvedSetting, *, literal_name: bool = False) -> _ResolvedSetting:
+    """Keep opaque capture values unavailable for assertion or comparison."""
+
+    def opaque(scalar: str | int | None) -> bool:
+        if literal_name and scalar == value.value:
+            return _is_redaction_placeholder(scalar)
+        return _is_opaque_capture_text(scalar)
+
+    evidence = tuple(item for item in value.evidence if not opaque(item.value))
+    if opaque(value.value):
+        return ConfigurationValue[str](evidence=evidence)
+    return replace(value, evidence=evidence) if evidence != value.evidence else value
 
 
 def unknown_version(setting: _Value, version: str | None) -> _Value:
@@ -248,24 +268,19 @@ class _Resolver:
         )
 
     @cached_property
-    def _observed_quorum_arguments(self) -> Mapping[str, object] | None:
-        if self.observed is not None and isinstance(self.observed.arguments, QuorumQueueResponse):
+    def _observed_arguments(self) -> Mapping[str, object] | None:
+        if self.observed is not None and self.observed.arguments.queue_type == self.queue_type:
             return self.observed.arguments.model_dump(by_alias=True, exclude_unset=True)
         return None
 
     def _argument(self, key: str, *, minimum: int | None) -> _Value:
         if "arguments" in self.queue.model_fields_set:
             return _entry(self.queue.arguments.root, key, ConfigurationSource.QUEUE_ARGUMENT, minimum=minimum)
-        if key == "x-stream-max-segment-size-bytes" and self.observed is not None:
-            arguments = self.observed.arguments
-            if isinstance(arguments, StreamQueueResponse):
-                observed_stream = arguments.model_dump(by_alias=True, exclude_unset=True)
-                return _entry(observed_stream, key, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, minimum=minimum)
-        observed = self._observed_quorum_arguments
-        if observed is None or key not in _OBSERVED_QUORUM_ARGUMENT_KEYS:
+        observed = self._observed_arguments
+        if observed is None or key not in _OBSERVED_ARGUMENT_KEYS.get(self.queue_type, ()):
             return _unknown(ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED)
         setting = _entry(observed, key, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, minimum=minimum)
-        choices = _OBSERVED_QUORUM_ARGUMENT_CHOICES.get(key)
+        choices = _OBSERVED_QUORUM_ARGUMENT_CHOICES.get(key) if self.queue_type == "quorum" else None
         if choices is not None and setting.status == ConfigurationStatus.KNOWN and setting.value not in choices:
             return _unknown(ConfigurationUncertainty.INVALID_VALUE, setting.evidence)
         return setting

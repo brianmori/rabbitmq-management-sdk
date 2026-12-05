@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from pydantic import BaseModel, JsonValue
 
+from rabbitmq_management_sdk._capture_text import _CREDENTIAL_TEXT, _REDACTED
 from rabbitmq_management_sdk.topology.shovel import _capture_shovel_uri
 
 if TYPE_CHECKING:
@@ -64,11 +65,6 @@ _CREDENTIAL_KEY = re.compile(
     r"authorization|authentication|credential|password|passwd|passphrase|secret|token|"
     r"apikey|accesskey|privatekey|clientkey|cookie|sasl|^pwd$"
 )
-_CREDENTIAL_TEXT = re.compile(
-    r"://|^\s*(?:basic|bearer)\s+|\b(?:password|passwd|token|secret)\s*=|-----BEGIN [A-Z ]*PRIVATE KEY-----",
-    re.IGNORECASE,
-)
-_REDACTED = re.compile(r"\[redacted(?: [1-9][0-9]*)?\]")
 
 
 def _existing_placeholders(value: object) -> Iterator[str]:

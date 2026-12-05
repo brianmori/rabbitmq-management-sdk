@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
@@ -12,7 +13,7 @@ from urllib.parse import quote
 import pytest
 from tests.shared.live_broker import wait_for
 
-from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk import AuditCapture, ClusterAuditor, compare_captures
 from rabbitmq_management_sdk.topology import ConfigurationStatus
 
 if TYPE_CHECKING:
@@ -117,6 +118,60 @@ def test_captured_effective_limits_and_retention(
     assert history.overflow.status == ConfigurationStatus.NOT_APPLICABLE
     _check_broker_configuration(live_vhost)
     _capture_limits(management_api, live_vhost)
+
+
+def test_effective_policy_changes_survive_two_capture_replays(
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI, tmp_path: Path
+) -> None:
+    vhost = quote(live_vhost, safe="")
+    for exchange in ("parking-before", "parking-after"):
+        management_api.request("PUT", f"exchanges/{vhost}/{exchange}", {"type": "fanout", "durable": True})
+    management_api.request("PUT", f"queues/{vhost}/orders", {"durable": True, "arguments": {"x-queue-type": "classic"}})
+    management_api.request(
+        "PUT",
+        f"operator-policies/{vhost}/cap",
+        {"pattern": "^orders$", "apply-to": "queues", "priority": 1, "definition": {"max-length": 5}},
+    )
+
+    def observed_ttl_matches(expected_ttl: int) -> bool:
+        queue = live_client.queues.get("orders")
+        effective = queue.effective_policy_definition
+        return (
+            queue.policy == "retention"
+            and queue.operator_policy == "cap"
+            and effective is not None
+            and effective.root.get("message-ttl") == expected_ttl
+        )
+
+    captures = []
+    for ttl, length, exchange in ((3_600_000, 10, "parking-before"), (60_000, 20, "parking-after")):
+        management_api.request(
+            "PUT",
+            f"policies/{vhost}/retention",
+            {
+                "pattern": "^orders$",
+                "apply-to": "queues",
+                "priority": 1,
+                "definition": {"message-ttl": ttl, "max-length": length, "dead-letter-exchange": exchange},
+            },
+        )
+        wait_for(partial(observed_ttl_matches, ttl), f"effective message TTL {ttl}")
+        path = tmp_path / f"{exchange}.json"
+        live_client.collect_audit_capture().save(path)
+        captures.append(AuditCapture.load(path))
+
+    before, after = captures
+    cluster_id = before.manifest.cluster_id or after.manifest.cluster_id or f"disposable-{live_vhost}"
+    comparison = compare_captures(
+        before, after, cluster_id=cluster_id, before_vhosts=[live_vhost], after_vhosts=[live_vhost]
+    )
+    assert comparison.policy_selections.changed == ()
+    effective = comparison.effective_queue_settings
+    assert not effective.indeterminate
+    assert [(row.queue.name, row.setting, row.before.value, row.after.value) for row in effective.changed] == [
+        ("orders", "dead_letter_exchange", "parking-before", "parking-after"),
+        ("orders", "message_ttl_ms", 3_600_000, 60_000),
+    ]
 
 
 def _check_broker_configuration(vhost: str) -> None:

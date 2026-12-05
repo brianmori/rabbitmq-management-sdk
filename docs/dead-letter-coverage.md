@@ -157,11 +157,12 @@ When construction can proceed and still cannot establish a classic or quorum
 queue's DLX route, coverage returns `undetermined` with
 `dlx_route_not_captured`. For example, the capture may omit the queue argument
 map with no matching observation, or omit the policy section when policy
-evidence would be needed to rule out a DLX. For a quorum queue with no graph
-edge, coverage also checks its delivery configuration for DLX evidence. The
-result retains any captured exchange name, including the empty name of the
-default exchange, and leaves the routing key unavailable. The queue limits
-audit includes the same coverage result.
+evidence would be needed to rule out a DLX. Coverage uses retained DLX
+configuration for classic and quorum queues. If the capture establishes one
+exchange name while leaving the route unresolved, coverage retains that name,
+including the empty name of the default exchange. Conflicting effective DLX
+values leave the graph route unresolved and yield `conflicting_routes`. The
+queue limits audit includes the same coverage result.
 
 Routing follows exchange bindings and conditional alternate exchanges within
 the same cluster and vhost:

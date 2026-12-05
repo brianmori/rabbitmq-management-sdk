@@ -64,3 +64,23 @@ def test_queue_limits_from_sanitized_capture(version: str, tmp_path: Path) -> No
     report = auditor.audit()
     assert report.queue_limits == (history, orders, work)
     assert report.stream_retention == (retention,)
+
+
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.6"])
+def test_replay_recovers_quorum_byte_limit_from_observations(version: str, tmp_path: Path) -> None:
+    capture = json.loads((_CAPTURES / f"rmq-{version}.json").read_text(encoding="utf-8"))
+    definitions = capture["definitions"]
+    worker = next(row for row in definitions["queues"] if row["name"] == "work")
+    del worker["arguments"]
+    definitions["vhosts"] = [{"name": worker["vhost"], "metadata": {"default_queue_type": "quorum"}}]
+    for section in ("definitions", "queues", "exchanges"):
+        (tmp_path / f"{section}.json").write_text(json.dumps(capture[section]), encoding="utf-8")
+    auditor = ClusterAuditor.from_files(
+        tmp_path / "definitions.json", queues_path=tmp_path / "queues.json", exchanges_path=tmp_path / "exchanges.json"
+    )
+    work = next(row for row in auditor.queue_limits() if row.queue.name == "work")
+    assert work.configuration.max_length_bytes.value == 8192
+    assert any(
+        entry.source == ConfigurationSource.OBSERVED_QUEUE_ARGUMENT
+        for entry in work.configuration.max_length_bytes.evidence
+    )

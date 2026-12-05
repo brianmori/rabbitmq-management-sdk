@@ -584,6 +584,8 @@ class QueueNode:
             resolving a dead-letter route.
         unresolved_dead_letter_exchange: Exchange name retained when the
             route is unknown, if captured.
+        classic_dead_letter_exchange: Retained configured DLX evidence for a
+            classic queue, when available. Quorum evidence lives in quorum_delivery.
     """
 
     id: NodeId
@@ -596,6 +598,7 @@ class QueueNode:
     exclusive: bool | None = None
     dead_letter_route_unknown: bool = False
     unresolved_dead_letter_exchange: str | None = None
+    classic_dead_letter_exchange: ConfigurationValue[str] | None = None
 
     def __post_init__(self) -> None:
         """Validate queue attributes and node kind."""
@@ -639,6 +642,13 @@ class QueueNode:
         )
         if self.unresolved_dead_letter_exchange is not None and not self.dead_letter_route_unknown:
             raise TopologyValidationError("QueueNode.unresolved_dead_letter_exchange requires an unknown route")
+        setting = self.classic_dead_letter_exchange
+        if setting is not None:
+            _require_instance(setting, ConfigurationValue, "QueueNode.classic_dead_letter_exchange")
+            if self.queue_type != "classic" or (setting.value is not None and type(setting.value) is not str):
+                raise TopologyValidationError(
+                    "QueueNode.classic_dead_letter_exchange requires classic queue DLX evidence"
+                )
 
     def _validate_limits(self) -> None:
         """Keep the quorum overflow evidence consistent on manually built nodes."""

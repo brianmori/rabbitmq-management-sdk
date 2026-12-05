@@ -15,7 +15,7 @@ import json
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, cast
 
 from rabbitmq_management_sdk.exceptions import TopologyError, TopologyParseError, TopologyValidationError
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
@@ -30,8 +30,10 @@ from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import (
     QueueResponse,
     QuorumQueueResponse,
 )
+from rabbitmq_management_sdk.topology.dead_letter import _dead_letter_exchange_conflicts
 from rabbitmq_management_sdk.topology.models import (
     ClusterTopology,
+    ConfigurationValue,
     EdgeKind,
     ExchangeNode,
     NodeId,
@@ -224,7 +226,15 @@ class _TopologyBuilder:
             queue_type=queue_type,
         )
         quorum_delivery = resolve_quorum_delivery(resolver) if queue_type == "quorum" else None
+        classic_dlx = (
+            cast("ConfigurationValue[str]", resolver.setting("dead-letter-exchange", "left"))
+            if queue_type == "classic"
+            else None
+        )
         dlx, routing_key, route_unknown = self._dead_letter_route(queue, queue_id, queue_type, observed)
+        retained_dlx = quorum_delivery.dead_letter_exchange if quorum_delivery is not None else classic_dlx
+        if _dead_letter_exchange_conflicts(retained_dlx, dlx):
+            dlx, route_unknown = None, True
         node = QueueNode(
             id=queue_id,
             queue_type=queue_type,
@@ -235,6 +245,7 @@ class _TopologyBuilder:
             exclusive=observed.exclusive if observed is not None and observed.durable == queue.durable else None,
             dead_letter_route_unknown=route_unknown,
             unresolved_dead_letter_exchange=dlx if route_unknown else None,
+            classic_dead_letter_exchange=classic_dlx,
         )
         if dlx is None or route_unknown:
             return node, None
