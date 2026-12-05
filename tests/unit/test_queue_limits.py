@@ -354,8 +354,8 @@ def test_stream_retention_keeps_observed_segment_argument_when_declaration_argum
         arguments={"x-queue-type": "stream", "x-stream-max-segment-size-bytes": 100_000_000},
     )
     (result,) = ClusterAuditor(definitions, queues=[observed], exchanges=[]).stream_retention()
-    assert result.status == StreamRetentionStatus.INDETERMINATE
-    assert result.stream_max_age_ms.uncertainties == (ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,)
+    assert result.status == StreamRetentionStatus.MISSING
+    assert result.stream_max_age_ms.status == ConfigurationStatus.UNSET
     assert result.stream_max_segment_size_bytes.status == ConfigurationStatus.UNKNOWN
     assert result.stream_max_segment_size_bytes.evidence == (
         ConfigurationEvidence(
