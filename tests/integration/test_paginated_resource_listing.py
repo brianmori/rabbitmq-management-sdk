@@ -260,15 +260,10 @@ def test_policy_selections_reject_duplicate_resource_observations() -> None:
 
 
 @pytest.mark.integration
-def test_policy_selections_reject_empty_policy_names() -> None:
+def test_policy_selections_normalize_empty_policy_names_for_route_resolution() -> None:
     queue = QueueResponse.model_validate({**_queue("orders.q"), "policy": ""})
-
-    with pytest.raises(TopologyValidationError, match="policy names must be non-empty"):
-        build_user_policy_selections(
-            queues=[queue],
-            exchanges=[],
-            cluster_id="cluster-a",
-        )
+    selections = build_user_policy_selections(queues=[queue], exchanges=[], cluster_id="cluster-a")
+    assert selections == {NodeId("/", "orders.q", NodeKind.QUEUE, "cluster-a"): None}
 
 
 @pytest.mark.integration

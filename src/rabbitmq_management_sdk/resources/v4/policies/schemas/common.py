@@ -1,6 +1,11 @@
 from __future__ import annotations
 
 from enum import StrEnum
+from typing import Annotated
+
+from pydantic import Field, StrictInt
+
+type _CapturedPolicyPriority = StrictInt | Annotated[float, Field(strict=True, allow_inf_nan=False)]
 
 
 class PolicyApplyTo(StrEnum):

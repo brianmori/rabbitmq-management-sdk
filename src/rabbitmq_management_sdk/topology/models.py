@@ -12,6 +12,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from enum import StrEnum
 from functools import cached_property
+from math import isfinite
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,16 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 _MAX_NETWORK_PORT = 65535
+_PREDECLARED_EXCHANGE_TYPES: Mapping[str, str] = MappingProxyType(
+    {
+        "": "direct",
+        "amq.direct": "direct",
+        "amq.fanout": "fanout",
+        "amq.headers": "headers",
+        "amq.match": "headers",
+        "amq.topic": "topic",
+    }
+)
 
 
 class NodeKind(StrEnum):
@@ -109,15 +120,17 @@ class PolicyDeclaration:
     id: PolicyId
     pattern: str
     apply_to: str
-    priority: int
+    priority: int | float
 
     def __post_init__(self) -> None:
         """Validate retained scalar declaration fields."""
         _require_instance(self.id, PolicyId, "PolicyDeclaration.id")
         _require_instance(self.pattern, str, "PolicyDeclaration.pattern")
         _require_instance(self.apply_to, str, "PolicyDeclaration.apply_to")
-        if type(self.priority) is not int:
-            raise TopologyValidationError("PolicyDeclaration.priority must be an integer")
+        if type(self.priority) not in (int, float) or (
+            isinstance(self.priority, float) and not isfinite(self.priority)
+        ):
+            raise TopologyValidationError("PolicyDeclaration.priority must be a finite number")
 
 
 class PolicySelectionStatus(StrEnum):
@@ -179,13 +192,59 @@ class PolicyCoverage:
                 raise TopologyValidationError("selected resources must be queues or exchanges in the policy's vhost")
 
 
+class PolicyExchangeReferenceKind(StrEnum):
+    """Policy definition keys that name an exchange."""
+
+    ALTERNATE_EXCHANGE = "alternate-exchange"
+    DEAD_LETTER_EXCHANGE = "dead-letter-exchange"
+
+
+class PolicyExchangeReferenceStatus(StrEnum):
+    """What the capture establishes about the referenced exchange."""
+
+    PRESENT = "present"
+    MISSING = "missing"
+    UNDETERMINED = "undetermined"
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyExchangeReference:
+    """One declaration-level reference and its captured target status."""
+
+    policy: PolicyId
+    kind: PolicyExchangeReferenceKind
+    target: NodeId
+    status: PolicyExchangeReferenceStatus
+
+    def __post_init__(self) -> None:
+        """Validate the policy identity and its same-vhost exchange target."""
+        _require_instance(self.policy, PolicyId, "PolicyExchangeReference.policy")
+        _require_instance(self.kind, PolicyExchangeReferenceKind, "PolicyExchangeReference.kind")
+        _require_instance(self.target, NodeId, "PolicyExchangeReference.target")
+        _require_instance(self.status, PolicyExchangeReferenceStatus, "PolicyExchangeReference.status")
+        if self.target.kind != NodeKind.EXCHANGE or (self.target.cluster_id, self.target.vhost) != (
+            self.policy.cluster_id,
+            self.policy.vhost,
+        ):
+            raise TopologyValidationError("PolicyExchangeReference.target must be an exchange in the policy's vhost")
+
+
+type _DeclaredPolicySettings = tuple[tuple[str, str | int | None], ...]
+
+
 @dataclass(frozen=True)
 class PolicyInventory:
-    """Policy declarations and resource-level selection evidence in canonical order."""
+    """Captured policy declarations, selected settings, references, and selection evidence."""
 
     policies: tuple[PolicyCoverage, ...] = ()
     selections: tuple[PolicySelection, ...] = ()
     _observed_only_queue_types: tuple[tuple[NodeId, str], ...] = field(default=(), repr=False)
+    exchange_references: tuple[PolicyExchangeReference, ...] = ()
+    # Omitted keys are absent in a readable definition. A None value masks an
+    # explicit null, opaque value, or conflicting values across duplicate rows.
+    # Keys retained solely for queue-type applicability also use None.
+    # A missing row leaves the definition unknown.
+    _tie_settings: tuple[tuple[PolicyId, _DeclaredPolicySettings], ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         """Validate immutable row collections and unique resource/kind pairs."""
@@ -195,8 +254,36 @@ class PolicyInventory:
             not isinstance(row, PolicySelection) for row in self.selections
         ):
             raise TopologyValidationError("PolicyInventory.selections must be a tuple of PolicySelection values")
+        if not isinstance(self.exchange_references, tuple) or any(
+            not isinstance(row, PolicyExchangeReference) for row in self.exchange_references
+        ):
+            raise TopologyValidationError(
+                "PolicyInventory.exchange_references must be a tuple of PolicyExchangeReference values"
+            )
         if len({(row.resource, row.kind) for row in self.selections}) != len(self.selections):
             raise TopologyValidationError("PolicyInventory contains duplicate resource/kind selections")
+        if not isinstance(self._tie_settings, tuple):
+            raise TopologyValidationError("PolicyInventory setting evidence must be a tuple")
+        policies = {row.declaration.id for row in self.policies}
+        setting_ids: set[PolicyId] = set()
+        pair_length = 2
+        for row in self._tie_settings:
+            if not isinstance(row, tuple) or len(row) != pair_length:
+                raise TopologyValidationError("PolicyInventory setting rows must be pairs")
+            policy, settings = row
+            if not isinstance(policy, PolicyId) or policy not in policies or policy in setting_ids:
+                raise TopologyValidationError("PolicyInventory setting evidence must identify distinct declarations")
+            if not isinstance(settings, tuple) or any(
+                not isinstance(setting, tuple)
+                or len(setting) != pair_length
+                or not isinstance(setting[0], str)
+                or (setting[1] is not None and type(setting[1]) not in (int, str))
+                for setting in settings
+            ):
+                raise TopologyValidationError("PolicyInventory setting evidence must contain immutable scalar values")
+            if len({key for key, _ in settings}) != len(settings):
+                raise TopologyValidationError("PolicyInventory setting evidence contains duplicate keys")
+            setting_ids.add(policy)
 
     @cached_property
     def by_policy(self) -> Mapping[PolicyId, PolicyCoverage]:
@@ -213,10 +300,25 @@ class PolicyInventory:
         self,
     ) -> tuple[
         type[PolicyInventory],
-        tuple[tuple[PolicyCoverage, ...], tuple[PolicySelection, ...], tuple[tuple[NodeId, str], ...]],
+        tuple[
+            tuple[PolicyCoverage, ...],
+            tuple[PolicySelection, ...],
+            tuple[tuple[NodeId, str], ...],
+            tuple[PolicyExchangeReference, ...],
+            tuple[tuple[PolicyId, _DeclaredPolicySettings], ...],
+        ],
     ]:
         """Transfer immutable rows without serializing the derived index."""
-        return (type(self), (self.policies, self.selections, self._observed_only_queue_types))
+        return (
+            type(self),
+            (
+                self.policies,
+                self.selections,
+                self._observed_only_queue_types,
+                self.exchange_references,
+                self._tie_settings,
+            ),
+        )
 
 
 class EdgeKind(StrEnum):
@@ -1034,8 +1136,8 @@ class ClusterTopology:
     vhost count limits. It defaults to an inventory without captured evidence.
     ``captured_users`` retains names and management tags. It is None when
     the users section was omitted.
-    ``policy_inventory`` retains declaration headers and selection evidence
-    without resource observations or policy definition payloads.
+    ``policy_inventory`` retains declaration headers, exchange reference
+    findings, and selection evidence as a narrow projection of captured data.
 
     Binding argument capture evidence participates in graph equality and hashing.
 
@@ -1072,8 +1174,10 @@ class ClusterTopology:
             ):
                 raise TopologyValidationError("ClusterTopology.captured_users must be a tuple of CapturedUser or None")
             object.__setattr__(self, "captured_users", tuple(sorted(self.captured_users)))
-        if any(row.declaration.id.cluster_id != self.cluster_id for row in self.policy_inventory.policies) or any(
-            row.resource.cluster_id != self.cluster_id for row in self.policy_inventory.selections
+        if (
+            any(row.declaration.id.cluster_id != self.cluster_id for row in self.policy_inventory.policies)
+            or any(row.resource.cluster_id != self.cluster_id for row in self.policy_inventory.selections)
+            or any(row.policy.cluster_id != self.cluster_id for row in self.policy_inventory.exchange_references)
         ):
             raise TopologyValidationError("policy inventory evidence must belong to the topology cluster")
         collections = (

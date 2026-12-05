@@ -25,16 +25,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ClusterAuditor.compare()`. Report before-and-after limits, TTL, stream
   retention, and configured dead-letter exchanges with their evidence, even
   when the broker-reported policy name stays the same.
+- Audit dead-letter and alternate exchange references in captured policies with
+  `ClusterAuditor.policy_exchange_references()` and the aggregate report. Check
+  target presence within the policy's vhost even for policies without observed
+  selections. A complete exchange listing can establish a missing target.
+- Evaluate caller-defined queue policy contracts with
+  `ClusterAuditor.evaluate_policy_contracts()` or the aggregate audit. Check a
+  selected policy, an effective byte ceiling, or a configured dead-letter
+  exchange, with per-condition evidence and verdicts.
+- Compare supported routing, delivery, limits, and retention settings for
+  potential policy priority ties with `ClusterAuditor.policy_priority_tie_consequences()`
+  and the aggregate report. Declaration differences appear even when the
+  capture has no observed selections for either policy.
 
 ### Fixed
 
+- Preserve fractional priorities in policy exports, responses, and topology
+  findings. Reject coercion of malformed integer policy settings.
+- Exclude incompatible queue types from policy tie consequences when a key
+  makes the whole declaration inapplicable. Preserve broker-reported selectors.
+- Treat empty regular and operator policy selectors as unavailable in replay,
+  preserving explicit null as evidence that no policy was selected.
 - Include binding argument capture evidence in topology equality and hashing.
 - Report routing uncertainty for headers bindings with omitted argument maps.
 - Preserve conflicting dead-letter exchange evidence as unavailable in capture
-  comparisons. Use independently captured exchange names to compare literal
+  comparisons and queue policy contracts. Use independently captured exchange names to compare literal
   targets that resemble credential text.
 - Recover byte limits from matching queue observations when the definitions
-  export omits the argument map.
+  export omits the argument map. Mark negative byte limits in hand-built
+  graphs unknown during policy contract evaluation.
 
 ## [0.7.0] - 2026-11-28
 

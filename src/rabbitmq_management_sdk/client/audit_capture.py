@@ -308,12 +308,14 @@ class AuditCapture:
             AuditCaptureError: If the saved evidence cannot construct a topology.
         """
         try:
+            exchange_page = self.manifest.exchanges.pages[0]
             auditor = ClusterAuditor(
                 self._bundle.definitions.model_copy(deep=True),
                 queues=self._bundle.queues,
                 exchanges=self._bundle.exchanges,
                 in_cluster_amqp_hosts=in_cluster_amqp_hosts,
                 cluster_label=cluster_label,
+                _exchange_listing_complete=exchange_page.total_count == exchange_page.filtered_count,
             )
             auditor._observations_scope_limited = any(
                 listing.pages[0].total_count != listing.pages[0].filtered_count

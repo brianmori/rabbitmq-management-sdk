@@ -130,7 +130,7 @@ for broker backup and restore.
 | --- | --- | --- |
 | Definitions | Cluster-wide `ClusterDefinitionsResponse` / `admin.export_definitions()` | Declarations, routing configuration, policies and runtime parameters, user names and management tags, ordinary and topic permissions, vhost count caps, available version and cluster metadata |
 | Queue observations | Complete queue array, with every page collected | Observed types and exclusivity, regular/operator policy selection, effective policy definition, and available quorum members, leader, and online members |
-| Exchange observations | Complete exchange array from the same broker/window | Selected policies when reported and referenced exchanges omitted from definitions |
+| Exchange observations | Complete exchange array from the same broker/window | Selected policies when reported, exchanges omitted from definitions, and target presence for declared policy references |
 | Local host mapping | Caller-supplied `in_cluster_amqp_hosts` | Which hosted shovel endpoint candidates belong to this cluster |
 | Failure-domain mapping | Optional `failure_domains` on the resilience or aggregate audit | Caller-defined broker assignments for failure scenarios |
 
@@ -178,7 +178,9 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | A binding's argument map is omitted | Headers matching remains unresolved. The [topic binding audit](exchange-routing-coverage.md#find-redundant-literal-topic-bindings) requires an explicit `arguments: {}`. |
 | An argument-map key is explicitly `null` | Preserve the null. Quorum configuration records it as uncertain evidence rather than silently substituting a default. |
 | Observed `policy` or `operator_policy` is explicitly `null` | An explicit null records no selection for that policy kind. An omitted selector can leave quorum, policy inventory, dead-letter, and alternate-exchange evidence uncertain. |
+| Observed `policy` or `operator_policy` is an empty string | The selector is unavailable, with the same uncertainty as an omitted selector. |
 | The `policies` section is omitted | The capture can leave a policy-derived DLX or alternate exchange unknown when direct settings and observations do not settle the route. An explicit `policies: []` records an empty list. |
+| The exchange listing is omitted or the saved manifest shows filtering | Matching exchange evidence can confirm a policy target. An unmatched target remains undetermined because definitions can omit internal exchanges. |
 | `effective_policy_definition` is `{}` versus `null` | An empty definition is a captured map; null does not establish an empty effective definition. Conflicts with other evidence remain uncertain. |
 | `members` is missing or empty | Quorum replication factor is unknown (`None`), not zero or the configured initial group size. |
 | `online` is omitted or null versus `[]` | Omission or null leaves online evidence unknown. An empty list reports zero online members. |

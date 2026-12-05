@@ -22,7 +22,11 @@ from rabbitmq_management_sdk.topology.models import (
     NodeId,
     NodeKind,
 )
-from rabbitmq_management_sdk.topology.policy_routes import _apply_to_matches, _observed_user_policy
+from rabbitmq_management_sdk.topology.policy_routes import (
+    _apply_to_matches,
+    _observed_user_policy,
+    _policy_selection_captured,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -198,11 +202,11 @@ class _Resolver:
     def _selected(self, key: str, *, operator: bool, minimum: int | None) -> _Value:
         if operator and key not in _POLICY_MERGES:
             return _state(ConfigurationStatus.UNSET)
-        field = "operator_policy" if operator else "policy"
+        field: Literal["policy", "operator_policy"] = "operator_policy" if operator else "policy"
         captured = self.selection_captured if not operator else False
         name = self.selected_policy if not operator else None
         if self.observed is not None:
-            captured = field in self.observed.model_fields_set
+            captured = _policy_selection_captured(self.observed, field)
             name = getattr(self.observed, field)
         source = ConfigurationSource.OPERATOR_POLICY if operator else ConfigurationSource.REGULAR_POLICY
         if captured and name is None:

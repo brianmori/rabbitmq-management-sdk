@@ -11,6 +11,11 @@ from rabbitmq_management_sdk.topology import (
     ConfigurationStatus,
     ConfigurationUncertainty,
     DeadLetterCoverageStatus,
+    PolicyCondition,
+    PolicyContract,
+    PolicyId,
+    PolicyKind,
+    RoutingVerdict,
     StreamRetentionStatus,
 )
 
@@ -61,9 +66,18 @@ def test_queue_limits_from_sanitized_capture(version: str, tmp_path: Path) -> No
     assert segment_size.status == ConfigurationStatus.UNKNOWN
     assert segment_size.evidence == ()
     assert segment_size.uncertainties == (ConfigurationUncertainty.STREAM_CREATION_CONFIGURATION_NOT_CAPTURED,)
-    report = auditor.audit()
+    operator = PolicyId(orders.queue.vhost, "orders-operator-policies", PolicyKind.OPERATOR, auditor.cluster_id)
+    contract = PolicyContract(
+        "Orders byte cap",
+        orders.queue,
+        (PolicyCondition.selects_policy(operator), PolicyCondition.byte_limit_at_most(2_048)),
+    )
+    report = auditor.audit(policy_contracts=[contract])
     assert report.queue_limits == (history, orders, work)
     assert report.stream_retention == (retention,)
+    (result,) = report.policy_contracts
+    assert result.verdict == RoutingVerdict.SATISFIED
+    assert result.conditions[1].evidence == orders.configuration.max_length_bytes
 
 
 @pytest.mark.parametrize("version", ["4.2.9", "4.3.6"])
@@ -79,7 +93,13 @@ def test_replay_recovers_quorum_byte_limit_from_observations(version: str, tmp_p
         tmp_path / "definitions.json", queues_path=tmp_path / "queues.json", exchanges_path=tmp_path / "exchanges.json"
     )
     work = next(row for row in auditor.queue_limits() if row.queue.name == "work")
-    assert work.configuration.max_length_bytes.value == 8192
+    (result,) = auditor.evaluate_policy_contracts(
+        [
+            PolicyContract("Observed byte limit", work.queue, (PolicyCondition.byte_limit_at_most(8_192),)),
+        ]
+    )
+    assert result.verdict == RoutingVerdict.SATISFIED
+    assert work.configuration.max_length_bytes.value == 8_192
     assert any(
         entry.source == ConfigurationSource.OBSERVED_QUEUE_ARGUMENT
         for entry in work.configuration.max_length_bytes.evidence

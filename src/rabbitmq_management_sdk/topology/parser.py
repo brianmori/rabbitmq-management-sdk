@@ -32,6 +32,7 @@ from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import (
 )
 from rabbitmq_management_sdk.topology.dead_letter import _dead_letter_exchange_conflicts
 from rabbitmq_management_sdk.topology.models import (
+    _PREDECLARED_EXCHANGE_TYPES,
     ClusterTopology,
     ConfigurationValue,
     EdgeKind,
@@ -50,6 +51,7 @@ from rabbitmq_management_sdk.topology.policy_routes import (
     UserPolicySelections,
     _apply_to_matches,
     _policies_that_can_set,
+    _policy_selection_captured,
     resolve_alternate_exchange,
     resolve_dead_letter_values,
 )
@@ -65,14 +67,6 @@ from rabbitmq_management_sdk.topology.shovel import (
 from rabbitmq_management_sdk.topology.vhost_permissions import capture_vhost_permissions
 
 _EMPTY_USER_POLICY_SELECTIONS: UserPolicySelections = MappingProxyType({})
-_PREDECLARED_EXCHANGE_TYPES: Mapping[str, str] = {
-    "": "direct",
-    "amq.direct": "direct",
-    "amq.fanout": "fanout",
-    "amq.headers": "headers",
-    "amq.match": "headers",
-    "amq.topic": "topic",
-}
 
 
 def _binding_arguments_repr(b: ClusterExportBinding) -> str | None:
@@ -116,6 +110,7 @@ class _TopologyBuilder:
     user_policy_selections: UserPolicySelections
     observed_exchanges: tuple[ExchangeResponse, ...]
     observed_queues: tuple[QueueResponse, ...]
+    exchange_listing_complete: bool
     cluster_id: str | None = field(init=False)
     default_queue_types: Mapping[str, str | None] = field(init=False, repr=False)
     queues_by_id: Mapping[NodeId, QueueResponse] = field(init=False, repr=False)
@@ -184,6 +179,7 @@ class _TopologyBuilder:
                 exchanges=exchanges,
                 observed_queues=self.observed_queues,
                 observed_exchanges=self.observed_exchanges,
+                exchange_listing_complete=self.exchange_listing_complete,
             ),
             captured_users=(
                 tuple(CapturedUser(user.name, tuple(user.tags)) for user in self.response.users)
@@ -315,10 +311,10 @@ class _TopologyBuilder:
         if dlx is not None or self.user_policy_selections.get(queue_id) is not None:
             return dlx, routing_key, False
 
-        # The policy adapter maps omitted observations to None for graph
-        # construction. Absence requires a captured selector or policy evidence.
+        # The route adapter maps unavailable selectors to None. Absence needs
+        # a usable selector field or other policy evidence.
         selection_captured = (
-            "policy" in observed.model_fields_set if observed is not None else queue_id in self.user_policy_selections
+            _policy_selection_captured(observed) if observed is not None else queue_id in self.user_policy_selections
         )
         if selection_captured:
             return None, routing_key, False
@@ -397,18 +393,17 @@ class _TopologyBuilder:
         if policies_captured and not alternate_policy_vhosts and not missing_arguments:
             return exchanges
 
-        # The broker can omit the policy field on unselected exchanges. Keep
-        # that omission distinct from explicit null when evaluating routes.
-        omitted_selections = {
+        # Missing and empty selectors leave route evidence unavailable.
+        unavailable_selections = {
             self._node_id(vhost=exchange.vhost, name=exchange.name, kind=NodeKind.EXCHANGE)
             for exchange in self.observed_exchanges
-            if "policy" not in exchange.model_fields_set
+            if not _policy_selection_captured(exchange)
         }
         resolved = {edge.source for edge in alternate_edges}
         resolved.update(
             resource
             for resource, name in self.user_policy_selections.items()
-            if resource.kind == NodeKind.EXCHANGE and (name is not None or resource not in omitted_selections)
+            if resource.kind == NodeKind.EXCHANGE and (name is not None or resource not in unavailable_selections)
         )
         missing_policy = {
             exchange.id
@@ -532,6 +527,7 @@ def parse_cluster_topology(
     user_policy_selections: UserPolicySelections | None = None,
     observed_exchanges: Collection[ExchangeResponse] = (),
     observed_queues: Collection[QueueResponse] = (),
+    exchange_listing_complete: bool = False,
 ) -> ClusterTopology:
     """Build a configuration graph for the cluster represented by ``response``.
 
@@ -582,6 +578,8 @@ def parse_cluster_topology(
             Missing or empty membership means unknown; initial group sizes
             are not used. Selected/effective policy evidence resolves delivery
             settings; missing global timeout defaults remain unknown.
+        exchange_listing_complete: Whether observations represent a complete
+            exchange listing for the captured cluster scope.
 
     Returns:
         The parsed immutable configuration graph.
@@ -600,6 +598,7 @@ def parse_cluster_topology(
             ),
             observed_exchanges=tuple(observed_exchanges),
             observed_queues=tuple(observed_queues),
+            exchange_listing_complete=exchange_listing_complete,
         ).build()
     except TopologyError:
         raise

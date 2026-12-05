@@ -6,7 +6,15 @@ from urllib.parse import quote
 import pytest
 from tests.shared.live_broker import wait_for
 
-from rabbitmq_management_sdk import AuditCapture, ClassicQueueRequest, NotFoundError, QueueRequest, QuorumQueueRequest
+from rabbitmq_management_sdk import (
+    AuditCapture,
+    ClassicQueueRequest,
+    ClusterAuditor,
+    NotFoundError,
+    QueueRequest,
+    QuorumQueueRequest,
+    StreamQueueRequest,
+)
 from rabbitmq_management_sdk.resources.v4.policies.schemas import (
     OperatorPolicyApplyTo,
     OperatorPolicyRequest,
@@ -14,7 +22,7 @@ from rabbitmq_management_sdk.resources.v4.policies.schemas import (
     PolicyDefinition,
     PolicyRequest,
 )
-from rabbitmq_management_sdk.topology import PolicyKind
+from rabbitmq_management_sdk.topology import PolicyExchangeReferenceStatus, PolicyKind, PolicySettingDifference
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -46,6 +54,44 @@ def test_create_get_delete_regular_policy(live_client: RabbitMQClient) -> None:
         live_client.policies.delete(name)
     with pytest.raises(NotFoundError):
         live_client.policies.get(name)
+
+
+@pytest.mark.live
+def test_dormant_policy_exchange_references_use_broker_listing(
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI, tmp_path: Path
+) -> None:
+    vhost_path = quote(live_vhost, safe="")
+    management_api.request(
+        "PUT", f"exchanges/{vhost_path}/internal-parking", {"type": "fanout", "durable": True, "internal": True}
+    )
+    for name, scope, definition in (
+        ("alternate", PolicyApplyTo.EXCHANGES, PolicyDefinition(alternate_exchange="internal-parking")),
+        ("dlx", PolicyApplyTo.QUEUES, PolicyDefinition(dead_letter_exchange="absent-parking")),
+    ):
+        live_client.policies.create(
+            name, PolicyRequest(pattern="^future$", priority=1, definition=definition, apply_to=scope)
+        )
+
+    export_only = ClusterAuditor(live_client.admin.export_definitions())
+    assert [
+        (row.policy.name, row.status)
+        for row in export_only.policy_exchange_references()
+        if row.policy.vhost == live_vhost
+    ] == [
+        ("alternate", PolicyExchangeReferenceStatus.UNDETERMINED),
+        ("dlx", PolicyExchangeReferenceStatus.UNDETERMINED),
+    ]
+
+    path = tmp_path / "policy-references.json"
+    live_client.collect_audit_capture().save(path)
+    auditor = AuditCapture.load(path).to_auditor()
+    references = tuple(row for row in auditor.policy_exchange_references() if row.policy.vhost == live_vhost)
+    assert [(row.policy.name, row.target.name, row.status) for row in references] == [
+        ("alternate", "internal-parking", PolicyExchangeReferenceStatus.PRESENT),
+        ("dlx", "absent-parking", PolicyExchangeReferenceStatus.MISSING),
+    ]
+    assert auditor.audit().policy_exchange_references == auditor.policy_exchange_references()
+    assert all(node.id.vhost != live_vhost for node in auditor.topology.nodes)
 
 
 @pytest.mark.live
@@ -101,6 +147,117 @@ def test_policy_shadowing_and_broker_selections_survive_capture_replay(
         assert baseline is not None and winning is not None
         assert [item.name for item in baseline.selected_resources] == ["orders.classic"]
         assert [item.name for item in winning.selected_resources] == ["orders.quorum"]
+
+
+@pytest.mark.live
+def test_fractional_tie_consequences_compare_broker_declarations_and_replay_selections(
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI, tmp_path: Path
+) -> None:
+    queue_name = "orders.tied"
+    pattern = r"^orders\.tied$"
+    vhost_path = quote(live_vhost, safe="")
+    for name, ttl, exchange, byte_limit in (("a", 1000, "parking-a", 4000), ("b", 2000, "parking-b", 8000)):
+        common = {"pattern": pattern, "priority": 1.5, "apply-to": "queues"}
+        management_api.request(
+            "PUT",
+            f"policies/{vhost_path}/{name}",
+            {**common, "definition": {"message-ttl": ttl, "dead-letter-exchange": exchange}},
+        )
+        management_api.request(
+            "PUT", f"operator-policies/{vhost_path}/{name}", {**common, "definition": {"max-length-bytes": byte_limit}}
+        )
+        assert live_client.policies.get(name).priority == live_client.operator_policies.get(name).priority == 1.5
+
+    export_only = ClusterAuditor(live_client.admin.export_definitions())
+    before = {
+        row.tie.first.id.kind: row
+        for row in export_only.policy_priority_tie_consequences()
+        if row.tie.first.id.vhost == live_vhost
+    }
+    assert all(not row.first_selected_resources and not row.second_selected_resources for row in before.values())
+    assert {kind: row.differences for kind, row in before.items()} == {
+        PolicyKind.REGULAR: (
+            PolicySettingDifference("dead-letter-exchange", "parking-a", "parking-b", ("classic", "quorum")),
+            PolicySettingDifference("message-ttl", 1000, 2000, ("classic", "quorum")),
+        ),
+        PolicyKind.OPERATOR: (
+            PolicySettingDifference("max-length-bytes", 4000, 8000, ("classic", "quorum", "stream")),
+        ),
+    }
+
+    live_client.queues.create(queue_name, QueueRequest(arguments=QuorumQueueRequest()))
+
+    def tied_policies_selected() -> bool:
+        queue = live_client.queues.get(queue_name)
+        return queue.policy in {"a", "b"} and queue.operator_policy in {"a", "b"}
+
+    wait_for(tied_policies_selected, "regular and operator selections from tied policies")
+    path = tmp_path / "policy-tie.json"
+    capture = live_client.collect_audit_capture()
+    capture.save(path)
+    replay = AuditCapture.load(path)
+    auditor = replay.to_auditor()
+    results = auditor.policy_priority_tie_consequences()
+    selections = {
+        row.kind: row
+        for row in auditor.policy_inventory().selections
+        if row.resource.vhost == live_vhost and row.resource.name == queue_name
+    }
+    after = {row.tie.first.id.kind: row for row in results if row.tie.first.id.vhost == live_vhost}
+    assert after.keys() == before.keys() == selections.keys()
+    for kind, row in after.items():
+        assert row.differences == before[kind].differences
+        assert row.tie.first.priority == row.tie.second.priority == 1.5
+        selection = selections[kind]
+        assert selection.policy_name in {"a", "b"}
+        assert row.first_selected_resources == ((selection.resource,) if selection.policy_name == "a" else ())
+        assert row.second_selected_resources == ((selection.resource,) if selection.policy_name == "b" else ())
+    assert (
+        results
+        == capture.to_auditor().policy_priority_tie_consequences()
+        == auditor.audit().policy_priority_tie_consequences
+    )
+
+
+@pytest.mark.live
+def test_tie_consequences_exclude_streams_when_a_policy_includes_message_ttl(
+    live_client: RabbitMQClient, live_vhost: str, tmp_path: Path
+) -> None:
+    pattern = "^history$"
+    live_client.policies.create(
+        "bytes-a",
+        PolicyRequest(
+            pattern=pattern,
+            priority=10,
+            apply_to=PolicyApplyTo.ALL,
+            definition=PolicyDefinition(max_length_bytes=100000, message_ttl=60000),
+        ),
+    )
+    live_client.queues.create("history", QueueRequest(arguments=StreamQueueRequest()))
+    assert live_client.queues.get("history").policy is None
+    live_client.policies.create(
+        "bytes-b",
+        PolicyRequest(
+            pattern=pattern,
+            priority=10,
+            apply_to=PolicyApplyTo.QUEUES,
+            definition=PolicyDefinition(max_length_bytes=200000),
+        ),
+    )
+    wait_for(lambda: live_client.queues.get("history").policy == "bytes-b", "stream selects byte-only policy")
+
+    path = tmp_path / "mixed-scope-priority-tie.json"
+    live_client.collect_audit_capture().save(path)
+    auditor = AuditCapture.load(path).to_auditor()
+    (result,) = (row for row in auditor.policy_priority_tie_consequences() if row.tie.first.id.vhost == live_vhost)
+    assert (result.tie.first.id.name, result.tie.second.id.name) == ("bytes-a", "bytes-b")
+    assert result.differences == (
+        PolicySettingDifference("max-length-bytes", 100000, 200000, ("classic", "quorum")),
+        PolicySettingDifference("message-ttl", 60000, None, ("classic", "quorum")),
+    )
+    assert result.first_selected_resources == ()
+    assert [queue.name for queue in result.second_selected_resources] == ["history"]
+    assert auditor.audit().policy_priority_tie_consequences == auditor.policy_priority_tie_consequences()
 
 
 @pytest.mark.live

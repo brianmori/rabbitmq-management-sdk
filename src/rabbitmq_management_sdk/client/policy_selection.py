@@ -39,9 +39,7 @@ def build_user_policy_selections(
             raise TopologyValidationError(
                 f"Duplicate user policy selections for {resource!r}: {selections[resource]!r} and {policy_name!r}"
             )
-        if policy_name is not None and not policy_name:
-            raise TopologyValidationError("Observed user policy names must be non-empty")
-        selections[resource] = policy_name
+        selections[resource] = policy_name or None
 
     for queue in queues:
         add(

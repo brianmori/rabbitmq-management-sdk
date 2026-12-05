@@ -19,6 +19,7 @@ from rabbitmq_management_sdk.resources.v4.policies.schemas._definition import _P
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import (
     OperatorPolicyApplyTo,
     PolicyApplyTo,
+    _CapturedPolicyPriority,
 )
 
 # ---------------------------------------------------------------------------
@@ -181,7 +182,7 @@ class _ExportPolicyBase(RabbitMQResponse):
 
     pattern: str
     definition: ExportPolicySettings
-    priority: int = 0
+    priority: _CapturedPolicyPriority = 0
 
 
 class ClusterExportPolicy(_ExportPolicyBase):
@@ -578,7 +579,7 @@ class VhostExportPolicy(RabbitMQResponse):
     name: str
     pattern: str
     definition: ExportPolicySettings
-    priority: int = 0
+    priority: _CapturedPolicyPriority = 0
     apply_to: PolicyApplyTo = Field(PolicyApplyTo.ALL, alias="apply-to")
 
 

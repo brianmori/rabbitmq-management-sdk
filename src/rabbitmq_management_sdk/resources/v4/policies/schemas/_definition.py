@@ -2,6 +2,7 @@
 
 from typing import ClassVar
 
+from pydantic import StrictInt
 from typing_extensions import TypedDict
 
 from rabbitmq_management_sdk.resources._argument_map import JsonArgumentEntries, ResponseArgumentMap
@@ -15,26 +16,26 @@ from rabbitmq_management_sdk.resources.v4.common import (
 _PolicyFields = TypedDict(
     "_PolicyFields",
     {
-        "max-length": int | None,
-        "max-length-bytes": int | None,
-        "message-ttl": int | None,
-        "expires": int | None,
+        "max-length": StrictInt | None,
+        "max-length-bytes": StrictInt | None,
+        "message-ttl": StrictInt | None,
+        "expires": StrictInt | None,
         "overflow": OverflowBehaviour | None,
         "dead-letter-exchange": str | None,
         "dead-letter-routing-key": str | None,
         "dead-letter-strategy": DeadLetterStrategy | None,
-        "delivery-limit": int | None,
-        "consumer-timeout": int | None,
-        "consumer-disconnected-timeout": int | None,
+        "delivery-limit": StrictInt | None,
+        "consumer-timeout": StrictInt | None,
+        "consumer-disconnected-timeout": StrictInt | None,
         "delayed-retry-type": DelayedRetryType | None,
-        "delayed-retry-min": int | None,
-        "delayed-retry-max": int | None,
+        "delayed-retry-min": StrictInt | None,
+        "delayed-retry-max": StrictInt | None,
         "queue-leader-locator": CapturedPolicyLeaderLocator | None,
         "max-age": str | None,
-        "stream-filter-size-bytes": int | None,
-        "max-in-memory-length": int | None,
-        "max-in-memory-bytes": int | None,
-        "target-group-size": int | None,
+        "stream-filter-size-bytes": StrictInt | None,
+        "max-in-memory-length": StrictInt | None,
+        "max-in-memory-bytes": StrictInt | None,
+        "target-group-size": StrictInt | None,
         "alternate-exchange": str | None,
     },
     total=False,
