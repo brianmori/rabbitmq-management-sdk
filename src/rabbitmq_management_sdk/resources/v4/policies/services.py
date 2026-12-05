@@ -11,7 +11,7 @@ from rabbitmq_management_sdk.exceptions import NotFoundError, RabbitMQError
 from rabbitmq_management_sdk.resources.base import parse_list, parse_one
 from rabbitmq_management_sdk.resources.v4._write_version import QUORUM_POLICY_WRITE_VERSIONS, validate_write_version
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import PolicyApplyTo
-from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_request import PolicyDefinition
+from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_request import PolicyDefinition, PolicyRequest
 from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_response import (
     OperatorPolicyResponse,
     PolicyResponse,
@@ -20,10 +20,7 @@ from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_response impor
 if TYPE_CHECKING:
     from rabbitmq_management_sdk.client.config import RabbitMQVersion
     from rabbitmq_management_sdk.http_adapter import HttpAdapter
-    from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_request import (
-        OperatorPolicyRequest,
-        PolicyRequest,
-    )
+    from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_request import OperatorPolicyRequest
 
 
 def _policy_path(resource: str, vhost: str, name: str) -> str:
@@ -75,7 +72,7 @@ class PolicyManager:
         self._put(name, _policy_payload(request, strict=self._strict, broker_version=self._broker_version))
 
     def set_stream_retention(
-        self, name: str, *, stream_name: str, max_age: str, max_length_bytes: int, priority: int
+        self, name: str, *, stream_name: str, max_age: str, max_length_bytes: int, priority: int | float
     ) -> None:
         r"""Set age and byte retention in a dedicated regular stream policy.
 
@@ -89,7 +86,7 @@ class PolicyManager:
             stream_name: The raw name of an existing stream in this virtual host.
             max_age: Positive duration with a unit such as ``7D`` or ``24h``.
             max_length_bytes: Retention size limit in bytes.
-            priority: Explicit regular policy priority.
+            priority: Finite regular policy priority, including fractions.
 
         Raises:
             RabbitMQError: If the retention input is invalid, the queue is of
@@ -103,8 +100,14 @@ class PolicyManager:
         # Queue responses depend on the policy schemas, so resolve this dependency at call time.
         from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager  # noqa: PLC0415
 
+        pattern = rf"\A{re.escape(stream_name)}\z"
         try:
-            changes = PolicyDefinition(max_age=max_age, max_length_bytes=max_length_bytes)
+            request = PolicyRequest(
+                pattern=pattern,
+                apply_to=PolicyApplyTo.STREAMS,
+                priority=priority,
+                definition=PolicyDefinition(max_age=max_age, max_length_bytes=max_length_bytes),
+            )
         except ValidationError as exc:
             raise RabbitMQError("Invalid stream retention settings") from exc
 
@@ -114,27 +117,22 @@ class PolicyManager:
         if queue.policy and queue.policy != name:
             raise RabbitMQError(f"Stream {stream_name!r} selects regular policy {queue.policy!r}. Review it first")
 
-        pattern = rf"\A{re.escape(stream_name)}\z"
-        definition = changes.model_dump(by_alias=True, exclude_none=True)
+        payload = request.model_dump(by_alias=True, exclude_none=True)
         try:
             existing = self.get(name)
         except NotFoundError:
             existing = None
         if existing is not None:
-            if (existing.pattern, existing.apply_to, existing.priority) != (pattern, PolicyApplyTo.STREAMS, priority):
+            if (existing.pattern, existing.apply_to, existing.priority) != (
+                pattern,
+                request.apply_to,
+                request.priority,
+            ):
                 raise RabbitMQError(f"Policy {name!r} already exists with a different pattern, scope, or priority")
-            definition = existing.definition.model_dump() | definition
+            payload["definition"] = existing.definition.model_dump() | payload["definition"]
 
-        validate_write_version(definition, self._broker_version, QUORUM_POLICY_WRITE_VERSIONS)
-        self._put(
-            name,
-            {
-                "pattern": pattern,
-                "apply-to": PolicyApplyTo.STREAMS.value,
-                "priority": priority,
-                "definition": definition,
-            },
-        )
+        validate_write_version(payload["definition"], self._broker_version, QUORUM_POLICY_WRITE_VERSIONS)
+        self._put(name, payload)
 
     def delete(self, name: str) -> None:
         """Delete a policy from the configured virtual host."""

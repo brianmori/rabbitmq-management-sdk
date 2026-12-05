@@ -65,6 +65,31 @@ def test_policy_request_requires_all_rabbitmq_payload_fields() -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("request_model", [PolicyRequest, OperatorPolicyRequest])
+@pytest.mark.parametrize("priority", ["1.5", float("nan"), float("inf"), float("-inf")])
+def test_policy_requests_require_a_finite_numeric_priority(
+    request_model: type[PolicyRequest] | type[OperatorPolicyRequest], priority: object
+) -> None:
+    with pytest.raises(ValidationError, match="priority"):
+        request_model.model_validate(
+            {"pattern": ".*", "definition": {"max-length": 1000}, "priority": priority, "apply-to": "queues"}
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("request_model", [PolicyRequest, OperatorPolicyRequest])
+@pytest.mark.parametrize("priority", [2, 2.0, "2"])
+def test_policy_requests_preserve_integer_priority_inputs(
+    request_model: type[PolicyRequest] | type[OperatorPolicyRequest], priority: object
+) -> None:
+    request = request_model.model_validate(
+        {"pattern": ".*", "definition": {"max-length": 1000}, "priority": priority, "apply-to": "queues"}
+    )
+    assert type(request.priority) is int
+    assert request.priority == 2
+
+
+@pytest.mark.unit
 def test_operator_policy_rejects_exchange_scope() -> None:
     with pytest.raises(ValidationError):
         OperatorPolicyRequest.model_validate(

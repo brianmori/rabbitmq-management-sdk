@@ -44,8 +44,9 @@ scope, priority, and definition.
 }
 ```
 
-An existing policy with the same name must already use the generated exact
-pattern, stream scope, and supplied priority. The helper updates only
+The priority can be a finite integer or fraction. An existing policy with
+the same name must already use the generated exact pattern, stream scope,
+and supplied priority. The helper updates only
 `max-age` and `max-length-bytes`, preserving the other definition keys. Set
 segment size and initial replica count when declaring the stream with
 `StreamQueueRequest`. Retention deletion works at segment granularity.

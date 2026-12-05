@@ -63,9 +63,11 @@ def test_stream_retention_age_syntax(
     live_client.queues.create("age", QueueRequest(arguments=StreamQueueRequest(max_age="7D")))
     assert live_client.queues.get("age").arguments.model_dump(by_alias=True)["x-max-age"] == "7D"
     live_client.policies.set_stream_retention(
-        "age-upper", stream_name="age", max_age="7D", max_length_bytes=1_000_000, priority=1
+        "age-upper", stream_name="age", max_age="7D", max_length_bytes=1_000_000, priority=1.5
     )
-    assert live_client.policies.get("age-upper").definition.max_age == "7D"
+    policy = live_client.policies.get("age-upper")
+    assert policy.priority == 1.5
+    assert policy.definition.max_age == "7D"
 
 
 def test_stream_retention_refuses_shared_and_competing_policies(live_client: RabbitMQClient) -> None:

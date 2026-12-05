@@ -40,6 +40,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Accept finite fractional priorities when writing regular and operator
+  policies, including through `set_stream_retention()`.
 - Preserve fractional priorities in policy exports, responses, and topology
   findings. Reject coercion of malformed integer policy settings.
 - Exclude incompatible queue types from policy tie consequences when a key

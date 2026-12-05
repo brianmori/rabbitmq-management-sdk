@@ -151,20 +151,28 @@ def test_policy_shadowing_and_broker_selections_survive_capture_replay(
 
 @pytest.mark.live
 def test_fractional_tie_consequences_compare_broker_declarations_and_replay_selections(
-    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI, tmp_path: Path
+    live_client: RabbitMQClient, live_vhost: str, tmp_path: Path
 ) -> None:
     queue_name = "orders.tied"
     pattern = r"^orders\.tied$"
-    vhost_path = quote(live_vhost, safe="")
     for name, ttl, exchange, byte_limit in (("a", 1000, "parking-a", 4000), ("b", 2000, "parking-b", 8000)):
-        common = {"pattern": pattern, "priority": 1.5, "apply-to": "queues"}
-        management_api.request(
-            "PUT",
-            f"policies/{vhost_path}/{name}",
-            {**common, "definition": {"message-ttl": ttl, "dead-letter-exchange": exchange}},
+        live_client.policies.create(
+            name,
+            PolicyRequest(
+                pattern=pattern,
+                priority=1.5,
+                apply_to=PolicyApplyTo.QUEUES,
+                definition=PolicyDefinition(message_ttl=ttl, dead_letter_exchange=exchange),
+            ),
         )
-        management_api.request(
-            "PUT", f"operator-policies/{vhost_path}/{name}", {**common, "definition": {"max-length-bytes": byte_limit}}
+        live_client.operator_policies.create(
+            name,
+            OperatorPolicyRequest(
+                pattern=pattern,
+                priority=1.5,
+                apply_to=OperatorPolicyApplyTo.QUEUES,
+                definition=PolicyDefinition(max_length_bytes=byte_limit),
+            ),
         )
         assert live_client.policies.get(name).priority == live_client.operator_policies.get(name).priority == 1.5
 

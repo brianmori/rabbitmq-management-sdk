@@ -21,6 +21,10 @@ assert body["arguments"]["x-dead-letter-exchange"] == "failures"
 
 The manager may further apply its documented strict/compatibility behavior.
 
+Pass a finite `int` or `float` as the priority for a regular or operator
+policy. For example, `priority=1.5` is sent to RabbitMQ as `1.5` and preserved
+in the response. This also applies to the stream retention helper.
+
 Stream declarations and new policy definitions share RabbitMQ's case-sensitive
 retention age format. Use `7D` for seven days. To change age and byte retention
 on a running stream, see the [management HTTP lifecycle example](stream-lifecycle.md).

@@ -13,6 +13,7 @@ from rabbitmq_management_sdk.resources.v4.common import (
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import (
     OperatorPolicyApplyTo,
     PolicyApplyTo,
+    _WritePolicyPriority,
 )
 
 
@@ -83,7 +84,7 @@ class PolicyRequest(RabbitMQRequest):
 
     pattern: str
     definition: PolicyDefinition
-    priority: int
+    priority: _WritePolicyPriority
     apply_to: PolicyApplyTo = Field(alias="apply-to")
 
 
@@ -95,5 +96,5 @@ class OperatorPolicyRequest(RabbitMQRequest):
 
     pattern: str
     definition: PolicyDefinition
-    priority: int
+    priority: _WritePolicyPriority
     apply_to: OperatorPolicyApplyTo = Field(alias="apply-to")
