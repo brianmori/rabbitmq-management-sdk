@@ -399,8 +399,10 @@ the queue's cluster and vhost.
 The byte and exchange predicates use the queue's resolved configuration.
 [Queue limits](queue-limits.md) explains the precedence of policy and
 declaration inputs. A matching configured name satisfies the dead-letter
-condition even when the exchange is missing from the capture. Inspect exchange
-existence and routing destinations in the [dead-letter coverage report](dead-letter-coverage.md).
+condition even when the exchange is missing from the capture. Conflicting
+routing keys on edges to the same exchange leave that identity known. Edges to
+distinct target exchanges leave the condition undetermined. The coverage report
+shows routing conflicts and exchange presence. [Dead-letter coverage](dead-letter-coverage.md).
 
 Run this example from the repository root with the SDK installed. It uses a
 saved RabbitMQ 4.3.6 capture with an operator cap of 2,048 bytes on `orders`.

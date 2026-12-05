@@ -19,6 +19,7 @@ from rabbitmq_management_sdk.topology import (
     DeadLetterCoverageStatus,
     DeadLetterUncertainty,
     EdgeKind,
+    ExchangeNode,
     NodeId,
     NodeKind,
     PolicyCondition,
@@ -441,6 +442,57 @@ def test_dlx_contract_detects_unset_graph_configuration_with_named_edge() -> Non
     setting = result.conditions[0].evidence
     assert isinstance(setting, ConfigurationValue)
     assert setting.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+
+
+@pytest.mark.parametrize(
+    ("routes", "verdict"),
+    [
+        pytest.param((("parking", "a"), ("parking", "b")), RoutingVerdict.SATISFIED, id="shared-target"),
+        pytest.param((("parking", "a"), ("other", "a")), RoutingVerdict.UNDETERMINED, id="distinct-targets"),
+        pytest.param((("parking", "a"),), RoutingVerdict.SATISFIED, id="single-matching-edge"),
+        pytest.param((("other", "a"),), RoutingVerdict.VIOLATED, id="single-different-edge"),
+    ],
+)
+def test_dlx_contract_on_topology_resolves_distinct_targets_independently_of_routing_keys(
+    routes: tuple[tuple[str, str], ...], verdict: RoutingVerdict
+) -> None:
+    edges = frozenset(
+        TopologyEdge(_WORKER, replace(_PARKING, name=name), EdgeKind.DEAD_LETTER, routing_key=key)
+        for name, key in routes
+    )
+    topology = ClusterTopology(
+        exchanges=frozenset(ExchangeNode(edge.target, "direct", internal=False, durable=True) for edge in edges),
+        queues=frozenset({QueueNode(_WORKER, "classic", True)}),
+        shovels=frozenset(),
+        edges=edges,
+        cluster_id=_CLUSTER,
+    )
+    auditor = ClusterAuditor.from_topology(topology)
+    contract = PolicyContract("requires parking", _WORKER, (PolicyCondition.dead_letter_exchange_is(_PARKING),))
+
+    (result,) = auditor.evaluate_policy_contracts([contract])
+    assert result.verdict is verdict
+    setting = result.conditions[0].evidence
+    assert isinstance(setting, ConfigurationValue)
+    if verdict is RoutingVerdict.UNDETERMINED:
+        assert setting.status is ConfigurationStatus.UNKNOWN
+        assert setting.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+    else:
+        assert setting.status is ConfigurationStatus.KNOWN
+        assert setting.value == routes[0][0]
+
+    (coverage,) = auditor.dead_letter_coverage()
+    if len(routes) == 1:
+        ((name, key),) = routes
+        assert coverage.status is DeadLetterCoverageStatus.NO_DESTINATION
+        assert coverage.dead_letter_exchange == replace(_PARKING, name=name)
+        assert coverage.routing_key == key
+        assert coverage.issues == ()
+    else:
+        assert coverage.status is DeadLetterCoverageStatus.UNDETERMINED
+        assert coverage.routing_key is None
+        (issue,) = coverage.issues
+        assert issue.reason is DeadLetterUncertainty.CONFLICTING_ROUTES
 
 
 @pytest.mark.parametrize(
