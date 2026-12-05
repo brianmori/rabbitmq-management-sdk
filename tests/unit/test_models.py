@@ -15,6 +15,7 @@ import pytest
 
 from rabbitmq_management_sdk import RabbitMQError, TopologyValidationError
 from rabbitmq_management_sdk.topology import (
+    CapturedUser,
     ClusterTopology,
     CompetingShovelConsumers,
     ConfigurationEvidence,
@@ -41,6 +42,8 @@ from rabbitmq_management_sdk.topology import (
     PolicyKind,
     PolicySelection,
     PolicySelectionStatus,
+    PrincipalPermissions,
+    PrincipalPermissionsInventory,
     QueueLimitsConfiguration,
     QueueNode,
     QueueTypeGroup,
@@ -66,6 +69,7 @@ from rabbitmq_management_sdk.topology import (
     TopologyNode,
     VhostLimit,
     VhostLimitStatus,
+    VhostPermission,
     VhostPermissions,
     VhostPermissionsInventory,
     VhostQueueInventory,
@@ -112,6 +116,24 @@ def test_vhost_permissions_metadata_is_immutable_and_validated() -> None:
         VhostPermissionsInventory((row, row))
     with pytest.raises(TopologyValidationError, match="agree with section presence"):
         VhostPermissionsInventory((row,), permissions_captured=True)
+
+
+def test_principal_inventory_validates_ownership_and_rebuilds_lookup_on_transfer() -> None:
+    user = CapturedUser("app", ("monitoring", "management"))
+    row = PrincipalPermissions("app", tags=user.tags, permissions=(("/v", VhostPermission("app", "", ".*", "")),))
+    inventory = PrincipalPermissionsInventory((row,), users_captured=True, permissions_captured=True)
+    assert inventory.by_principal["app"].tags == ("management", "monitoring")
+    restored = pickle.loads(pickle.dumps(inventory))
+    assert restored == inventory
+    assert restored.by_principal["app"] == row
+    with pytest.raises(FrozenInstanceError):
+        user.tags = ()  # type: ignore[misc]
+    with pytest.raises(TopologyValidationError, match="this principal's grants"):
+        replace(row, principal="other")
+    with pytest.raises(TopologyValidationError, match="distinct names"):
+        replace(inventory, principals=(row, row))
+    with pytest.raises(TopologyValidationError, match="agree with section presence"):
+        replace(inventory, users_captured=False)
 
 
 def _exchange(

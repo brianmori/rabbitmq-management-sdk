@@ -51,6 +51,7 @@ from rabbitmq_management_sdk.topology.policy_routes import (
     resolve_alternate_exchange,
     resolve_dead_letter_values,
 )
+from rabbitmq_management_sdk.topology.principal_permissions import CapturedUser
 from rabbitmq_management_sdk.topology.queue_configuration import _Resolver, captured_broker_version
 from rabbitmq_management_sdk.topology.queue_limits import resolve_queue_limits
 from rabbitmq_management_sdk.topology.quorum_configuration import resolve_quorum_delivery
@@ -180,6 +181,11 @@ class _TopologyBuilder:
                 exchanges=exchanges,
                 observed_queues=self.observed_queues,
                 observed_exchanges=self.observed_exchanges,
+            ),
+            captured_users=(
+                tuple(CapturedUser(user.name, tuple(user.tags)) for user in self.response.users)
+                if "users" in self.response.model_fields_set
+                else None
             ),
         )
 

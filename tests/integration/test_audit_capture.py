@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import pickle
 import traceback
+from dataclasses import asdict
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import quote
@@ -24,17 +26,22 @@ from rabbitmq_management_sdk import (
 )
 from rabbitmq_management_sdk.http_adapter import factory
 from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
     BindingComparison,
+    CapturedUser,
     ComparisonEvidence,
     ComparisonGap,
     EdgeKind,
     NodeId,
     NodeKind,
+    PrincipalPermissions,
     RoutingCondition,
     RoutingContract,
     RoutingVerdict,
     TopologyEdge,
+    VhostPermission,
+    VhostTopicPermission,
 )
 
 if TYPE_CHECKING:
@@ -155,6 +162,138 @@ def test_collect_multiple_pages_and_replay_existing_audit(tmp_path: Path, monkey
     assert comparison.bindings.added == comparison.bindings.removed == ()
     assert comparison.queues.added == comparison.queues.removed == ()
     assert comparison.policy_selections.changed == ()
+
+
+def test_principal_lookup_orders_grants_and_survives_replay_and_graph_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    password_hash = "synthetic-user-hash"
+    hashing_algorithm = "synthetic-user-algorithm"
+    password = "synthetic-user-password"
+    limit_key = "synthetic-user-limit"
+    definitions = {
+        "users": [
+            {
+                "name": "writer",
+                "tags": ["monitoring", "management"],
+                "password_hash": password_hash,
+                "hashing_algorithm": hashing_algorithm,
+                "password": password,
+                "limits": {limit_key: 2},
+            },
+            {"name": "idle", "tags": [], "password_hash": password_hash, "hashing_algorithm": hashing_algorithm},
+        ],
+        "vhosts": [{"name": "/west"}, {"name": "/east"}],
+        "permissions": [
+            {"user": "writer", "vhost": "/west", "configure": "(", "write": ".*", "read": "^(.*)$"},
+            {"user": "writer", "vhost": "/east", "configure": ".*", "write": r"^orders\.in$", "read": ".*"},
+        ],
+        "topic_permissions": [
+            {"user": "writer", "vhost": "/east", "exchange": "events", "write": ".*", "read": ""},
+            {"user": "topic-only", "vhost": "/unlisted", "exchange": "events", "write": "^$", "read": "^$"},
+            {"user": "writer", "vhost": "/west", "exchange": "events", "write": "^$", "read": "^$"},
+            {"user": "writer", "vhost": "/east", "exchange": "archive", "write": "^.*$", "read": ".*"},
+        ],
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        assert request.url.path in {"/api/queues", "/api/exchanges"}
+        return httpx2.Response(200, json=_page(request, []))
+
+    path = tmp_path / "principal-permissions.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    assert password_hash not in path.read_text()
+    assert password not in path.read_text()
+
+    direct = ClusterAuditor(ClusterDefinitionsResponse.model_validate(definitions))
+    inventory = direct.principal_permissions_inventory()
+    assert inventory.users_captured and inventory.permissions_captured and inventory.topic_permissions_captured
+    idle, topic_only, writer = inventory.principals
+    assert idle == PrincipalPermissions("idle", (), (), ())
+    assert topic_only == PrincipalPermissions(
+        "topic-only", None, (), (("/unlisted", VhostTopicPermission("topic-only", "events", "^$", "^$")),)
+    )
+    assert writer == PrincipalPermissions(
+        "writer",
+        ("management", "monitoring"),
+        (
+            ("/east", VhostPermission("writer", ".*", r"^orders\.in$", ".*")),
+            ("/west", VhostPermission("writer", "(", ".*", "^(.*)$")),
+        ),
+        (
+            ("/east", VhostTopicPermission("writer", "archive", "^.*$", ".*")),
+            ("/east", VhostTopicPermission("writer", "events", ".*", "")),
+            ("/west", VhostTopicPermission("writer", "events", "^$", "^$")),
+        ),
+    )
+    assert writer.permissions is not None and writer.topic_permissions is not None
+    (_, east), (_, west) = writer.permissions
+    assert east.configure_is_wildcard and east.read_is_wildcard and not east.write_is_wildcard
+    assert west.write_is_wildcard and not west.configure_is_wildcard and not west.read_is_wildcard
+    (_, archive), (_, events), _ = writer.topic_permissions
+    assert archive.read_is_wildcard and not archive.write_is_wildcard
+    assert events.write_is_wildcard and not events.read_is_wildcard
+    assert direct.topology.captured_users == (CapturedUser("idle", ()), CapturedUser("writer", writer.tags or ()))
+    assert not direct.topology.nodes and not direct.topology.edges
+
+    serialized = pickle.dumps(direct.topology)
+    restored = ClusterAuditor.from_topology(pickle.loads(serialized))
+    replay = AuditCapture.load(path).to_auditor()
+    for auditor in (direct, replay, restored):
+        report = auditor.audit()
+        assert auditor.topology == direct.topology
+        assert auditor.principal_permissions_inventory() == report.principal_permissions_inventory == inventory
+        assert auditor.principal_lookup("writer") == writer
+        assert auditor.principal_lookup("topic-only") == topic_only
+        assert auditor.principal_lookup("idle") == idle
+        assert auditor.principal_lookup("Writer") is None
+        assert tuple(report.principal_permissions_inventory.by_principal) == ("idle", "topic-only", "writer")
+        graph_text = repr(auditor.topology)
+        report_text = repr(asdict(report))
+        for secret in (password_hash, password, hashing_algorithm, limit_key):
+            assert secret.encode() not in serialized
+            assert secret not in graph_text
+            assert secret not in report_text
+
+
+@pytest.mark.parametrize("permissions_captured", [False, True])
+@pytest.mark.parametrize("topic_permissions_captured", [False, True])
+def test_principal_empty_and_omitted_grant_sections_survive_replay_and_graph_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, permissions_captured: bool, topic_permissions_captured: bool
+) -> None:
+    definitions: dict[str, object] = {
+        "users": [{"name": "idle", "tags": [], "password_hash": "test", "hashing_algorithm": "test"}]
+    }
+    if permissions_captured:
+        definitions["permissions"] = []
+    if topic_permissions_captured:
+        definitions["topic_permissions"] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        payload = definitions if request.url.path == "/api/definitions" else _page(request, [])
+        return httpx2.Response(200, json=payload)
+
+    path = tmp_path / "principal-sections.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+
+    direct = ClusterAuditor(ClusterDefinitionsResponse.model_validate(definitions))
+    replay = AuditCapture.load(path).to_auditor()
+    restored = ClusterAuditor.from_topology(direct.topology)
+    expected = PrincipalPermissions(
+        "idle", (), () if permissions_captured else None, () if topic_permissions_captured else None
+    )
+    for auditor in (direct, replay, restored):
+        inventory = auditor.principal_permissions_inventory()
+        assert inventory.users_captured
+        assert inventory.permissions_captured == permissions_captured
+        assert inventory.topic_permissions_captured == topic_permissions_captured
+        assert inventory.principals == (expected,)
+        assert auditor.audit().principal_permissions_inventory == inventory
+        assert auditor.principal_lookup("idle") == expected
 
 
 @pytest.mark.parametrize("later", ["failed-page", "omitted-bindings", "empty-bindings"])

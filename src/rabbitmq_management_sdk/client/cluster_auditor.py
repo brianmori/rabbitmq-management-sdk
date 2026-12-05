@@ -38,6 +38,10 @@ from rabbitmq_management_sdk.topology.models import ClusterTopology, NodeId, Pol
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key
 from rabbitmq_management_sdk.topology.parser import parse_cluster_topology
 from rabbitmq_management_sdk.topology.policy_inventory import policy_inventory
+from rabbitmq_management_sdk.topology.principal_permissions import (
+    PrincipalPermissionsInventory,
+    build_principal_permissions_inventory,
+)
 from rabbitmq_management_sdk.topology.queue_inventory import QueueTypeInventory, queue_type_inventory
 from rabbitmq_management_sdk.topology.queue_limits import queue_limits, stream_retention
 from rabbitmq_management_sdk.topology.quorum import QuorumQueueConfiguration, quorum_delivery_configuration
@@ -77,6 +81,7 @@ if TYPE_CHECKING:
         ShovelNode,
         TopologyEdge,
     )
+    from rabbitmq_management_sdk.topology.principal_permissions import PrincipalPermissions
     from rabbitmq_management_sdk.topology.queue_limits import QueueLimits, StreamRetention
     from rabbitmq_management_sdk.topology.quorum_resilience import QuorumFailureScenario
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
@@ -120,6 +125,9 @@ class TopologyAuditReport:
     vhost_permissions_inventory: VhostPermissionsInventory = field(default_factory=VhostPermissionsInventory)
     policy_inventory: PolicyInventory = field(default_factory=PolicyInventory)
     stream_retention: tuple[StreamRetention, ...] = ()
+    principal_permissions_inventory: PrincipalPermissionsInventory = field(
+        default_factory=PrincipalPermissionsInventory
+    )
 
 
 class ClusterAuditor:
@@ -506,6 +514,27 @@ class ClusterAuditor:
         """Return captured per-vhost permission declarations and queue and connection caps."""
         return vhost_permissions_inventory(self._topology)
 
+    @cached_property
+    def _principal_permissions_inventory(self) -> PrincipalPermissionsInventory:
+        return build_principal_permissions_inventory(self._topology)
+
+    def principal_permissions_inventory(self) -> PrincipalPermissionsInventory:
+        """Return captured users and grants grouped by exact principal name."""
+        return self._principal_permissions_inventory
+
+    def principal_lookup(self, principal: str) -> PrincipalPermissions | None:
+        """Look up captured management tags and grants for a principal across all vhosts.
+
+        Returns:
+            The captured row, or None if the name appears in none of the captured sections.
+
+        Raises:
+            TopologyAnalysisError: If principal is not a string.
+        """
+        if not isinstance(principal, str):
+            raise TopologyAnalysisError(f"principal must be a string, got {type(principal).__name__}")
+        return self.principal_permissions_inventory().by_principal.get(principal)
+
     def policy_inventory(self) -> PolicyInventory:
         """Return declared policies and separate resource-level selection evidence."""
         return policy_inventory(self._topology)
@@ -657,4 +686,5 @@ class ClusterAuditor:
             vhost_permissions_inventory=self.vhost_permissions_inventory(),
             policy_inventory=self.policy_inventory(),
             stream_retention=self.stream_retention(),
+            principal_permissions_inventory=self.principal_permissions_inventory(),
         )

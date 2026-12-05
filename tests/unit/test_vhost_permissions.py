@@ -11,6 +11,7 @@ from rabbitmq_management_sdk.topology import (
     ClusterTopology,
     NodeId,
     NodeKind,
+    PrincipalPermissionsInventory,
     QueueNode,
     VhostLimit,
     VhostLimitStatus,
@@ -133,3 +134,17 @@ def test_hand_built_graph_has_vhosts_with_unavailable_capture_evidence() -> None
     assert auditor.vhost_permissions_inventory() == VhostPermissionsInventory(
         (VhostPermissions("/empty"), VhostPermissions("/resource"))
     )
+    assert auditor.principal_permissions_inventory() == PrincipalPermissionsInventory()
+
+
+def test_principal_users_section_presence_and_conflicting_tags() -> None:
+    user = {"name": "app", "password_hash": "test", "hashing_algorithm": "test"}
+    declared = ClusterAuditor(
+        ClusterDefinitionsResponse.model_validate({"users": [{**user, "tags": []}, {**user, "tags": ["management"]}]})
+    )
+    principal = declared.principal_lookup("app")
+    assert declared.principal_permissions_inventory().users_captured
+    assert principal is not None and principal.tags is None
+
+    empty = ClusterAuditor(ClusterDefinitionsResponse.model_validate({"users": []})).principal_permissions_inventory()
+    assert empty == PrincipalPermissionsInventory(users_captured=True)

@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 
 from rabbitmq_management_sdk import ClusterAuditor
-from rabbitmq_management_sdk.topology import VhostLimit, VhostLimitStatus, VhostPermission, VhostTopicPermission
+from rabbitmq_management_sdk.topology import (
+    PrincipalPermissions,
+    VhostLimit,
+    VhostLimitStatus,
+    VhostPermission,
+    VhostTopicPermission,
+)
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent / "vhost-permissions"
@@ -30,6 +36,18 @@ def test_vhost_permissions_and_runtime_limits_from_rabbitmq_42_capture() -> None
     assert topic.max_queues == VhostLimit(VhostLimitStatus.UNSET)
     assert topic.max_connections == VhostLimit(VhostLimitStatus.CAPPED, 60)
     assert auditor.audit().vhost_permissions_inventory == inventory
+    principals = auditor.principal_permissions_inventory()
+    assert not principals.users_captured
+    assert principals.permissions_captured and principals.topic_permissions_captured
+    assert auditor.principal_lookup("application") == PrincipalPermissions(
+        "application",
+        permissions=(
+            ("/limited", VhostPermission("application", ".*", ".*", ".*")),
+            ("/no-cap", VhostPermission("application", ".*", ".*", ".*")),
+            ("/topic", VhostPermission("application", ".*", ".*", ".*")),
+        ),
+        topic_permissions=(("/topic", VhostTopicPermission("application", "amq.fanout", ".*", ".*")),),
+    )
 
 
 def test_vhost_permissions_and_empty_limit_mirror_from_rabbitmq_43_capture() -> None:
@@ -41,3 +59,6 @@ def test_vhost_permissions_and_empty_limit_mirror_from_rabbitmq_43_capture() -> 
     assert row.permissions == (VhostPermission("operator", ".*", ".*", ".*"),)
     assert row.topic_permissions == ()
     assert row.max_queues == row.max_connections == VhostLimit(VhostLimitStatus.UNSET)
+    assert auditor.principal_lookup("operator") == PrincipalPermissions(
+        "operator", permissions=(("/control", VhostPermission("operator", ".*", ".*", ".*")),), topic_permissions=()
+    )
