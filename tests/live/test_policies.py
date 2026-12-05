@@ -150,6 +150,48 @@ def test_policy_shadowing_and_broker_selections_survive_capture_replay(
 
 
 @pytest.mark.live
+@pytest.mark.parametrize(
+    ("high_definition", "selected_policy"),
+    [
+        pytest.param(PolicyDefinition(message_ttl=1000), "low", id="ineligible-higher-policy"),
+        pytest.param(PolicyDefinition(max_length_bytes=2048), "high", id="eligible-higher-policy"),
+    ],
+)
+def test_policy_shadowing_requires_stream_eligibility(
+    live_client: RabbitMQClient, live_vhost: str, high_definition: PolicyDefinition, selected_policy: str
+) -> None:
+    for name, priority, scope, definition in (
+        ("low", 1, PolicyApplyTo.STREAMS, PolicyDefinition(max_length_bytes=1024)),
+        ("high", 2, PolicyApplyTo.QUEUES, high_definition),
+    ):
+        live_client.policies.create(
+            name, PolicyRequest(pattern="^review", priority=priority, apply_to=scope, definition=definition)
+        )
+
+    queue_name = "review-stream"
+    live_client.queues.create(queue_name, QueueRequest(arguments=StreamQueueRequest()))
+    wait_for(lambda: live_client.queues.get(queue_name).policy == selected_policy, "stream selects eligible policy")
+
+    auditor = live_client.collect_audit_capture().to_auditor()
+    assert [
+        row.policy_name
+        for row in auditor.policy_inventory().selections
+        if row.resource.vhost == live_vhost and row.resource.name == queue_name and row.kind == PolicyKind.REGULAR
+    ] == [selected_policy]
+    findings = auditor.policy_shadowing()
+    assert auditor.audit().policy_shadowing == findings
+    vhost_findings = tuple(row for row in findings if row.declaration.id.vhost == live_vhost)
+    if selected_policy == "low":
+        assert vhost_findings == ()
+    else:
+        (finding,) = vhost_findings
+        assert finding.declaration.id.name == "low"
+        assert [policy.id.name for policy in finding.higher_priority_policies] == ["high"]
+        assert finding.covered_resource_types == ("stream",)
+        assert finding.fully_shadowed
+
+
+@pytest.mark.live
 def test_fractional_tie_consequences_compare_broker_declarations_and_replay_selections(
     live_client: RabbitMQClient, live_vhost: str, tmp_path: Path
 ) -> None:

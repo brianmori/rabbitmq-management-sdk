@@ -603,7 +603,7 @@ class ClusterAuditor:
         return policy_priority_tie_consequences(self._topology, self.potential_policy_priority_ties())
 
     def policy_shadowing(self) -> tuple[PolicyShadowing, ...]:
-        """Return policies whose scopes are partly or fully covered by higher priorities."""
+        """Return policies whose eligible resource types are covered partly or fully by higher priorities."""
         return policy_shadowing(self._topology)
 
     def policy_exchange_references(self) -> tuple[PolicyExchangeReference, ...]:

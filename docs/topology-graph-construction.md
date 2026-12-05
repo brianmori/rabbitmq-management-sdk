@@ -224,7 +224,8 @@ transfer. The inventory supplies the inputs for
 [policy shadowing](policy-inventory.md#review-policy-shadowing).
 The inventory retains immutable scalar settings and the keys used to check
 queue-type policy exclusions for
-[comparing tied definitions](policy-inventory.md#compare-settings-in-a-potential-tie)
+[comparing tied definitions](policy-inventory.md#compare-settings-in-a-potential-tie) and
+[checking shadowing eligibility](policy-inventory.md#review-policy-shadowing)
 after replay or topology transfer. It records whether a supported key was
 omitted or its value was unavailable for comparison.
 It also retains the names and presence status of
