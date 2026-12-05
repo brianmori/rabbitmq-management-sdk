@@ -221,7 +221,7 @@ an `apply_to` scope of `all`. The audit uses the queue policy exclusions shared
 by RabbitMQ 4.2 and 4.3 and compares the settings below.
 [RabbitMQ 4.2.9 applicability check](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_queue_type.erl#L426-L432),
 [4.2.9 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_stream_queue.erl#L1412-L1423),
-[4.3.6 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_stream_queue.erl#L1415-L1429).
+[4.3.8 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_stream_queue.erl#L1418-L1432).
 
 | Resource types | Policy keys |
 | --- | --- |
@@ -261,17 +261,26 @@ declarations with identical pattern text in the same cluster, vhost, and policy
 kind. It works from definitions alone, including when the capture has no matching
 resources. [RabbitMQ policy priorities](https://www.rabbitmq.com/docs/4.2/policies#policy-priorities).
 
-Each `PolicyShadowing` row contains the lower-priority `declaration` and every
-overlapping `higher_priority_policies` declaration. `covered_resource_types`
-combines their overlap with the lower-priority scope. `remaining_resource_types`
-lists the types left in that scope by this comparison. The supported types are
-`classic`, `exchange`, `quorum`, and `stream`. `fully_shadowed` is true when the
-combined coverage leaves no supported type in the lower-priority scope. For
-example, `queues` and `exchanges` can together cover an `all` declaration. Use
-`policy_lookup()` for actual broker-reported selections.
+The audit narrows each policy's `apply_to` scope using captured definition keys
+and the [same queue-type exclusions used for priority ties](#compare-settings-in-a-potential-tie).
+For example, on RabbitMQ 4.2.9 and 4.3.8, a priority-2 `queues` policy with
+`message-ttl` contributes no stream coverage. A priority-1 `streams` policy
+with `max-length-bytes` and the same `^review` pattern can still be selected
+for `review-stream`. If the higher-priority policy instead sets `max-length-bytes`,
+it can cover streams and fully shadow the lower-priority policy.
 
-Run this example with the SDK installed. It uses captured declaration headers
-and needs no queue or exchange observations.
+Each `PolicyShadowing` row contains the lower-priority `declaration` and every
+higher-priority declaration that shares an eligible resource type, in
+`higher_priority_policies`. `covered_resource_types` combines those overlaps.
+`remaining_resource_types` lists the lower-priority declaration's eligible types
+left uncovered. The supported types are `classic`, `exchange`, `quorum`, and
+`stream`. `fully_shadowed` is true when the combined coverage leaves no eligible
+type uncovered. For example, eligible `queues` and `exchanges` policies can
+together cover an `all` declaration. A declaration with no eligible overlap
+produces no row. Use `policy_lookup()` for actual broker-reported selections.
+
+Run this example with the SDK installed. It uses policy declarations and needs
+no queue or exchange observations.
 
 ```python
 from rabbitmq_management_sdk import ClusterAuditor

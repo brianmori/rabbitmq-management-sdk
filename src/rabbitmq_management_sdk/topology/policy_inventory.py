@@ -103,7 +103,7 @@ _UNSUPPORTED_QUEUE_POLICY_KEYS = {
         "overflow",
     },
 }
-_TIE_APPLICABILITY_KEYS = frozenset().union(*_UNSUPPORTED_QUEUE_POLICY_KEYS.values())
+_QUEUE_POLICY_ELIGIBILITY_KEYS = frozenset().union(*_UNSUPPORTED_QUEUE_POLICY_KEYS.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +146,7 @@ class PolicyPriorityTieConsequence:
 
 @dataclass(frozen=True, slots=True)
 class PolicyShadowing:
-    """A declaration whose scope overlaps higher-priority policies with the same pattern."""
+    """A declaration sharing eligible resource types with higher-priority policies of the same pattern."""
 
     declaration: PolicyDeclaration
     higher_priority_policies: tuple[PolicyDeclaration, ...]
@@ -155,7 +155,7 @@ class PolicyShadowing:
 
     @property
     def fully_shadowed(self) -> bool:
-        """Return whether the higher-priority policies cover every supported type in scope."""
+        """Return whether the higher-priority policies cover every eligible type in scope."""
         return not self.remaining_resource_types
 
 
@@ -278,7 +278,7 @@ def _capture_tie_settings(
         if policy in unreadable:
             continue
         settings: Mapping[str, object] = definition.root
-        comparable: dict[str, str | int | None] = dict.fromkeys(_TIE_APPLICABILITY_KEYS & settings.keys())
+        comparable: dict[str, str | int | None] = dict.fromkeys(_QUEUE_POLICY_ELIGIBILITY_KEYS & settings.keys())
         for key in _TIE_SETTING_RESOURCE_TYPES.keys() & settings.keys():
             value = settings[key]
             confirmed_exchange = isinstance(value, str) and (policy, key, value) in confirmed_targets
@@ -305,6 +305,12 @@ def _unambiguous_declarations(topology: ClusterTopology) -> list[PolicyDeclarati
 def _pattern_group_key(declaration: PolicyDeclaration) -> tuple[str | None, str, PolicyKind, str]:
     policy = declaration.id
     return policy.cluster_id, policy.vhost, policy.kind, declaration.pattern
+
+
+def _excluded_queue_types(settings: Collection[str]) -> tuple[str, ...]:
+    return tuple(
+        queue_type for queue_type, keys in _UNSUPPORTED_QUEUE_POLICY_KEYS.items() if not keys.isdisjoint(settings)
+    )
 
 
 def capture_policy_inventory(
@@ -452,10 +458,7 @@ def policy_priority_tie_consequences(
         return ()
     inventory = topology.policy_inventory
     definitions = {policy: dict(settings) for policy, settings in inventory._tie_settings}
-    excluded_queue_types = {
-        policy: tuple(kind for kind, keys in _UNSUPPORTED_QUEUE_POLICY_KEYS.items() if not keys.isdisjoint(settings))
-        for policy, settings in definitions.items()
-    }
+    excluded_queue_types = {policy: _excluded_queue_types(settings) for policy, settings in definitions.items()}
     queue_types = dict(inventory._observed_only_queue_types)
     queue_types.update((queue.id, queue.queue_type) for queue in topology.queues)
     selected: dict[PolicyId, list[tuple[NodeId, str]]] = defaultdict(list)
@@ -486,21 +489,25 @@ def policy_priority_tie_consequences(
 
 
 def policy_shadowing(topology: ClusterTopology) -> tuple[PolicyShadowing, ...]:
-    """Report coverage by higher priorities within each group of identical patterns."""
+    """Report coverage by eligible higher-priority policies with identical patterns."""
     declarations = _unambiguous_declarations(topology)
+    definitions = {policy: dict(settings) for policy, settings in topology.policy_inventory._tie_settings}
     groups: dict[tuple[str | None, str, PolicyKind, str], list[PolicyDeclaration]] = defaultdict(list)
+    eligible_types = {}
     for declaration in declarations:
         groups[_pattern_group_key(declaration)].append(declaration)
+        scope = _SCOPE_RESOURCE_TYPES.get(declaration.apply_to, frozenset())
+        eligible_types[declaration.id] = scope.difference(_excluded_queue_types(definitions.get(declaration.id) or ()))
 
     findings = []
     for declaration in declarations:
-        resource_types = _SCOPE_RESOURCE_TYPES.get(declaration.apply_to, frozenset())
+        resource_types = eligible_types[declaration.id]
         higher_priority_policies = []
         covered: set[str] = set()
         for candidate in groups[_pattern_group_key(declaration)]:
             if candidate.priority <= declaration.priority:
                 continue
-            overlap = resource_types & _SCOPE_RESOURCE_TYPES.get(candidate.apply_to, frozenset())
+            overlap = resource_types & eligible_types[candidate.id]
             if overlap:
                 higher_priority_policies.append(candidate)
                 covered.update(overlap)

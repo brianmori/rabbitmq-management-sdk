@@ -459,6 +459,25 @@ def test_empty_policy_selectors_replay_as_unavailable_for_inventory_and_routes(
     assert transferred.audit() == report
 
 
+def test_policy_shadowing_uses_eligible_types_for_both_declarations() -> None:
+    auditor = ClusterAuditor(
+        _response(
+            policies=[
+                _policy("low", "^review", "queues", 1, vhost="v", definition={"message-ttl": 1000}),
+                _policy("stream-only", "^review", "queues", 2, vhost="v", definition={"max-age": "1D"}),
+                _policy("high", "^review", "queues", 3, vhost="v", definition={"message-ttl": 2000}),
+            ],
+        )
+    )
+
+    (finding,) = auditor.policy_shadowing()
+    assert finding.declaration.id.name == "low"
+    assert [policy.id.name for policy in finding.higher_priority_policies] == ["high"]
+    assert finding.covered_resource_types == ("classic", "quorum")
+    assert finding.remaining_resource_types == ()
+    assert finding.fully_shadowed
+
+
 def test_policy_shadowing_combines_higher_priority_scopes_and_replays(tmp_path: Path) -> None:
     pattern = r"^orders\."
     policies = [
