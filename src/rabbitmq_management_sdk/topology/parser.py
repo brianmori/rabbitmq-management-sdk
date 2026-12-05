@@ -30,7 +30,10 @@ from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import (
     QueueResponse,
     QuorumQueueResponse,
 )
-from rabbitmq_management_sdk.topology.dead_letter import _dead_letter_exchange_conflicts
+from rabbitmq_management_sdk.topology.dead_letter import (
+    _dead_letter_exchange_argument_is_null,
+    _dead_letter_exchange_conflicts,
+)
 from rabbitmq_management_sdk.topology.models import (
     _PREDECLARED_EXCHANGE_TYPES,
     ClusterTopology,
@@ -50,6 +53,7 @@ from rabbitmq_management_sdk.topology.policy_inventory import capture_policy_inv
 from rabbitmq_management_sdk.topology.policy_routes import (
     UserPolicySelections,
     _apply_to_matches,
+    _observed_user_policy,
     _policies_that_can_set,
     _policy_selection_captured,
     resolve_alternate_exchange,
@@ -227,10 +231,20 @@ class _TopologyBuilder:
             if queue_type == "classic"
             else None
         )
-        dlx, routing_key, route_unknown = self._dead_letter_route(queue, queue_id, queue_type, observed)
         retained_dlx = quorum_delivery.dead_letter_exchange if quorum_delivery is not None else classic_dlx
-        if _dead_letter_exchange_conflicts(retained_dlx, dlx):
-            dlx, route_unknown = None, True
+        if _dead_letter_exchange_argument_is_null(retained_dlx):
+            # Validate a reported selection even when no policy can resolve the route.
+            _observed_user_policy(
+                node_id=queue_id,
+                queue_type=queue_type,
+                policies=self.response.policies,
+                user_policy_selections=self.user_policy_selections,
+            )
+            dlx, routing_key, route_unknown = None, None, True
+        else:
+            dlx, routing_key, route_unknown = self._dead_letter_route(queue, queue_id, queue_type, observed)
+            if _dead_letter_exchange_conflicts(retained_dlx, dlx):
+                dlx, route_unknown = None, True
         node = QueueNode(
             id=queue_id,
             queue_type=queue_type,

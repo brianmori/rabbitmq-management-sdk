@@ -11,6 +11,7 @@ from tests.shared.parser_fixtures import _exchange, _observed_queue, _policy, _q
 from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError
 from rabbitmq_management_sdk.topology import (
     ClusterTopology,
+    ConfigurationEvidence,
     ConfigurationSource,
     ConfigurationStatus,
     ConfigurationUncertainty,
@@ -241,6 +242,91 @@ def test_policy_contract_checks_conflicting_dlx_evidence(queue_type: str, has_di
         (coverage,) = auditor.dead_letter_coverage()
         assert coverage.status == DeadLetterCoverageStatus.UNDETERMINED
         assert coverage.issues[0].reason == DeadLetterUncertainty.CONFLICTING_ROUTES
+
+
+@pytest.mark.parametrize("queue_type", ["classic", "quorum"])
+@pytest.mark.parametrize(
+    "argument_source", [ConfigurationSource.QUEUE_ARGUMENT, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT]
+)
+@pytest.mark.parametrize(
+    ("arguments", "target", "verdict"),
+    [
+        pytest.param({"x-dead-letter-exchange": None}, None, RoutingVerdict.UNDETERMINED, id="null"),
+        pytest.param({}, "parking", RoutingVerdict.SATISFIED, id="omitted"),
+        pytest.param({"x-dead-letter-exchange": "direct"}, "direct", RoutingVerdict.VIOLATED, id="direct"),
+    ],
+)
+def test_dlx_contract_and_comparison_distinguish_null_from_omitted_arguments(
+    queue_type: str,
+    argument_source: ConfigurationSource,
+    arguments: dict[str, object],
+    target: str | None,
+    verdict: RoutingVerdict,
+) -> None:
+    def capture(direct_arguments: dict[str, object]) -> ClusterAuditor:
+        queue = _queue("worker", "v", **direct_arguments)
+        observed_arguments: dict[str, object] = {"x-queue-type": queue_type}
+        if argument_source is ConfigurationSource.OBSERVED_QUEUE_ARGUMENT:
+            del queue["arguments"]
+            observed_arguments = {**observed_arguments, **direct_arguments}
+        definitions = _response(
+            rabbitmq_version="4.3.8",
+            global_parameters=[{"name": "internal_cluster_id", "value": _CLUSTER}],
+            vhosts=[_vhost("v", queue_type)],
+            queues=[queue],
+            policies=[_policy("budget", ".*", "queues", 1, vhost="v", definition={"dead-letter-exchange": "parking"})],
+        )
+        observed = _observed_queue(
+            "worker", "v", type=queue_type, arguments=observed_arguments, policy="budget", operator_policy=None
+        )
+        return ClusterAuditor(definitions, queues=[observed], exchanges=[])
+
+    previous = capture({"x-dead-letter-exchange": "previous"})
+    auditor = capture(arguments)
+    contract = PolicyContract("requires parking", _WORKER, (PolicyCondition.dead_letter_exchange_is(_PARKING),))
+    (result,) = auditor.evaluate_policy_contracts([contract])
+    setting = result.conditions[0].evidence
+    assert isinstance(setting, ConfigurationValue)
+    assert result.verdict is verdict
+    assert setting.value == target
+
+    comparison = previous.compare(auditor).effective_queue_settings
+    unavailable_dlx = tuple(row for row in comparison.unavailable if row.setting == "dead_letter_exchange")
+    if target is None:
+        assert setting.status is ConfigurationStatus.UNKNOWN
+        assert setting.uncertainties == (ConfigurationUncertainty.CAPTURED_NULL,)
+        assert ConfigurationEvidence(argument_source, "x-dead-letter-exchange", None) in setting.evidence
+        assert (
+            ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "dead-letter-exchange", "parking", "budget")
+            in setting.evidence
+        )
+        assert comparison.changed == ()
+        (row,) = unavailable_dlx
+        assert auditor.topology.edges == frozenset()
+        (coverage,) = auditor.dead_letter_coverage()
+        assert coverage.status is DeadLetterCoverageStatus.UNDETERMINED
+        assert coverage.dead_letter_exchange is None
+        assert coverage.issues[0].reason is DeadLetterUncertainty.DLX_ROUTE_NOT_CAPTURED
+
+        # Topologies assembled before the fix can still contain the policy-derived edge.
+        legacy_queue = replace(coverage.queue, dead_letter_route_unknown=False)
+        legacy_topology = replace(
+            auditor.topology,
+            queues=frozenset({legacy_queue}),
+            edges=frozenset({TopologyEdge(_WORKER, _PARKING, EdgeKind.DEAD_LETTER)}),
+        )
+        replay = ClusterAuditor.from_topology(legacy_topology)
+        assert replay.evaluate_policy_contracts([contract]) == (result,)
+        assert replay.dead_letter_coverage() == (replace(coverage, queue=legacy_queue),)
+    else:
+        assert setting.status is ConfigurationStatus.KNOWN
+        assert unavailable_dlx == ()
+        (row,) = comparison.changed
+        (edge,) = auditor.topology.edges
+        assert edge.target == replace(_PARKING, name=target)
+    assert row.setting == "dead_letter_exchange"
+    assert row.before.value == "previous"
+    assert row.after == setting
 
 
 @pytest.mark.parametrize("queue_type", ["classic", "quorum", "stream"])

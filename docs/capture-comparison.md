@@ -124,8 +124,9 @@ which can include a policy edit, a queue argument, or a broker version change.
 [Queue setting resolution](queue-limits.md#how-effective-settings-are-resolved).
 
 Read `effective_queue_settings.unavailable` when either value is unknown or
-opaque. Conflicting dead-letter exchange evidence stays unavailable. An
-independently captured exchange can confirm a literal target name in the
+opaque. An explicit `x-dead-letter-exchange: null` or conflicting dead-letter
+exchange values put the setting in `unavailable` with the captured evidence.
+An independently captured exchange can confirm a literal target name in the
 same vhost. Redaction placeholders remain unavailable. An `unset` value
 records established absence, and `not_applicable`
 records a setting outside that queue type's supported features. `changed` and

@@ -172,6 +172,19 @@ def _retained_dead_letter_exchange(queue: QueueNode) -> ConfigurationValue[str] 
     return queue.classic_dead_letter_exchange
 
 
+def _dead_letter_exchange_argument_is_null(retained: ConfigurationValue[str] | None) -> bool:
+    return (
+        retained is not None
+        and ConfigurationUncertainty.CAPTURED_NULL in retained.uncertainties
+        and any(
+            item.source in {ConfigurationSource.QUEUE_ARGUMENT, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT}
+            and item.key == "x-dead-letter-exchange"
+            and item.value is None
+            for item in retained.evidence
+        )
+    )
+
+
 def _dead_letter_exchange_conflicts(retained: ConfigurationValue[str] | None, name: str | None) -> bool:
     return retained is not None and (
         ConfigurationUncertainty.CONFLICTING_EVIDENCE in retained.uncertainties
@@ -188,11 +201,12 @@ def _dead_letter_settings(queue: QueueNode, edges: Sequence[TopologyEdge]) -> _D
     edge = edges[0] if len(edges) == 1 else None
     exchange = edge.target if edge else None
     routing_key = edge.routing_key if edge else None
-    if queue.queue_type == "stream":
-        return _DeadLetterSettings(exchange, routing_key)
     if queue.queue_type not in {"classic", "quorum"}:
-        return _DeadLetterSettings(exchange, routing_key, DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE)
+        uncertainty = None if queue.queue_type == "stream" else DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE
+        return _DeadLetterSettings(exchange, routing_key, uncertainty)
     retained = _retained_dead_letter_exchange(queue)
+    if _dead_letter_exchange_argument_is_null(retained):
+        return _DeadLetterSettings(uncertainty=DeadLetterUncertainty.DLX_ROUTE_NOT_CAPTURED)
     name = exchange.name if exchange is not None else queue.unresolved_dead_letter_exchange
     if len(edges) > 1 or _dead_letter_exchange_conflicts(retained, name):
         return _DeadLetterSettings(uncertainty=DeadLetterUncertainty.CONFLICTING_ROUTES)
