@@ -240,7 +240,9 @@ def _exchange_references(
             if not isinstance(name, str):
                 continue
             target = NodeId(policy.vhost, name, NodeKind.EXCHANGE, policy.cluster_id)
-            if target in captured_resources or (
+            if _is_redaction_placeholder(name):
+                status = PolicyExchangeReferenceStatus.UNDETERMINED
+            elif target in captured_resources or (
                 name in _PREDECLARED_EXCHANGE_TYPES and policy.vhost in declared_vhosts
             ):
                 status = PolicyExchangeReferenceStatus.PRESENT

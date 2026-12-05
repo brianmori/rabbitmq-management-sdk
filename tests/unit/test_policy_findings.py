@@ -612,6 +612,46 @@ def test_policy_exchange_references_check_dormant_targets_in_the_policy_vhost() 
     )
 
 
+@pytest.mark.parametrize(
+    ("name", "without_match", "with_match"),
+    [
+        ("[redacted]", PolicyExchangeReferenceStatus.UNDETERMINED, PolicyExchangeReferenceStatus.UNDETERMINED),
+        ("[redacted 1]", PolicyExchangeReferenceStatus.UNDETERMINED, PolicyExchangeReferenceStatus.UNDETERMINED),
+        ("orders.[redacted 1]", PolicyExchangeReferenceStatus.MISSING, PolicyExchangeReferenceStatus.PRESENT),
+        ("", PolicyExchangeReferenceStatus.PRESENT, PolicyExchangeReferenceStatus.PRESENT),
+    ],
+)
+@pytest.mark.parametrize("matching_exchange", [False, True], ids=["empty-listing", "matching-listing"])
+def test_policy_exchange_references_keep_redacted_targets_undetermined(
+    name: str,
+    without_match: PolicyExchangeReferenceStatus,
+    with_match: PolicyExchangeReferenceStatus,
+    matching_exchange: bool,
+) -> None:
+    definitions = _response(
+        vhosts=[_vhost("v")],
+        policies=[
+            _policy(
+                "future",
+                "^future$",
+                "all",
+                1,
+                vhost="v",
+                definition={"alternate-exchange": name, "dead-letter-exchange": name},
+            ),
+        ],
+    )
+    observations = [ExchangeResponse.model_validate(_exchange(name, "v"))] if matching_exchange else []
+    auditor = ClusterAuditor(definitions, queues=[], exchanges=observations)
+    expected_status = with_match if matching_exchange else without_match
+    assert auditor.policy_exchange_references() == tuple(
+        PolicyExchangeReference(
+            PolicyId("v", "future", PolicyKind.REGULAR), kind, NodeId("v", name, NodeKind.EXCHANGE), expected_status
+        )
+        for kind in (PolicyExchangeReferenceKind.ALTERNATE_EXCHANGE, PolicyExchangeReferenceKind.DEAD_LETTER_EXCHANGE)
+    )
+
+
 def test_policy_exchange_references_distinguish_export_absence_from_complete_listing(tmp_path: Path) -> None:
     definitions = _response(
         vhosts=[_vhost("v")],

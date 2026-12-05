@@ -331,7 +331,11 @@ for the default exchange. A null setting supplies no named target.
 | --- | --- |
 | `present` | The target has a captured declaration or observation, or is a [standard predeclared exchange](topology-graph-construction.md#supplementing-exchanges-omitted-by-definitions) in a declared vhost. |
 | `missing` | The target is absent from a complete exchange listing and the capture supplies no positive presence evidence. |
-| `undetermined` | The capture supplies no positive presence evidence and the exchange listing is omitted or filtered. |
+| `undetermined` | The target is a redaction placeholder, or the capture supplies no positive presence evidence and the exchange listing is omitted or filtered. |
+
+Redaction placeholders such as `[redacted]` and `[redacted 1]` stay
+`undetermined` even when the listing is complete or an exchange has the same
+literal name.
 
 RabbitMQ can omit internal exchanges from definitions exports, and exchange
 listings can supply their names even when the routing graph has no node for
