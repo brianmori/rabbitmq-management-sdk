@@ -185,6 +185,7 @@ class PolicyInventory:
 
     policies: tuple[PolicyCoverage, ...] = ()
     selections: tuple[PolicySelection, ...] = ()
+    _observed_only_queue_types: tuple[tuple[NodeId, str], ...] = field(default=(), repr=False)
 
     def __post_init__(self) -> None:
         """Validate immutable row collections and unique resource/kind pairs."""
@@ -210,9 +211,12 @@ class PolicyInventory:
 
     def __reduce__(
         self,
-    ) -> tuple[type[PolicyInventory], tuple[tuple[PolicyCoverage, ...], tuple[PolicySelection, ...]]]:
+    ) -> tuple[
+        type[PolicyInventory],
+        tuple[tuple[PolicyCoverage, ...], tuple[PolicySelection, ...], tuple[tuple[NodeId, str], ...]],
+    ]:
         """Transfer immutable rows without serializing the derived index."""
-        return (type(self), (self.policies, self.selections))
+        return (type(self), (self.policies, self.selections, self._observed_only_queue_types))
 
 
 class EdgeKind(StrEnum):

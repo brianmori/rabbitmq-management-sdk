@@ -159,6 +159,9 @@ def test_audit_returns_all_findings_from_the_public_facade() -> None:
     assert report.queue_declaration_compatibility == auditor.queue_declaration_compatibility()
     assert report.vhost_permissions_inventory == auditor.vhost_permissions_inventory()
     assert report.policy_inventory == auditor.policy_inventory()
+    assert report.catch_all_policy_scopes == auditor.catch_all_policy_scopes()
+    assert report.potential_policy_priority_ties == auditor.potential_policy_priority_ties()
+    assert report.policy_shadowing == auditor.policy_shadowing()
 
 
 def test_topology_finding_types_are_exported_and_old_report_arguments_still_work() -> None:
@@ -181,6 +184,9 @@ def test_topology_finding_types_are_exported_and_old_report_arguments_still_work
     assert report.queue_declaration_compatibility == ()
     assert report.vhost_permissions_inventory == topology.VhostPermissionsInventory()
     assert report.policy_inventory == topology.PolicyInventory()
+    assert report.catch_all_policy_scopes == ()
+    assert report.potential_policy_priority_ties == ()
+    assert report.policy_shadowing == ()
     assert {
         "DirectDependencyInventory",
         "DirectReference",
@@ -205,6 +211,9 @@ def test_topology_finding_types_are_exported_and_old_report_arguments_still_work
         "PolicyKind",
         "PolicySelection",
         "PolicySelectionStatus",
+        "PolicyShadowing",
+        "CatchAllPolicyScope",
+        "PotentialPolicyPriorityTie",
     } <= set(topology.__all__)
 
 
