@@ -171,9 +171,11 @@ exchange used as the origin routes a known key to the same-named queue without
 requiring an exported binding. See RabbitMQ's
 [exchange routing documentation](https://www.rabbitmq.com/docs/4.2/exchanges).
 
-No message-header input is accepted in this version. Nonempty header
-predicates remain undetermined. Empty predicates and the four `x-match` modes
-use the existing DLX semantics. Unsupported exchange types and nested default
+Headers matching uses captured binding arguments. An omitted map yields
+`incomplete_binding`, and a map with required headers yields
+`message_headers_not_captured`. An explicit `arguments: {}` matches through
+the default `all` mode. See the [DLX routing rules](dead-letter-coverage.md#routing-and-uncertainty)
+for the four `x-match` modes. Unsupported exchange types and nested default
 exchange targets remain explicit uncertainties.
 
 An alternate exchange is an optional fallback. At each exchange, the router
@@ -228,6 +230,36 @@ queue acceptance, runtime health, publisher permissions, or delivery. An
 internal exchange can be a routing origin for analysis even though applications
 cannot publish to it directly. Intentional-discard exchanges remain visible;
 callers decide their operational significance.
+
+## Find redundant literal topic bindings
+
+Suppose the `events` topic exchange has two bindings to the `worker` queue,
+one with `orders.created` and one with `orders.#`. Any publication matching
+`orders.created` also matches `orders.#` and has the same immediate destination.
+`ClusterAuditor.redundant_topic_bindings()` reports this pair when both binding
+argument maps were captured as `{}`.
+
+A wildcard is a whole dot-separated word equal to `*` or `#`. `*` matches one
+word. `orders.created` matches `orders.*`, while `orders.eu.created` has two
+words after `orders` and fails to match.
+`#` matches zero or more words, so `orders.#` also covers `orders`, and `#`
+covers the empty key `""`. Text such as `prefix*` is literal. See
+[RabbitMQ 4.2 topic exchange rules](https://www.rabbitmq.com/docs/4.2/exchanges#topic).
+
+Each `RedundantTopicBinding` retains two complete `TopologyEdge` identities
+as `literal_binding` and `wildcard_binding`. The audit requires the same source
+of built-in type `topic` and the same destination. Queue and exchange targets
+with the same name are separate, as are resources in different vhosts.
+There is one result per matching pair, ordered by the canonical literal edge
+key and then the canonical wildcard edge key. The same tuple is available on
+`auditor.audit().redundant_topic_bindings`.
+
+The audit is limited to literal-to-wildcard coverage at one exchange hop.
+Each binding needs a concrete key and evidence of an empty argument map.
+A destination reference can appear even when its declaration is absent.
+The finding is an offline configuration advisory. The same evidence is
+available after capture replay and `ClusterAuditor.from_topology()`.
+Hand-built edges qualify only when they carry explicit empty-map evidence.
 
 ## Caller-defined routing contracts
 
@@ -334,6 +366,9 @@ same engine's evidence. Consumers use the package facade and `ClusterAuditor`.
 
 - Result invariants: `tests/unit/test_models.py`.
 - Contextual findings: `tests/unit/test_exchange_routing.py`.
+- Literal topic binding coverage: [analysis](../src/rabbitmq_management_sdk/topology/topic_bindings.py),
+  [unit tests](../tests/unit/test_topic_bindings.py), and
+  [saved capture replay](../tests/integration/test_audit_capture.py).
 - Contracts and verdicts: [unit tests](../tests/unit/test_routing_contracts.py)
   and [4.2 and 4.3 capture tests](../tests/integration/test_routing_contract_captures.py).
 - Shared selector behavior and DLX compatibility: `tests/unit/test_dead_letter.py`.

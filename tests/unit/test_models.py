@@ -939,6 +939,22 @@ class TestTopologyEdge:
         assert edge_a != edge_b
         assert len({edge_a, edge_b}) == 2
 
+    def test_argument_capture_evidence_does_not_change_binding_identity(self) -> None:
+        source = NodeId("v", "ex", NodeKind.EXCHANGE)
+        target = NodeId("v", "q", NodeKind.QUEUE)
+        unknown = TopologyEdge(source, target, EdgeKind.BINDING, "key")
+        captured = TopologyEdge(source, target, EdgeKind.BINDING, "key", arguments_captured=True)
+
+        assert not unknown.arguments_captured
+        assert captured.arguments_captured
+        assert unknown == captured
+        assert hash(unknown) == hash(captured)
+
+    def test_argument_capture_evidence_requires_a_binding(self) -> None:
+        exchange = NodeId("v", "ex", NodeKind.EXCHANGE)
+        with pytest.raises(TopologyValidationError, match="arguments_captured is only valid for binding edges"):
+            TopologyEdge(exchange, exchange, EdgeKind.ALTERNATE_EXCHANGE, arguments_captured=True)
+
     def test_hashable(self) -> None:
         edge = TopologyEdge(
             source=NodeId(vhost="v", name="a", kind=NodeKind.EXCHANGE),
@@ -1201,6 +1217,21 @@ class TestClusterTopology:
         assert captured.nodes == topology.nodes
         assert captured.all_node_ids == topology.all_node_ids
         assert captured.edges == topology.edges
+
+    def test_binding_argument_evidence_affects_topology_equality(self) -> None:
+        exchange, queue = _exchange("v", "events"), _queue("v", "worker")
+        edge = TopologyEdge(exchange.id, queue.id, EdgeKind.BINDING, "key")
+        omitted = ClusterTopology(frozenset({exchange}), frozenset({queue}), frozenset(), frozenset({edge}))
+        captured = replace(omitted, edges=frozenset({replace(edge, arguments_captured=True)}))
+
+        assert omitted.edges == captured.edges
+        assert omitted != captured
+        restored = pickle.loads(pickle.dumps(captured))
+        assert restored == captured
+        assert hash(restored) == hash(captured)
+        cache = {omitted: "omitted", captured: "captured"}
+        assert cache[omitted] == "omitted"
+        assert cache[restored] == "captured"
 
     def test_rejects_conflicting_vhost_metadata(self) -> None:
         with pytest.raises(TopologyValidationError, match="conflicting virtual host metadata"):

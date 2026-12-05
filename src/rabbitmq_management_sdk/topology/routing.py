@@ -189,7 +189,8 @@ def _binding_matches(
     if exchange_type == "fanout":
         return True, None
     if exchange_type == "headers":
-        return _headers_match(edge.arguments) if arguments_available else (None, RoutingUncertainty.INCOMPLETE_BINDING)
+        has_arguments = arguments_available and (edge.arguments is not None or edge.arguments_captured)
+        return _headers_match(edge.arguments) if has_arguments else (None, RoutingUncertainty.INCOMPLETE_BINDING)
     if edge.routing_key is None:
         return None, RoutingUncertainty.INCOMPLETE_BINDING
     if routing_key is None:

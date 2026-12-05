@@ -99,7 +99,7 @@ class _Input:
                 if not _in_scope(row.vhost, scope):
                     continue
                 edge = _binding_edge(row, cluster_id)
-                if "arguments" not in row.model_fields_set or sanitizer.has_opaque_values(row.arguments.model_dump()):
+                if not edge.arguments_captured or sanitizer.has_opaque_values(row.arguments.model_dump()):
                     unavailable.add(edge)
                 else:
                     edges.add(edge)

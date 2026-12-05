@@ -3,7 +3,7 @@
 import json
 
 import pytest
-from tests.shared.parser_fixtures import _exchange, _queue, _response, _vhost
+from tests.shared.parser_fixtures import _binding, _exchange, _queue, _response, _vhost
 
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
 from rabbitmq_management_sdk.topology.models import EdgeKind, NodeKind
@@ -74,6 +74,26 @@ class TestBindingEdges:
         assert edge.kind == EdgeKind.BINDING
         assert edge.routing_key == "rk"
         assert edge.arguments is None
+        assert edge.arguments_captured
+
+    @pytest.mark.parametrize("captured_first", [False, True])
+    def test_duplicate_identity_retains_explicit_empty_map_evidence(self, captured_first: bool) -> None:
+        captured = _binding("events", "worker", "key")
+        omitted = {key: value for key, value in captured.items() if key != "arguments"}
+        parallel = dict(captured, arguments={"custom": None})
+        bindings = [captured, omitted] if captured_first else [omitted, captured]
+
+        topology = parse_cluster_topology(_response(bindings=[*bindings, parallel]))
+
+        assert len(topology.edges) == 2
+        assert {edge.arguments: edge.arguments_captured for edge in topology.edges} == {
+            None: True,
+            '{"custom": null}': True,
+        }
+        (unknown_edge,) = parse_cluster_topology(_response(bindings=[omitted])).edges
+        assert unknown_edge in topology.edges
+        assert unknown_edge.arguments is None
+        assert not unknown_edge.arguments_captured
 
     def test_exchange_to_queue(self) -> None:
         response = _response(

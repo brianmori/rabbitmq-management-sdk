@@ -14,6 +14,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   queue, exchange, or shovel.
 - [Check exchange routing and publication contracts](exchange-routing-coverage.md)
   for a given routing key.
+- [Find redundant literal topic bindings](exchange-routing-coverage.md#find-redundant-literal-topic-bindings).
 - [Check dead-letter exchange coverage](dead-letter-coverage.md) to see where a
   queue can republish rejected or expired messages.
 - [Inspect shovel acknowledgements and transport](shovel-safety.md).

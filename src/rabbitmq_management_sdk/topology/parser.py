@@ -100,6 +100,7 @@ def _binding_edge(binding: ClusterExportBinding, cluster_id: str | None) -> Topo
         kind=EdgeKind.BINDING,
         routing_key=binding.routing_key,
         arguments=_binding_arguments_repr(binding),
+        arguments_captured="arguments" in binding.model_fields_set,
     )
 
 
@@ -264,7 +265,13 @@ class _TopologyBuilder:
 
     def _binding_edges(self) -> frozenset[TopologyEdge]:
         """Build configured binding hops from the definitions export."""
-        return frozenset(_binding_edge(binding, self.cluster_id) for binding in self.response.bindings)
+        edges: dict[TopologyEdge, TopologyEdge] = {}
+        for binding in self.response.bindings:
+            edge = _binding_edge(binding, self.cluster_id)
+            # Prefer the row with captured argument evidence for a shared identity.
+            if edge.arguments_captured or edge not in edges:
+                edges[edge] = edge
+        return frozenset(edges.values())
 
     def _dead_letter_route(
         self, queue: ClusterExportQueue, queue_id: NodeId, queue_type: str, observed: QueueResponse | None

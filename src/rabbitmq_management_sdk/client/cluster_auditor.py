@@ -56,6 +56,7 @@ from rabbitmq_management_sdk.topology.reachability import (
 )
 from rabbitmq_management_sdk.topology.routing_contracts import evaluate_routing_contracts
 from rabbitmq_management_sdk.topology.shovel_audit import competing_shovel_consumers, shovel_safety
+from rabbitmq_management_sdk.topology.topic_bindings import redundant_topic_bindings
 from rabbitmq_management_sdk.topology.trace import trace_topology
 from rabbitmq_management_sdk.topology.vhost_permissions import VhostPermissionsInventory, vhost_permissions_inventory
 
@@ -86,6 +87,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.quorum_resilience import QuorumFailureScenario
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
     from rabbitmq_management_sdk.topology.shovel_audit import CompetingShovelConsumers, ShovelSafety
+    from rabbitmq_management_sdk.topology.topic_bindings import RedundantTopicBinding
     from rabbitmq_management_sdk.topology.trace import TopologyTrace, TraceDirection
 
 
@@ -128,6 +130,7 @@ class TopologyAuditReport:
     principal_permissions_inventory: PrincipalPermissionsInventory = field(
         default_factory=PrincipalPermissionsInventory
     )
+    redundant_topic_bindings: tuple[RedundantTopicBinding, ...] = ()
 
 
 class ClusterAuditor:
@@ -400,6 +403,15 @@ class ClusterAuditor:
         route other publications. Message headers are not supplied.
         """
         return exchange_routing_coverage(self._topology, routing_key=routing_key)
+
+    def redundant_topic_bindings(self) -> tuple[RedundantTopicBinding, ...]:
+        """Return literal-to-wildcard coverage pairs for captured topic bindings.
+
+        Both bindings must have explicit empty argument maps and share the
+        same source exchange and destination identities. Results are ordered
+        by literal binding identity, then by covering wildcard identity.
+        """
+        return redundant_topic_bindings(self._topology)
 
     def evaluate_routing_contracts(self, contracts: Sequence[RoutingContract]) -> tuple[RoutingContractResult, ...]:
         """Evaluate caller-supplied publication contracts in input order.
@@ -687,4 +699,5 @@ class ClusterAuditor:
             policy_inventory=self.policy_inventory(),
             stream_retention=self.stream_retention(),
             principal_permissions_inventory=self.principal_permissions_inventory(),
+            redundant_topic_bindings=self.redundant_topic_bindings(),
         )
