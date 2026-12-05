@@ -14,7 +14,16 @@ import pytest
 from tests.shared.live_broker import wait_for
 
 from rabbitmq_management_sdk import AuditCapture, ClusterAuditor, compare_captures
-from rabbitmq_management_sdk.topology import ConfigurationStatus
+from rabbitmq_management_sdk.topology import (
+    ConfigurationStatus,
+    NodeId,
+    NodeKind,
+    PolicyCondition,
+    PolicyContract,
+    PolicyId,
+    PolicyKind,
+    RoutingVerdict,
+)
 
 if TYPE_CHECKING:
     from tests.shared.live_broker import ManagementAPI
@@ -25,7 +34,7 @@ pytestmark = pytest.mark.live
 
 
 def test_captured_effective_limits_and_retention(
-    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI, tmp_path: Path
 ) -> None:
     vhost = quote(live_vhost, safe="")
     for name, scope, regular, operator in (
@@ -118,6 +127,32 @@ def test_captured_effective_limits_and_retention(
     assert history.overflow.status == ConfigurationStatus.NOT_APPLICABLE
     _check_broker_configuration(live_vhost)
     _capture_limits(management_api, live_vhost)
+
+    path = tmp_path / "queue-limits.json"
+    live_client.collect_audit_capture().save(path)
+    replay = AuditCapture.load(path).to_auditor()
+    cluster_id = replay.cluster_id
+    contracts = (
+        PolicyContract(
+            "order byte cap",
+            results["orders"].queue,
+            (
+                PolicyCondition.selects_policy(
+                    PolicyId(live_vhost, "orders-operator-policies", PolicyKind.OPERATOR, cluster_id)
+                ),
+                PolicyCondition.byte_limit_at_most(2_048),
+            ),
+        ),
+        PolicyContract(
+            "work parking",
+            results["work"].queue,
+            (PolicyCondition.dead_letter_exchange_is(NodeId(live_vhost, "errors", NodeKind.EXCHANGE, cluster_id)),),
+        ),
+        PolicyContract(
+            "stream byte retention", results["history"].queue, (PolicyCondition.byte_limit_at_most(2_000_000),)
+        ),
+    )
+    assert [row.verdict for row in replay.evaluate_policy_contracts(contracts)] == [RoutingVerdict.SATISFIED] * 3
 
 
 def test_effective_policy_changes_survive_two_capture_replays(

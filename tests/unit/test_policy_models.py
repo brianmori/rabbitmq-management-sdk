@@ -19,6 +19,7 @@ from rabbitmq_management_sdk import (
     PolicyDefinitionResponse,
     PolicyRequest,
     PolicyResponse,
+    TopologyDefinitionsError,
 )
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ExportPolicySettings
 
@@ -61,6 +62,31 @@ def test_policy_request_requires_all_rabbitmq_payload_fields() -> None:
                 "apply-to": "queues",
             }
         )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("request_model", [PolicyRequest, OperatorPolicyRequest])
+@pytest.mark.parametrize("priority", ["1.5", float("nan"), float("inf"), float("-inf")])
+def test_policy_requests_require_a_finite_numeric_priority(
+    request_model: type[PolicyRequest] | type[OperatorPolicyRequest], priority: object
+) -> None:
+    with pytest.raises(ValidationError, match="priority"):
+        request_model.model_validate(
+            {"pattern": ".*", "definition": {"max-length": 1000}, "priority": priority, "apply-to": "queues"}
+        )
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("request_model", [PolicyRequest, OperatorPolicyRequest])
+@pytest.mark.parametrize("priority", [2, 2.0, "2"])
+def test_policy_requests_preserve_integer_priority_inputs(
+    request_model: type[PolicyRequest] | type[OperatorPolicyRequest], priority: object
+) -> None:
+    request = request_model.model_validate(
+        {"pattern": ".*", "definition": {"max-length": 1000}, "priority": priority, "apply-to": "queues"}
+    )
+    assert type(request.priority) is int
+    assert request.priority == 2
 
 
 @pytest.mark.unit
@@ -114,6 +140,26 @@ def test_policy_api_and_definitions_export_use_independent_models() -> None:
     assert not isinstance(response.definition, PolicyDefinition)
     assert not isinstance(ExportPolicySettings.from_fields(max_length=1000), PolicyDefinition)
     assert not issubclass(PolicyResponse, PolicyRequest)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("value", [True, "1", 1.0])
+def test_policy_definition_integer_fields_reject_coerced_numbers_in_file_replay(tmp_path: Path, value: object) -> None:
+    definition = {"message-ttl": value}
+    with pytest.raises(ValidationError, match="message-ttl"):
+        PolicyDefinitionResponse.model_validate(definition)
+
+    policies = [
+        _policy("a", ".*", "queues", 1, definition=definition),
+        _policy("b", ".*", "queues", 1, definition={"message-ttl": 1}),
+    ]
+    path = tmp_path / "definitions.json"
+    path.write_text(json.dumps({"policies": policies}), encoding="utf-8")
+    with pytest.raises(TopologyDefinitionsError) as error:
+        ClusterAuditor.from_files(path)
+    cause = error.value.__cause__
+    assert isinstance(cause, ValidationError)
+    assert [row["loc"] for row in cause.errors()] == [("policies", 0, "definition", "message-ttl")]
 
 
 @pytest.mark.unit

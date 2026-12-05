@@ -35,8 +35,14 @@ from rabbitmq_management_sdk.topology import (
     FanoutQueue,
     NodeId,
     NodeKind,
+    PolicyCondition,
+    PolicyConditionKind,
+    PolicyContract,
     PolicyCoverage,
     PolicyDeclaration,
+    PolicyExchangeReference,
+    PolicyExchangeReferenceKind,
+    PolicyExchangeReferenceStatus,
     PolicyId,
     PolicyInventory,
     PolicyKind,
@@ -100,6 +106,49 @@ def test_policy_evidence_identity_scope_and_lookup_transfer() -> None:
         PolicyCoverage(declaration, (replace(resource, vhost="/other"),))
     with pytest.raises(TopologyValidationError, match="topology cluster"):
         ClusterTopology(frozenset(), frozenset(), frozenset(), frozenset(), policy_inventory=inventory)
+
+
+@pytest.mark.parametrize("priority", [True, float("nan"), float("inf"), float("-inf")])
+def test_policy_declaration_rejects_nonfinite_or_boolean_priority(priority: int | float) -> None:
+    with pytest.raises(TopologyValidationError, match="priority must be a finite number"):
+        PolicyDeclaration(PolicyId("v", "retention", PolicyKind.REGULAR), ".*", "queues", priority)
+
+
+def test_policy_exchange_reference_requires_a_same_vhost_exchange() -> None:
+    reference = PolicyExchangeReference(
+        PolicyId("v", "parking", PolicyKind.REGULAR, "broker"),
+        PolicyExchangeReferenceKind.DEAD_LETTER_EXCHANGE,
+        NodeId("v", "parking", NodeKind.EXCHANGE, "broker"),
+        PolicyExchangeReferenceStatus.MISSING,
+    )
+    for target in (
+        replace(reference.target, vhost="other"),
+        replace(reference.target, kind=NodeKind.QUEUE),
+        replace(reference.target, cluster_id="other"),
+    ):
+        with pytest.raises(TopologyValidationError, match="must be an exchange in the policy's vhost"):
+            replace(reference, target=target)
+
+    with pytest.raises(TopologyValidationError, match="topology cluster"):
+        ClusterTopology(
+            frozenset(),
+            frozenset(),
+            frozenset(),
+            frozenset(),
+            policy_inventory=PolicyInventory(exchange_references=(reference,)),
+        )
+
+
+def test_policy_inventory_requires_distinct_settings_for_captured_declarations() -> None:
+    policy = PolicyId("v", "retention", PolicyKind.REGULAR)
+    coverage = PolicyCoverage(PolicyDeclaration(policy, ".*", "queues", 2))
+    inventory = PolicyInventory((coverage,), _tie_settings=((policy, (("message-ttl", 1000),)),))
+    assert pickle.loads(pickle.dumps(inventory)) == inventory
+
+    with pytest.raises(TopologyValidationError, match="duplicate keys"):
+        PolicyInventory((coverage,), _tie_settings=((policy, (("message-ttl", 1000), ("message-ttl", 2000))),))
+    with pytest.raises(TopologyValidationError, match="identify distinct declarations"):
+        PolicyInventory((coverage,), _tie_settings=((replace(policy, vhost="other"), ()),))
 
 
 def test_vhost_permissions_metadata_is_immutable_and_validated() -> None:
@@ -212,6 +261,34 @@ class TestRoutingContract:
             RoutingCondition.avoids({origin})
         with pytest.raises(TopologyValidationError, match="must be RoutingConditionKind"):
             RoutingCondition("exactly", frozenset({queue}))  # type: ignore[arg-type]
+
+
+class TestPolicyContract:
+    def test_conditions_validate_payload_types(self) -> None:
+        with pytest.raises(TopologyValidationError, match="nonnegative integer"):
+            PolicyCondition.byte_limit_at_most(True)
+        with pytest.raises(TopologyValidationError, match="nonnegative integer"):
+            PolicyCondition.byte_limit_at_most(-1)
+        with pytest.raises(TopologyValidationError, match="nonempty name"):
+            PolicyCondition.selects_policy(PolicyId("v", "", PolicyKind.OPERATOR))
+        with pytest.raises(TopologyValidationError, match="exchange NodeId"):
+            PolicyCondition.dead_letter_exchange_is(NodeId("v", "parking", NodeKind.QUEUE))
+        with pytest.raises(TopologyValidationError, match="requires a PolicyId"):
+            PolicyCondition(PolicyConditionKind.SELECTS_POLICY, 9)
+
+    def test_contract_checks_queue_and_expectation_scope(self) -> None:
+        queue = NodeId("v", "orders", NodeKind.QUEUE, "broker")
+        condition = PolicyCondition.byte_limit_at_most(0)
+        with pytest.raises(TopologyValidationError, match="nonempty tuple"):
+            PolicyContract("orders", queue, ())
+        with pytest.raises(TopologyValidationError, match="queue NodeId"):
+            PolicyContract("orders", replace(queue, kind=NodeKind.EXCHANGE), (condition,))
+        policy = PolicyId("v", "budget", PolicyKind.OPERATOR, "other")
+        with pytest.raises(TopologyValidationError, match="share the queue's cluster and vhost"):
+            PolicyContract("orders", queue, (PolicyCondition.selects_policy(policy),))
+        exchange = NodeId("other", "parking", NodeKind.EXCHANGE, "broker")
+        with pytest.raises(TopologyValidationError, match="share the queue's cluster and vhost"):
+            PolicyContract("orders", queue, (PolicyCondition.dead_letter_exchange_is(exchange),))
 
 
 class TestExchangeRoutingCoverage:

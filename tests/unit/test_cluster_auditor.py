@@ -162,6 +162,7 @@ def test_audit_returns_all_findings_from_the_public_facade() -> None:
     assert report.catch_all_policy_scopes == auditor.catch_all_policy_scopes()
     assert report.potential_policy_priority_ties == auditor.potential_policy_priority_ties()
     assert report.policy_shadowing == auditor.policy_shadowing()
+    assert report.policy_exchange_references == auditor.policy_exchange_references()
 
 
 def test_topology_finding_types_are_exported_and_old_report_arguments_still_work() -> None:
@@ -187,6 +188,8 @@ def test_topology_finding_types_are_exported_and_old_report_arguments_still_work
     assert report.catch_all_policy_scopes == ()
     assert report.potential_policy_priority_ties == ()
     assert report.policy_shadowing == ()
+    assert report.policy_exchange_references == ()
+    assert report.policy_contracts == ()
     assert {
         "DirectDependencyInventory",
         "DirectReference",
@@ -205,7 +208,15 @@ def test_topology_finding_types_are_exported_and_old_report_arguments_still_work
         "VhostLimit",
         "VhostLimitStatus",
         "PolicyCoverage",
+        "PolicyCondition",
+        "PolicyConditionKind",
+        "PolicyConditionResult",
+        "PolicyContract",
+        "PolicyContractResult",
         "PolicyDeclaration",
+        "PolicyExchangeReference",
+        "PolicyExchangeReferenceKind",
+        "PolicyExchangeReferenceStatus",
         "PolicyId",
         "PolicyInventory",
         "PolicyKind",

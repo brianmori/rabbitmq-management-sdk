@@ -8,15 +8,29 @@ It checks that selection against the definitions export's vhost and
 are configuration evidence; they do not prove runtime delivery.
 """
 
+from __future__ import annotations
+
 from collections.abc import Mapping
+from typing import TYPE_CHECKING, Literal
 
 from rabbitmq_management_sdk.exceptions import TopologyParseError
-from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterExportPolicy
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import PolicyApplyTo
 from rabbitmq_management_sdk.topology.models import NodeId, NodeKind
 
+if TYPE_CHECKING:
+    from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterExportPolicy
+    from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
+    from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
+
 type UserPolicySelections = Mapping[NodeId, str | None]
 """Observed policy name by resource; a present ``None`` means no policy."""
+
+
+def _policy_selection_captured(
+    observation: QueueResponse | ExchangeResponse, field: Literal["policy", "operator_policy"] = "policy"
+) -> bool:
+    """An explicit null is usable selection evidence. An empty name is unavailable."""
+    return field in observation.model_fields_set and getattr(observation, field) != ""
 
 
 def _apply_to_matches(apply_to: str, kind: NodeKind, queue_type: str | None) -> bool:

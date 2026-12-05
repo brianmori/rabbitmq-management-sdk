@@ -146,12 +146,16 @@ class RoutingContractResult:
     @property
     def verdict(self) -> RoutingVerdict:
         """Combine condition verdicts with AND."""
-        verdicts = {result.verdict for result in self.conditions}
-        if RoutingVerdict.VIOLATED in verdicts:
-            return RoutingVerdict.VIOLATED
-        if RoutingVerdict.UNDETERMINED in verdicts:
-            return RoutingVerdict.UNDETERMINED
-        return RoutingVerdict.SATISFIED
+        return _combined_verdict(result.verdict for result in self.conditions)
+
+
+def _combined_verdict(verdicts: Iterable[RoutingVerdict]) -> RoutingVerdict:
+    states = set(verdicts)
+    if RoutingVerdict.VIOLATED in states:
+        return RoutingVerdict.VIOLATED
+    if RoutingVerdict.UNDETERMINED in states:
+        return RoutingVerdict.UNDETERMINED
+    return RoutingVerdict.SATISFIED
 
 
 def _verdict(*, satisfied: bool, violated: bool) -> RoutingVerdict:

@@ -13,7 +13,7 @@ from urllib.parse import quote
 import httpx2
 import pytest
 from pydantic import SecretStr
-from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _queue, _vhost
+from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _policy, _queue, _vhost
 
 from rabbitmq_management_sdk import (
     AuditCapture,
@@ -35,6 +35,7 @@ from rabbitmq_management_sdk.topology import (
     EdgeKind,
     NodeId,
     NodeKind,
+    PolicyExchangeReferenceStatus,
     PrincipalPermissions,
     RoutingCondition,
     RoutingContract,
@@ -163,11 +164,78 @@ def test_collect_multiple_pages_and_replay_existing_audit(tmp_path: Path, monkey
         ("tie-ae-a", "tie-ae-b"),
         ("tie-dlx-a", "tie-dlx-b"),
     ]
+    _assert_tie_consequences(replay)
     comparison = compare_captures(capture, loaded)
     assert comparison.cluster_id == manifest.cluster_id
     assert comparison.bindings.added == comparison.bindings.removed == ()
     assert comparison.queues.added == comparison.queues.removed == ()
     assert comparison.policy_selections.changed == ()
+
+
+def _assert_tie_consequences(replay: ClusterAuditor) -> None:
+    alternate, dlx = replay.policy_priority_tie_consequences()
+    assert [(row.key, row.first_value, row.second_value, row.resource_types) for row in alternate.differences] == [
+        ("alternate-exchange", "ae.a", "ae.b", ("exchange",))
+    ]
+    assert [(row.key, row.first_value, row.second_value, row.resource_types) for row in dlx.differences] == [
+        ("dead-letter-exchange", "dlx.a", "dlx.b", ("classic", "quorum"))
+    ]
+    assert not dlx.first_selected_resources
+    assert [resource.name for resource in dlx.second_selected_resources] == ["orders.q"]
+    assert replay.audit().policy_priority_tie_consequences == (alternate, dlx)
+
+
+@pytest.mark.parametrize(
+    ("filtered_endpoint", "absent_status"),
+    [
+        ("/api/exchanges", PolicyExchangeReferenceStatus.UNDETERMINED),
+        ("/api/queues", PolicyExchangeReferenceStatus.MISSING),
+        (None, PolicyExchangeReferenceStatus.MISSING),
+    ],
+)
+def test_policy_exchange_references_replay_listing_completeness(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    filtered_endpoint: str | None,
+    absent_status: PolicyExchangeReferenceStatus,
+) -> None:
+    vhost = "policy"
+    definitions = {
+        "vhosts": [_vhost(vhost)],
+        "policies": [
+            _policy(
+                "future",
+                "^future$",
+                "all",
+                10,
+                vhost=vhost,
+                definition={"alternate-exchange": "visible", "dead-letter-exchange": "absent"},
+            ),
+        ],
+    }
+    observations = {"/api/queues": [], "/api/exchanges": [_exchange("visible", vhost)]}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        endpoint = request.url.path
+        if endpoint == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        page = _page(request, observations[endpoint])
+        if endpoint == filtered_endpoint:
+            page["total_count"] += 1
+        return httpx2.Response(200, json=page)
+
+    path = tmp_path / "policy-references.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    auditor = AuditCapture.load(path).to_auditor()
+    transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    references = auditor.policy_exchange_references()
+    assert [(row.target.name, row.status) for row in references] == [
+        ("visible", PolicyExchangeReferenceStatus.PRESENT),
+        ("absent", absent_status),
+    ]
+    assert references == transferred.audit().policy_exchange_references
+    assert not auditor.topology.nodes
 
 
 def test_topic_binding_redundancy_survives_capture_replay(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

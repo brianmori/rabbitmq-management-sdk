@@ -32,7 +32,10 @@ _CAPTURE_PATH = Path(__file__).parent / "rmq-4.2" / "full-export-definitions.jso
 @pytest.mark.integration
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
 @pytest.mark.parametrize("operator", [False, True], ids=["regular", "operator"])
-def test_policy_manager_sends_quorum_configuration(strict: bool, operator: bool) -> None:
+@pytest.mark.parametrize("priority", [1, 1.5], ids=["integer", "fractional"])
+def test_policy_manager_sends_quorum_configuration_and_priority(
+    strict: bool, operator: bool, priority: int | float
+) -> None:
     sent: list[dict[str, object]] = []
     endpoint = "operator-policies" if operator else "policies"
 
@@ -56,7 +59,7 @@ def test_policy_manager_sends_quorum_configuration(strict: bool, operator: bool)
                 OperatorPolicyRequest(
                     pattern="^work$",
                     definition=definition,
-                    priority=1,
+                    priority=priority,
                     apply_to=OperatorPolicyApplyTo.QUORUM_QUEUES,
                 ),
             )
@@ -64,7 +67,7 @@ def test_policy_manager_sends_quorum_configuration(strict: bool, operator: bool)
             PolicyManager(adapter, "%2F", strict).create(
                 "retry",
                 PolicyRequest(
-                    pattern="^work$", definition=definition, priority=1, apply_to=PolicyApplyTo.QUORUM_QUEUES
+                    pattern="^work$", definition=definition, priority=priority, apply_to=PolicyApplyTo.QUORUM_QUEUES
                 ),
             )
     expected: dict[str, object] = {
@@ -74,7 +77,8 @@ def test_policy_manager_sends_quorum_configuration(strict: bool, operator: bool)
     }
     if not operator:
         expected.update({"consumer-timeout": 0, "consumer-disconnected-timeout": 0})
-    assert sent == [{"pattern": "^work$", "definition": expected, "priority": 1, "apply-to": "quorum_queues"}]
+    assert sent == [{"pattern": "^work$", "definition": expected, "priority": priority, "apply-to": "quorum_queues"}]
+    assert type(sent[0]["priority"]) is type(priority)
 
 
 def _adapter(handler: httpx2.MockTransport) -> Httpx2Adapter:
@@ -198,7 +202,8 @@ def test_operator_policy_manager_uses_operator_endpoints() -> None:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
-def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: bool) -> None:
+@pytest.mark.parametrize("priority", [12, 12.5], ids=["integer", "fractional"])
+def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: bool, priority: int | float) -> None:
     definition = {
         "max-age": "1D",
         "max-length-bytes": 100,
@@ -206,7 +211,7 @@ def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: b
         "max_age": {"plugin-data": [None, "as captured"]},
         "plugin-null": None,
     }
-    scope = {"pattern": r"\Aorders\.eu\z", "apply-to": "streams", "priority": 12}
+    scope = {"pattern": r"\Aorders\.eu\z", "apply-to": "streams", "priority": priority}
     calls: list[tuple[str, bytes]] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -238,7 +243,7 @@ def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: b
 
     with _adapter(httpx2.MockTransport(handler)) as adapter:
         PolicyManager(adapter, "team%2Feu", strict).set_stream_retention(
-            "retention%eu", stream_name="orders.eu", max_age="7D", max_length_bytes=200, priority=12
+            "retention%eu", stream_name="orders.eu", max_age="7D", max_length_bytes=200, priority=priority
         )
 
     assert calls == [
@@ -249,7 +254,10 @@ def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: b
 
 
 @pytest.mark.integration
-def test_stream_retention_rejects_invalid_age_before_requesting_anything() -> None:
+@pytest.mark.parametrize(("max_age", "priority"), [("7d", 20), ("7D", float("inf"))], ids=["age", "priority"])
+def test_stream_retention_rejects_invalid_settings_before_requesting_anything(
+    max_age: str, priority: int | float
+) -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         pytest.fail(f"Unexpected {request.method} request to {request.url.path}")
 
@@ -258,7 +266,7 @@ def test_stream_retention_rejects_invalid_age_before_requesting_anything() -> No
         pytest.raises(RabbitMQError, match="Invalid stream retention settings"),
     ):
         PolicyManager(adapter, "%2F", False).set_stream_retention(
-            "retention", stream_name="history", max_age="7d", max_length_bytes=2_000_000, priority=20
+            "retention", stream_name="history", max_age=max_age, max_length_bytes=2_000_000, priority=priority
         )
 
 

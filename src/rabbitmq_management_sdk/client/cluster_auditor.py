@@ -37,9 +37,11 @@ from rabbitmq_management_sdk.topology.fanout import fanout_exchange_bindings
 from rabbitmq_management_sdk.topology.models import ClusterTopology, NodeId, PolicyId, PolicyInventory
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key
 from rabbitmq_management_sdk.topology.parser import parse_cluster_topology
+from rabbitmq_management_sdk.topology.policy_contracts import evaluate_policy_contracts
 from rabbitmq_management_sdk.topology.policy_inventory import (
     catch_all_policy_scopes,
     policy_inventory,
+    policy_priority_tie_consequences,
     policy_shadowing,
     potential_policy_priority_ties,
 )
@@ -83,12 +85,15 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.models import (
         ExchangeNode,
         PolicyCoverage,
+        PolicyExchangeReference,
         QueueNode,
         ShovelNode,
         TopologyEdge,
     )
+    from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
     from rabbitmq_management_sdk.topology.policy_inventory import (
         CatchAllPolicyScope,
+        PolicyPriorityTieConsequence,
         PolicyShadowing,
         PotentialPolicyPriorityTie,
     )
@@ -144,6 +149,9 @@ class TopologyAuditReport:
     catch_all_policy_scopes: tuple[CatchAllPolicyScope, ...] = ()
     potential_policy_priority_ties: tuple[PotentialPolicyPriorityTie, ...] = ()
     policy_shadowing: tuple[PolicyShadowing, ...] = ()
+    policy_exchange_references: tuple[PolicyExchangeReference, ...] = ()
+    policy_contracts: tuple[PolicyContractResult, ...] = ()
+    policy_priority_tie_consequences: tuple[PolicyPriorityTieConsequence, ...] = ()
 
 
 class ClusterAuditor:
@@ -180,6 +188,7 @@ class ClusterAuditor:
         exchanges: Collection[ExchangeResponse] | None = None,
         in_cluster_amqp_hosts: Collection[str] = (),
         cluster_label: str | None = None,
+        _exchange_listing_complete: bool = True,
     ) -> None:
         if (queues is None) != (exchanges is None):
             raise TopologyAnalysisError("queues and exchanges must be supplied together or both omitted")
@@ -199,6 +208,7 @@ class ClusterAuditor:
             cluster_label=cluster_label,
             observed_exchanges=exchanges if exchanges is not None else (),
             observed_queues=queues if queues is not None else (),
+            exchange_listing_complete=exchanges is not None and _exchange_listing_complete,
             user_policy_selections=(
                 build_user_policy_selections(
                     queues=queues,
@@ -436,6 +446,10 @@ class ClusterAuditor:
         """
         return evaluate_routing_contracts(self._topology, contracts)
 
+    def evaluate_policy_contracts(self, contracts: Sequence[PolicyContract]) -> tuple[PolicyContractResult, ...]:
+        """Evaluate caller-supplied queue policy conditions in input order."""
+        return evaluate_policy_contracts(self._topology, contracts)
+
     def compare(
         self,
         after: ClusterAuditor | AuditCapture,
@@ -584,9 +598,17 @@ class ClusterAuditor:
         """Return pairs of equal-priority policies with identical patterns and overlapping scopes."""
         return potential_policy_priority_ties(self._topology)
 
+    def policy_priority_tie_consequences(self) -> tuple[PolicyPriorityTieConsequence, ...]:
+        """Compare declared settings and report observed selections for potential priority ties."""
+        return policy_priority_tie_consequences(self._topology, self.potential_policy_priority_ties())
+
     def policy_shadowing(self) -> tuple[PolicyShadowing, ...]:
         """Return policies whose scopes are partly or fully covered by higher priorities."""
         return policy_shadowing(self._topology)
+
+    def policy_exchange_references(self) -> tuple[PolicyExchangeReference, ...]:
+        """Return captured policy exchange references and target presence evidence."""
+        return self._topology.policy_inventory.exchange_references
 
     def binding_durability(self) -> tuple[BindingDurability, ...]:
         """Return endpoint durability and classification for every captured binding."""
@@ -680,13 +702,14 @@ class ClusterAuditor:
         failure_domains: Mapping[str, str] | None = None,
         scenarios: Collection[QuorumFailureScenario] = (),
         routing_contracts: Sequence[RoutingContract] = (),
+        policy_contracts: Sequence[PolicyContract] = (),
     ) -> TopologyAuditReport:
         """Return all supported findings for this definitions snapshot.
 
         The report is immutable and each sequence is deterministically
         ordered, making it suitable for comparisons, policy evaluation, and
         reproducible CI output. Failure domains and scenarios are forwarded to
-        :meth:`quorum_resilience`. Supply routing contracts to evaluate them
+        :meth:`quorum_resilience`. Supply routing or policy contracts to evaluate them
         in one batch and include their results in the report.
         """
         resilience = self.quorum_resilience(failure_domains=failure_domains, scenarios=scenarios)
@@ -697,6 +720,7 @@ class ClusterAuditor:
             else message_loop_candidates_from_complete_result(structural_cycles)
         )
         dlx_coverage = self.dead_letter_coverage()
+        policy_ties = self.potential_policy_priority_ties()
         return TopologyAuditReport(
             structural_cycles=structural_cycles,
             message_loop_candidates=message_loop_candidates,
@@ -726,6 +750,9 @@ class ClusterAuditor:
             principal_permissions_inventory=self.principal_permissions_inventory(),
             redundant_topic_bindings=self.redundant_topic_bindings(),
             catch_all_policy_scopes=self.catch_all_policy_scopes(),
-            potential_policy_priority_ties=self.potential_policy_priority_ties(),
+            potential_policy_priority_ties=policy_ties,
             policy_shadowing=self.policy_shadowing(),
+            policy_exchange_references=self.policy_exchange_references(),
+            policy_contracts=self.evaluate_policy_contracts(policy_contracts),
+            policy_priority_tie_consequences=policy_priority_tie_consequences(self._topology, policy_ties),
         )

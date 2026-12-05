@@ -76,7 +76,7 @@ def _policy(
     name: str,
     pattern: str,
     apply_to: str,
-    priority: int,
+    priority: int | float,
     *,
     vhost: str = "t",
     definition: dict[str, object] | None = None,

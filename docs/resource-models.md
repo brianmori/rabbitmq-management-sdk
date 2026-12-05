@@ -21,6 +21,10 @@ assert body["arguments"]["x-dead-letter-exchange"] == "failures"
 
 The manager may further apply its documented strict/compatibility behavior.
 
+Pass a finite `int` or `float` as the priority for a regular or operator
+policy. For example, `priority=1.5` is sent to RabbitMQ as `1.5` and preserved
+in the response. This also applies to the stream retention helper.
+
 Stream declarations and new policy definitions share RabbitMQ's case-sensitive
 retention age format. Use `7D` for seven days. To change age and byte retention
 on a running stream, see the [management HTTP lifecycle example](stream-lifecycle.md).
@@ -94,7 +98,8 @@ The policy request model uses `client-local` and `balanced` for new policies.
 See RabbitMQ 4.3.6's [policy validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_policies.erl#L174-L184)
 and [queue leader locator values](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_queue_location.erl#L30-L39).
 
-`QueueResponse` also retains the optional top-level queue placement fields
+`QueueResponse` retains `x-max-length-bytes` in captured classic, quorum, and
+stream argument maps. Its optional top-level placement fields include
 `members`, `leader`, and `online`. Topology construction copies these lists
 into immutable evidence for declared quorum queues. See
 [quorum resilience capture inputs](quorum-resilience.md#capture-and-interpret-the-evidence).
@@ -167,6 +172,10 @@ else:
 
 This is Pydantic's strict validation, separate from the SDK client's `strict`
 setting that controls declaration serialization.
+
+Captured policy definitions require integer JSON values for known integer
+settings such as `message-ttl` and `max-length-bytes`. Policy priorities in
+exports and management responses accept finite integers and fractions.
 
 ## Reloading Python-name dumps
 

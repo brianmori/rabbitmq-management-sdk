@@ -222,6 +222,17 @@ transfer. The inventory supplies the inputs for
 [catch-all coverage](policy-inventory.md#review-observed-coverage-of-a-catch-all-policy),
 [potential priority ties](policy-inventory.md#review-potential-priority-ties), and
 [policy shadowing](policy-inventory.md#review-policy-shadowing).
+The inventory retains immutable scalar settings and the keys used to check
+queue-type policy exclusions for
+[comparing tied definitions](policy-inventory.md#compare-settings-in-a-potential-tie)
+after replay or topology transfer. It records whether a supported key was
+omitted or its value was unavailable for comparison.
+It also retains the names and presence status of
+[exchanges referenced by policy declarations](policy-inventory.md#check-exchanges-named-by-a-policy),
+including targets that appear only in resource observations. These reference
+rows describe declarations independently of graph routes.
+[Caller-defined policy contracts](policy-inventory.md#check-caller-defined-policy-contracts)
+use the retained selector rows and effective queue configuration.
 
 Queue and exchange snapshots are an optional all-or-nothing pair at the public
 facade. They must be complete lists from the same broker and capture window.
