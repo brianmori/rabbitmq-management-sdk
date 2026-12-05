@@ -445,6 +445,20 @@ class TestDeadLetterEdges:
         with pytest.raises(TopologyParseError, match="QueueResponse and ExchangeResponse"):
             parse_cluster_topology(response)
 
+    @pytest.mark.parametrize("queue_type", ["classic", "quorum"])
+    def test_null_dead_letter_argument_leaves_route_unknown_without_policy_selection(self, queue_type: str) -> None:
+        response = _response(
+            vhosts=[_vhost("t", queue_type)],
+            queues=[_queue("q1", "t", **{"x-dead-letter-exchange": None})],
+            policies=[_policy("parking", "q", "queues", 10, definition={"dead-letter-exchange": "parking"})],
+        )
+
+        topology = parse_cluster_topology(response)
+        (queue,) = topology.queues
+        assert queue.dead_letter_route_unknown
+        assert queue.unresolved_dead_letter_exchange is None
+        assert not topology.edges
+
     def test_broker_selected_policy_resolves_a_conflicting_dead_letter_route(self) -> None:
         response = _response(
             vhosts=[_vhost("t")],
@@ -460,9 +474,11 @@ class TestDeadLetterEdges:
 
         assert edge.target.name == "b.dlx"
 
-    def test_unknown_broker_selected_policy_is_rejected(self) -> None:
+    @pytest.mark.parametrize("arguments", [{}, {"x-dead-letter-exchange": None}])
+    def test_unknown_broker_selected_policy_is_rejected(self, arguments: dict[str, object]) -> None:
         response = _response(
-            queues=[_queue("q1", "t", **{"x-queue-type": "classic"})],
+            vhosts=[_vhost("t")],
+            queues=[_queue("q1", "t", **arguments)],
             policies=[
                 _policy("a", "q", "queues", 10, definition={"dead-letter-exchange": "a.dlx"}),
                 _policy("b", "q", "queues", 10, definition={"dead-letter-exchange": "b.dlx"}),

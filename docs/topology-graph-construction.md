@@ -677,6 +677,10 @@ an unknown dead-letter route. When the policy selector is unavailable and the
 remaining policy evidence cannot rule out a DLX, coverage reports the route as
 unknown and retains any captured exchange name. A directly configured DLX
 still supplies a graph edge when the effective routing key is unknown.
+An explicit `x-dead-letter-exchange: null` leaves the DLX unknown for classic
+and quorum queues. The graph has no dead-letter edge for that queue, and the
+resolver retains the null as captured evidence. An omitted key in a captured
+argument map allows the selected regular policy to supply the exchange.
 Disagreement between the selected policy declaration and the observed effective
 DLX value leaves a policy-derived route unresolved. A captured direct DLX value
 retains its precedence over the policy layer.
