@@ -55,9 +55,9 @@ _POLICY_MERGES: dict[str, _Merge] = {
 }
 _MAX_DECLARED_EXPIRY_MS = 315_360_000_000
 _OBSERVED_ARGUMENT_KEYS = {
-    "classic": frozenset({"x-dead-letter-exchange", "x-max-length-bytes"}),
+    "classic": frozenset({"x-dead-letter-exchange", "x-max-length-bytes", "x-message-ttl"}),
     "quorum": frozenset(field.alias for field in QuorumQueueResponse.model_fields.values()),
-    "stream": frozenset({"x-max-length-bytes", "x-stream-max-segment-size-bytes"}),
+    "stream": frozenset({"x-max-age", "x-max-length-bytes", "x-stream-max-segment-size-bytes"}),
 }
 _OBSERVED_QUORUM_ARGUMENT_CHOICES = {
     "x-dead-letter-strategy": frozenset(DeadLetterStrategy),

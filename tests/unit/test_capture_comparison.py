@@ -14,6 +14,7 @@ from rabbitmq_management_sdk.topology import (
     BindingComparison,
     ComparisonEvidence,
     ComparisonGap,
+    ConfigurationEvidence,
     ConfigurationSource,
     ConfigurationStatus,
     ConfigurationUncertainty,
@@ -335,15 +336,25 @@ def test_effective_settings_keep_conflicting_dead_letter_sources_unavailable(que
 
 
 @pytest.mark.parametrize(
-    ("queue_type", "setting"),
-    [("classic", "max_length_bytes"), ("quorum", "max_length_bytes"), ("stream", "stream_max_length_bytes")],
+    ("queue_type", "argument", "setting", "observed_values", "expected_values"),
+    [
+        ("classic", "x-max-length-bytes", "max_length_bytes", (1024, 2048), (1024, 2048)),
+        ("quorum", "x-max-length-bytes", "max_length_bytes", (1024, 2048), (1024, 2048)),
+        ("stream", "x-max-length-bytes", "stream_max_length_bytes", (1024, 2048), (1024, 2048)),
+        ("classic", "x-message-ttl", "message_ttl_ms", (1000, 2000), (1000, 2000)),
+        ("stream", "x-max-age", "stream_max_age_ms", ("1D", "2D"), (86_400_000, 172_800_000)),
+    ],
 )
-def test_effective_settings_compare_observed_byte_limits_when_argument_map_is_omitted(
-    queue_type: str, setting: str
+def test_effective_settings_compare_observed_arguments_when_definition_map_is_omitted(
+    queue_type: str,
+    argument: str,
+    setting: str,
+    observed_values: tuple[int | str, int | str],
+    expected_values: tuple[int, int],
 ) -> None:
-    def capture(limit: int, *, arguments_captured: bool) -> ClusterAuditor:
-        queue = _queue("worker", _VHOST)
-        if not arguments_captured:
+    def capture(observed: int | str, *, declared_arguments: dict[str, object] | None = None) -> ClusterAuditor:
+        queue = _queue("worker", _VHOST, **(declared_arguments or {}))
+        if declared_arguments is None:
             del queue["arguments"]
         definitions = _capture(
             rabbitmq_version="4.3.8", vhosts=[_vhost(_VHOST, queue_type)], queues=[queue], bindings=[]
@@ -354,20 +365,38 @@ def test_effective_settings_compare_observed_byte_limits_when_argument_map_is_om
             type=queue_type,
             policy=None,
             operator_policy=None,
-            arguments={"x-queue-type": queue_type, "x-max-length-bytes": limit},
+            arguments={"x-queue-type": queue_type, argument: observed},
         )
         return ClusterAuditor(definitions, queues=[observation], exchanges=[])
 
-    before = capture(1024, arguments_captured=False)
-    after = capture(2048, arguments_captured=False)
-    (row,) = before.compare(after).effective_queue_settings.changed
+    before_value, after_value = observed_values
+    before, after = capture(before_value), capture(after_value)
+    comparison = before.compare(after).effective_queue_settings
+    (row,) = comparison.changed
     assert row.setting == setting
-    assert (row.before.value, row.after.value) == (1024, 2048)
-    assert {item.source for item in (*row.before.evidence, *row.after.evidence)} == {
-        ConfigurationSource.OBSERVED_QUEUE_ARGUMENT
-    }
-    explicit = capture(1024, arguments_captured=True).compare(capture(2048, arguments_captured=True))
-    assert explicit.effective_queue_settings.changed == ()
+    assert (row.before.value, row.after.value) == expected_values
+    assert (
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, argument, before_value)
+        in row.before.evidence
+    )
+    assert (
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, argument, after_value) in row.after.evidence
+    )
+    assert all(item.setting != setting for item in comparison.unavailable)
+
+    empty_before = capture(before_value, declared_arguments={})
+    empty_after = capture(after_value, declared_arguments={})
+    assert empty_before.compare(empty_after).effective_queue_settings.changed == ()
+    (cleared,) = before.compare(empty_after).effective_queue_settings.changed
+    assert cleared.setting == setting
+    assert cleared.after.status is ConfigurationStatus.UNSET
+    assert cleared.after.evidence == ()
+
+    declared = capture(after_value, declared_arguments={argument: before_value})
+    (override,) = after.compare(declared).effective_queue_settings.changed
+    assert override.setting == setting
+    assert override.after.value == expected_values[0]
+    assert ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, argument, before_value) in override.after.evidence
 
 
 def test_effective_settings_compare_dlx_names_confirmed_by_exchange_declarations() -> None:

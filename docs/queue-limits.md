@@ -129,11 +129,14 @@ source, and selected policy names when their definitions supplied values.
 
 Capture the arguments, regular policies, and runtime parameters, plus the
 complete queue and exchange observation pair when selection evidence is
-needed. When a definitions argument map is omitted, matching classic, quorum,
-and stream observations can supply `x-max-length-bytes` for the appropriate
-limit. An explicit definitions map, including an empty map, remains authoritative.
-An omitted section or argument map cannot establish absence. A queue
-node constructed without limits metadata keeps applicable settings unknown,
+needed. When the definitions export omits the argument map, a matching queue
+observation can supply `x-max-length-bytes` for classic, quorum, and stream
+queues, `x-message-ttl` for classic and quorum queues, and `x-max-age` for
+streams. These inputs carry `observed_queue_argument` evidence. Stream age is
+normalized to milliseconds and retains the captured duration text.
+An explicit definitions argument map, including `{}`, takes precedence over
+the observation map. An omitted map by itself supplies no evidence of absence.
+A queue node constructed without limits metadata keeps applicable settings unknown,
 with the existing overflow value available for a quorum node that has delivery
 metadata. Plugin queue types can be represented in graph values, with
 uncertain limits. See the [capture contract](capture-contract.md).
