@@ -14,6 +14,7 @@ from rabbitmq_management_sdk.resources.v4.common import (
     DeadLetterStrategy,
     DelayedRetryType,
     OverflowBehaviour,
+    _CapturedMaxLengthBytes,
 )
 from rabbitmq_management_sdk.resources.v4.policies.schemas._definition import _PolicyDefinitionMap
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import (
@@ -235,7 +236,7 @@ _QueueArgumentFields = TypedDict(
         "x-consumer-timeout": int | None,
         "x-consumer-disconnected-timeout": int | None,
         "x-max-length": int | None,
-        "x-max-length-bytes": int | None,
+        "x-max-length-bytes": _CapturedMaxLengthBytes | None,
         "x-message-ttl": int | None,
         "x-overflow": OverflowBehaviour | None,
         "x-queue-leader-locator": CapturedQueueLeaderLocator | None,

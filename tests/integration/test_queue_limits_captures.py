@@ -4,12 +4,17 @@ import json
 from pathlib import Path
 
 import pytest
+from pydantic import ValidationError
+from tests.shared.parser_fixtures import _queue, _vhost
 
 from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk.exceptions import TopologyDefinitionsError, TopologyResourceSnapshotError
 from rabbitmq_management_sdk.topology import (
+    ConfigurationEvidence,
     ConfigurationSource,
     ConfigurationStatus,
     ConfigurationUncertainty,
+    ConfigurationValue,
     DeadLetterCoverageStatus,
     PolicyCondition,
     PolicyContract,
@@ -21,6 +26,74 @@ from rabbitmq_management_sdk.topology import (
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent / "queue-limits"
+
+
+@pytest.mark.parametrize("queue_type", ["classic", "quorum", "stream"])
+@pytest.mark.parametrize("source", [ConfigurationSource.QUEUE_ARGUMENT, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT])
+@pytest.mark.parametrize(
+    "byte_limit",
+    [pytest.param(False, id="false"), pytest.param(True, id="true"), 0, 1, pytest.param(None, id="null")],
+)
+def test_captured_queue_byte_limit_preserves_wire_type(
+    queue_type: str, source: ConfigurationSource, byte_limit: int | bool | None, tmp_path: Path
+) -> None:
+    queue = _queue("worker", "/", **{"x-queue-type": queue_type, "x-max-length-bytes": byte_limit})
+    observations = []
+    if source is ConfigurationSource.OBSERVED_QUEUE_ARGUMENT:
+        observations.append(
+            {
+                **queue,
+                "type": queue_type,
+                "exclusive": False,
+                "node": "rabbit@a",
+                "state": "running",
+                "policy": None,
+                "operator_policy": None,
+            }
+        )
+        del queue["arguments"]
+    definitions = {
+        "rabbitmq_version": "4.3.8",
+        "vhosts": [_vhost("/", queue_type)],
+        "queues": [queue],
+        "policies": [],
+        "parameters": [],
+    }
+    definitions_path, queues_path, exchanges_path = (
+        tmp_path / f"{section}.json" for section in ("definitions", "queues", "exchanges")
+    )
+    definitions_path.write_text(json.dumps(definitions), encoding="utf-8")
+    queues_path.write_text(json.dumps(observations), encoding="utf-8")
+    exchanges_path.write_text("[]", encoding="utf-8")
+
+    if isinstance(byte_limit, bool):
+        error_type = (
+            TopologyDefinitionsError if source is ConfigurationSource.QUEUE_ARGUMENT else TopologyResourceSnapshotError
+        )
+        with pytest.raises(error_type) as error:
+            ClusterAuditor.from_files(definitions_path, queues_path=queues_path, exchanges_path=exchanges_path)
+        cause = error.value.__cause__
+        assert isinstance(cause, ValidationError)
+        (issue,) = cause.errors()
+        assert issue["loc"][-1] == "x-max-length-bytes"
+        assert issue["input"] is byte_limit
+        return
+
+    auditor = ClusterAuditor.from_files(definitions_path, queues_path=queues_path, exchanges_path=exchanges_path)
+    (queue_node,) = auditor.topology.queues
+    contract = PolicyContract("byte ceiling", queue_node.id, (PolicyCondition.byte_limit_at_most(byte_limit or 0),))
+    (result,) = auditor.evaluate_policy_contracts([contract])
+    setting = result.conditions[0].evidence
+    assert isinstance(setting, ConfigurationValue)
+    assert setting.evidence == (ConfigurationEvidence(source, "x-max-length-bytes", byte_limit),)
+    if byte_limit is None:
+        assert setting.status is ConfigurationStatus.UNKNOWN
+        assert setting.uncertainties == (ConfigurationUncertainty.CAPTURED_NULL,)
+        assert result.verdict is RoutingVerdict.UNDETERMINED
+    else:
+        assert setting.status is ConfigurationStatus.KNOWN
+        assert type(setting.value) is int and setting.value == byte_limit
+        assert result.verdict is RoutingVerdict.SATISFIED
 
 
 @pytest.mark.parametrize("version", ["4.2.9", "4.3.6"])
