@@ -4,15 +4,26 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 from rabbitmq_management_sdk.exceptions import TopologyValidationError
-from rabbitmq_management_sdk.topology.models import ConfigurationStatus, EdgeKind, NodeId, NodeKind, QueueNode
+from rabbitmq_management_sdk.topology.models import (
+    ConfigurationEvidence,
+    ConfigurationSource,
+    ConfigurationStatus,
+    ConfigurationUncertainty,
+    ConfigurationValue,
+    EdgeKind,
+    NodeId,
+    NodeKind,
+    QueueNode,
+)
 from rabbitmq_management_sdk.topology.ordering import node_sort_key
+from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
 from rabbitmq_management_sdk.topology.routing import _ExchangeRouter
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Collection, Sequence
 
     from rabbitmq_management_sdk.topology.models import ClusterTopology, TopologyEdge
 
@@ -149,6 +160,29 @@ def _dead_letter_edges(topology: ClusterTopology) -> dict[NodeId, list[TopologyE
     return by_queue
 
 
+def _captured_exchange_ids(topology: ClusterTopology) -> set[NodeId]:
+    return {exchange.id for exchange in topology.exchanges} | {
+        row.resource for row in topology.policy_inventory.selections if row.resource.kind is NodeKind.EXCHANGE
+    }
+
+
+def _retained_dead_letter_exchange(queue: QueueNode) -> ConfigurationValue[str] | None:
+    if queue.quorum_delivery is not None:
+        return queue.quorum_delivery.dead_letter_exchange
+    return queue.classic_dead_letter_exchange
+
+
+def _dead_letter_exchange_conflicts(retained: ConfigurationValue[str] | None, name: str | None) -> bool:
+    return retained is not None and (
+        ConfigurationUncertainty.CONFLICTING_EVIDENCE in retained.uncertainties
+        or (
+            name is not None
+            and retained.status in {ConfigurationStatus.KNOWN, ConfigurationStatus.UNSET}
+            and retained.value != name
+        )
+    )
+
+
 def _dead_letter_settings(queue: QueueNode, edges: Sequence[TopologyEdge]) -> _DeadLetterSettings:
     """Read normalized exchange and routing key evidence before traversal."""
     edge = edges[0] if len(edges) == 1 else None
@@ -158,24 +192,63 @@ def _dead_letter_settings(queue: QueueNode, edges: Sequence[TopologyEdge]) -> _D
         return _DeadLetterSettings(exchange, routing_key)
     if queue.queue_type not in {"classic", "quorum"}:
         return _DeadLetterSettings(exchange, routing_key, DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE)
-    if len(edges) > 1:
+    retained = _retained_dead_letter_exchange(queue)
+    name = exchange.name if exchange is not None else queue.unresolved_dead_letter_exchange
+    if len(edges) > 1 or _dead_letter_exchange_conflicts(retained, name):
         return _DeadLetterSettings(uncertainty=DeadLetterUncertainty.CONFLICTING_ROUTES)
     if exchange is not None:
         return _DeadLetterSettings(exchange, routing_key)
 
-    delivery = queue.quorum_delivery
-    quorum_evidence = delivery is not None and delivery.dead_letter_exchange.status in {
+    exchange_evidence = retained is not None and retained.status in {
         ConfigurationStatus.KNOWN,
         ConfigurationStatus.UNKNOWN,
     }
-    if not queue.dead_letter_route_unknown and not quorum_evidence:
+    if not queue.dead_letter_route_unknown and not exchange_evidence:
         return _DeadLetterSettings()
 
-    name = queue.unresolved_dead_letter_exchange
-    if name is None and delivery is not None:
-        name = delivery.dead_letter_exchange.value
+    if name is None and retained is not None:
+        name = retained.value
     exchange = NodeId(queue.id.vhost, name, NodeKind.EXCHANGE, queue.id.cluster_id) if name is not None else None
     return _DeadLetterSettings(exchange, uncertainty=DeadLetterUncertainty.DLX_ROUTE_NOT_CAPTURED)
+
+
+def _effective_dead_letter_exchange(queue: QueueNode, edges: Sequence[TopologyEdge]) -> ConfigurationValue[str]:
+    """Resolve the configured exchange identity and uncertainty without tracing routes."""
+    if queue.queue_type == "stream":
+        return ConfigurationValue(status=ConfigurationStatus.NOT_APPLICABLE, uncertainties=())
+
+    settings = _dead_letter_settings(queue, edges)
+    if settings.uncertainty is DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE:
+        return ConfigurationValue(uncertainties=(ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE,))
+
+    retained = _retained_dead_letter_exchange(queue)
+    if settings.uncertainty is DeadLetterUncertainty.CONFLICTING_ROUTES:
+        return ConfigurationValue(
+            evidence=retained.evidence if retained is not None else (),
+            uncertainties=(ConfigurationUncertainty.CONFLICTING_EVIDENCE,),
+        )
+    name = settings.exchange.name if settings.exchange is not None else None
+    if name is not None:
+        evidence = (
+            retained.evidence
+            if retained is not None and retained.value == name
+            else (ConfigurationEvidence(ConfigurationSource.DERIVED, "dead_letter_exchange", name),)
+        )
+        return ConfigurationValue(name, ConfigurationStatus.KNOWN, evidence, ())
+    if settings.uncertainty is None and (queue.queue_limits is not None or retained is not None):
+        return retained or ConfigurationValue(status=ConfigurationStatus.UNSET, uncertainties=())
+    return retained if retained is not None and retained.status is ConfigurationStatus.UNKNOWN else ConfigurationValue()
+
+
+def _comparable_dead_letter_exchange(
+    queue: QueueNode, edges: Sequence[TopologyEdge], captured_exchanges: Collection[NodeId]
+) -> ConfigurationValue[str]:
+    setting = _effective_dead_letter_exchange(queue, edges)
+    name = setting.value
+    literal_name = (
+        name is not None and NodeId(queue.id.vhost, name, NodeKind.EXCHANGE, queue.id.cluster_id) in captured_exchanges
+    )
+    return cast("ConfigurationValue[str]", _comparable_setting(setting, literal_name=literal_name))
 
 
 class _DeadLetterRouter:

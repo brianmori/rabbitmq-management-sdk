@@ -296,6 +296,98 @@ def test_effective_settings_keep_opaque_routes_unavailable() -> None:
     assert "[redacted 1]" not in repr(outcome)
 
 
+@pytest.mark.parametrize("queue_type", ["classic", "quorum"])
+def test_effective_settings_keep_conflicting_dead_letter_sources_unavailable(queue_type: str) -> None:
+    definitions = _capture(
+        rabbitmq_version="4.3.8",
+        vhosts=[_vhost(_VHOST, queue_type)],
+        queues=[_queue("worker", _VHOST)],
+        bindings=[],
+        policies=[
+            _policy("retention", ".*", "queues", 10, vhost=_VHOST, definition={"dead-letter-exchange": "parking"})
+        ],
+    )
+
+    def capture(effective_exchange: str) -> ClusterAuditor:
+        observation = _observed_queue(
+            "worker",
+            _VHOST,
+            type=queue_type,
+            arguments={"x-queue-type": queue_type},
+            policy="retention",
+            operator_policy=None,
+            effective_policy_definition={"dead-letter-exchange": effective_exchange},
+        )
+        return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+    before = capture("parking")
+    after = capture("different")
+    outcome = before.compare(after).effective_queue_settings
+    assert outcome.changed == ()
+    (row,) = outcome.unavailable
+    assert row.setting == "dead_letter_exchange"
+    assert row.before.value == "parking"
+    assert row.after.status is ConfigurationStatus.UNKNOWN
+    assert row.after.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+    assert {item.value for item in row.after.evidence} == {"parking", "different"}
+    assert not after.topology.edges
+    assert before.compare(ClusterAuditor.from_topology(after.topology)).effective_queue_settings.unavailable == (row,)
+
+
+@pytest.mark.parametrize(
+    ("queue_type", "setting"),
+    [("classic", "max_length_bytes"), ("quorum", "max_length_bytes"), ("stream", "stream_max_length_bytes")],
+)
+def test_effective_settings_compare_observed_byte_limits_when_argument_map_is_omitted(
+    queue_type: str, setting: str
+) -> None:
+    def capture(limit: int, *, arguments_captured: bool) -> ClusterAuditor:
+        queue = _queue("worker", _VHOST)
+        if not arguments_captured:
+            del queue["arguments"]
+        definitions = _capture(
+            rabbitmq_version="4.3.8", vhosts=[_vhost(_VHOST, queue_type)], queues=[queue], bindings=[]
+        )
+        observation = _observed_queue(
+            "worker",
+            _VHOST,
+            type=queue_type,
+            policy=None,
+            operator_policy=None,
+            arguments={"x-queue-type": queue_type, "x-max-length-bytes": limit},
+        )
+        return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+    before = capture(1024, arguments_captured=False)
+    after = capture(2048, arguments_captured=False)
+    (row,) = before.compare(after).effective_queue_settings.changed
+    assert row.setting == setting
+    assert (row.before.value, row.after.value) == (1024, 2048)
+    assert {item.source for item in (*row.before.evidence, *row.after.evidence)} == {
+        ConfigurationSource.OBSERVED_QUEUE_ARGUMENT
+    }
+    explicit = capture(1024, arguments_captured=True).compare(capture(2048, arguments_captured=True))
+    assert explicit.effective_queue_settings.changed == ()
+
+
+def test_effective_settings_compare_dlx_names_confirmed_by_exchange_declarations() -> None:
+    def capture(name: str) -> ClusterAuditor:
+        return ClusterAuditor(
+            _capture(
+                rabbitmq_version="4.3.8",
+                queues=[_queue("worker", _VHOST, **{"x-dead-letter-exchange": name})],
+                bindings=[],
+                exchanges=[_exchange(name, _VHOST)],
+            )
+        )
+
+    comparison = capture("orders://parking").compare(capture("orders://archive")).effective_queue_settings
+    (change,) = comparison.changed
+    assert change.setting == "dead_letter_exchange"
+    assert (change.before.value, change.after.value) == ("orders://parking", "orders://archive")
+    assert not comparison.indeterminate
+
+
 def test_missing_section_and_selectors_are_indeterminate() -> None:
     data = _capture().model_dump(by_alias=True, exclude_unset=True)
     del data["bindings"]

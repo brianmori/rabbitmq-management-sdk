@@ -665,6 +665,9 @@ an unknown dead-letter route. When the policy selector is unavailable and the
 remaining policy evidence cannot rule out a DLX, coverage reports the route as
 unknown and retains any captured exchange name. A directly configured DLX
 still supplies a graph edge when the effective routing key is unknown.
+Disagreement between the selected policy declaration and the observed effective
+DLX value leaves a policy-derived route unresolved. A captured direct DLX value
+retains its precedence over the policy layer.
 
 This precedence applies to those routing keys, not all queue configuration.
 Quorum delivery settings use their own argument/regular/operator-policy rules;

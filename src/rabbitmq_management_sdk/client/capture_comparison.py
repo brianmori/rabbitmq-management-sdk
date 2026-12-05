@@ -26,16 +26,12 @@ from rabbitmq_management_sdk.topology.comparison import (
     RoutingContractOutcome,
 )
 from rabbitmq_management_sdk.topology.dead_letter import (
-    DeadLetterUncertainty,
+    _captured_exchange_ids,
+    _comparable_dead_letter_exchange,
     _dead_letter_edges,
-    _dead_letter_settings,
 )
 from rabbitmq_management_sdk.topology.models import (
-    ConfigurationEvidence,
-    ConfigurationSource,
     ConfigurationStatus,
-    ConfigurationUncertainty,
-    ConfigurationValue,
     NodeId,
     NodeKind,
     PolicyId,
@@ -44,6 +40,7 @@ from rabbitmq_management_sdk.topology.models import (
 )
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key, node_sort_key
 from rabbitmq_management_sdk.topology.parser import _binding_edge
+from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
 from rabbitmq_management_sdk.topology.queue_limits import _retained_queue_limits
 from rabbitmq_management_sdk.topology.routing_contracts import _validate_contracts, evaluate_routing_contracts
 
@@ -55,12 +52,12 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
     from rabbitmq_management_sdk.topology.models import PolicySelection, QueueNode, TopologyEdge
     from rabbitmq_management_sdk.topology.ordering import NodeSortKey
+    from rabbitmq_management_sdk.topology.queue_configuration import _ResolvedSetting
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract
 
 
 type _Attributes = tuple[tuple[str, str | None], ...]
 type _Vhosts = frozenset[str] | None
-type _SettingValue = ConfigurationValue[int] | ConfigurationValue[str]
 
 _SECTIONS = {
     "vhosts": ComparisonGap.VHOSTS_NOT_CAPTURED,
@@ -289,42 +286,11 @@ def _compare_policy_selections(
     )
 
 
-def _effective_dlx(queue: QueueNode, edges: Sequence[TopologyEdge]) -> ConfigurationValue[str]:
-    if queue.queue_type == "stream":
-        return ConfigurationValue(status=ConfigurationStatus.NOT_APPLICABLE, uncertainties=())
-
-    settings = _dead_letter_settings(queue, edges)
-    if settings.uncertainty is DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE:
-        return ConfigurationValue(uncertainties=(ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE,))
-
-    retained = queue.quorum_delivery.dead_letter_exchange if queue.quorum_delivery is not None else None
-    name = settings.exchange.name if settings.exchange is not None else None
-    conflicting = settings.uncertainty is DeadLetterUncertainty.CONFLICTING_ROUTES
-    if retained is not None:
-        conflicting |= ConfigurationUncertainty.CONFLICTING_EVIDENCE in retained.uncertainties or (
-            name is not None and retained.status is ConfigurationStatus.KNOWN and retained.value != name
-        )
-    if conflicting:
-        return ConfigurationValue(
-            evidence=retained.evidence if retained is not None else (),
-            uncertainties=(ConfigurationUncertainty.CONFLICTING_EVIDENCE,),
-        )
-    if name is not None:
-        evidence = (
-            retained.evidence
-            if retained is not None and retained.value == name
-            else (ConfigurationEvidence(ConfigurationSource.DERIVED, "dead_letter_exchange", name),)
-        )
-        return ConfigurationValue(name, ConfigurationStatus.KNOWN, evidence, ())
-    if settings.uncertainty is None and (queue.queue_limits is not None or retained is not None):
-        return retained or ConfigurationValue(status=ConfigurationStatus.UNSET, uncertainties=())
-    return retained if retained is not None and retained.status is ConfigurationStatus.UNKNOWN else ConfigurationValue()
-
-
-def _effective_queue_settings(queue: QueueNode, dead_letters: Sequence[TopologyEdge]) -> dict[str, _SettingValue]:
+def _effective_queue_settings(
+    queue: QueueNode, dead_letters: Sequence[TopologyEdge], captured_exchanges: set[NodeId]
+) -> dict[str, _ResolvedSetting]:
     limits = _retained_queue_limits(queue)
-    return {
-        "dead_letter_exchange": _effective_dlx(queue, dead_letters),
+    settings: dict[str, _ResolvedSetting] = {
         "max_length": limits.max_length,
         "max_length_bytes": limits.max_length_bytes,
         "message_ttl_ms": limits.message_ttl_ms,
@@ -333,13 +299,9 @@ def _effective_queue_settings(queue: QueueNode, dead_letters: Sequence[TopologyE
         "stream_max_age_ms": limits.stream_max_age_ms,
         "stream_max_length_bytes": limits.stream_max_length_bytes,
     }
-
-
-def _comparable_setting(value: _SettingValue, sanitizer: CaptureSanitizer) -> _SettingValue:
-    evidence = tuple(item for item in value.evidence if not sanitizer.has_opaque_values(item.value))
-    if sanitizer.has_opaque_values(value.value):
-        return ConfigurationValue[str](evidence=evidence)
-    return replace(value, evidence=evidence) if evidence != value.evidence else value
+    return {name: _comparable_setting(value) for name, value in settings.items()} | {
+        "dead_letter_exchange": _comparable_dead_letter_exchange(queue, dead_letters, captured_exchanges)
+    }
 
 
 def _compare_effective_queue_settings(
@@ -361,15 +323,14 @@ def _compare_effective_queue_settings(
         return QueueSettingsComparison(evidence=evidence)
 
     old_edges, new_edges = _dead_letter_edges(before_topology), _dead_letter_edges(after_topology)
-    sanitizer = CaptureSanitizer()
+    old_exchanges, new_exchanges = _captured_exchange_ids(before_topology), _captured_exchange_ids(after_topology)
     changed, unavailable = [], []
     for identity in sorted(shared, key=node_sort_key):
         left_queue, right_queue = old[identity], new[identity]
-        left_settings = _effective_queue_settings(left_queue, old_edges.get(left_queue.id, ()))
-        right_settings = _effective_queue_settings(right_queue, new_edges.get(right_queue.id, ()))
+        left_settings = _effective_queue_settings(left_queue, old_edges.get(left_queue.id, ()), old_exchanges)
+        right_settings = _effective_queue_settings(right_queue, new_edges.get(right_queue.id, ()), new_exchanges)
         for setting in sorted(left_settings):
-            left = _comparable_setting(left_settings[setting], sanitizer)
-            right = _comparable_setting(right_settings[setting], sanitizer)
+            left, right = left_settings[setting], right_settings[setting]
             if ConfigurationStatus.UNKNOWN in (left.status, right.status):
                 unavailable.append(QueueSettingChange(identity, setting, left, right))
             elif (left.status, left.value) != (right.status, right.value):

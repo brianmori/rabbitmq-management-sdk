@@ -38,6 +38,7 @@ class QuorumQueueResponse(RabbitMQResponse):
     overflow: str | None = Field(None, alias="x-overflow")
     single_active_consumer: bool | None = Field(None, alias="x-single-active-consumer")
     max_length: int | None = Field(None, alias="x-max-length")
+    max_length_bytes: int | None = Field(None, alias="x-max-length-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-quorum-initial-group-size")
     delayed_retry_type: DelayedRetryType | None = Field(None, alias="x-delayed-retry-type")
     delayed_retry_min: int | None = Field(None, alias="x-delayed-retry-min")

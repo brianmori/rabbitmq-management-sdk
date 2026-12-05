@@ -30,6 +30,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Include binding argument capture evidence in topology equality and hashing.
 - Report routing uncertainty for headers bindings with omitted argument maps.
+- Preserve conflicting dead-letter exchange evidence as unavailable in capture
+  comparisons. Use independently captured exchange names to compare literal
+  targets that resemble credential text.
+- Recover byte limits from matching queue observations when the definitions
+  export omits the argument map.
 
 ## [0.7.0] - 2026-11-28
 
