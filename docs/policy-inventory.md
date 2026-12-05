@@ -455,7 +455,9 @@ queue can establish its selection, while effective conditions require a queue
 node with the applicable configuration evidence. An unset or inapplicable
 setting violates a required value. Unknown and opaque setting values remain
 undetermined. So do conflicting dead-letter exchange values and negative byte
-limits in hand-built graphs. A declared or observed exchange identity can
+limits in hand-built graphs. For a queue with no DLX edge or retained DLX
+evidence, queue-limits metadata alone leaves the DLX condition undetermined.
+A declared or observed exchange identity can
 establish a literal DLX name that resembles a URI. Redaction placeholders leave
 the condition undetermined. Each condition exposes its `PolicySelection` or
 `ConfigurationValue` evidence when available.
