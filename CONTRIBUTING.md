@@ -26,7 +26,7 @@ UV_PYTHON=3.12 uv sync --locked --group dev
 Installing a Python version does not select it for later `uv` commands. Set
 `UV_PYTHON` on each recipe as shown below, or export it for your shell session.
 The CI matrix uses Python 3.12, 3.13, and 3.14; quality and live jobs use 3.12.
-See the [workflow](.github/workflows/ci.yaml) and [recipes](Justfile) for the
+See the [workflow](.github/workflows/ci.yaml) and [recipes](justfile) for the
 current commands rather than assuming documentation is a CI sign-off.
 
 ## Checks and supported versions
@@ -147,9 +147,11 @@ performed and avoid implying broker behavior was retested.
 
 ## Release verification
 
-Prepare the release from updated `main` after the intended changes merge. Set
-the package version, refresh `uv.lock`, and move the Unreleased notes into the
-new version's changelog section.
+Prepare the release from updated `main` after the intended changes merge. Run
+`UV_PYTHON=3.12 just prepare-release v0.8.0` with the intended version to set the
+package version and refresh `uv.lock`. The recipe also accepts bump names such
+as `minor`. Move the Unreleased notes into the new version's changelog section
+and update the comparison links.
 
 Keep `project.license-files` in `pyproject.toml`. After `uv build`, inspect both
 the wheel and source archive for the expected `LICENSE` contents and license-file
