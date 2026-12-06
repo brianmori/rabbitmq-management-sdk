@@ -65,9 +65,16 @@ typecheck:
 audit:
     uv run pip-audit
 
-# Bump the package version and refresh uv.lock
-prepare-release bump:
-    uv version --bump {{quote(bump)}} --no-sync
+# Set or bump the package version and refresh uv.lock
+prepare-release version_or_bump:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    release_version={{quote(version_or_bump)}}
+    case "$release_version" in
+        [0-9]*|v[0-9]*) uv version --no-sync -- "${release_version#v}" ;;
+        *) uv version --no-sync --bump="$release_version" ;;
+    esac
 
 # Build the library for distribution
 build:

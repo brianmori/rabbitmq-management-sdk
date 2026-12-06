@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-06
+
 ### Added
 
 - Audit captured permissions by principal with `ClusterAuditor.principal_lookup()`
@@ -44,18 +46,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   policies, including through `set_stream_retention()`.
 - Preserve fractional priorities in policy exports, responses, and topology
   findings. Reject coercion of malformed integer policy settings.
-- Exclude incompatible queue types from policy tie consequences when a key
-  makes the whole declaration inapplicable. Preserve broker-reported selectors.
+- Exclude incompatible queue types from policy shadowing and tie consequences
+  when a key makes the whole declaration inapplicable. A higher-priority policy
+  with `message-ttl` contributes no stream coverage. Tie reports retain
+  broker-reported selectors.
 - Treat empty regular and operator policy selectors as unavailable in replay,
   preserving explicit null as evidence that no policy was selected.
 - Include binding argument capture evidence in topology equality and hashing.
 - Report routing uncertainty for headers bindings with omitted argument maps.
-- Preserve conflicting dead-letter exchange evidence as unavailable in capture
-  comparisons and queue policy contracts. Use independently captured exchange names to compare literal
-  targets that resemble credential text.
-- Recover byte limits from matching queue observations when the definitions
-  export omits the argument map. Mark negative byte limits in hand-built
-  graphs unknown during policy contract evaluation.
+- Preserve conflicting and explicitly null dead-letter exchange evidence in
+  capture comparisons and policy contracts. Queue-limits metadata alone leaves
+  the dead-letter exchange unknown. Edges to one exchange establish its identity
+  even when their routing keys conflict.
+- Use independently captured exchange names to compare literal targets that
+  resemble credential text. Redacted policy targets remain undetermined even
+  when an exchange has the same literal name.
+- Reject Boolean `x-max-length-bytes` values in queue observations and
+  definitions exports. Mark negative byte limits in hand-built graphs unknown
+  during policy contract evaluation.
+- Recover byte limits, classic queue TTL, and stream age from matching queue
+  observations when the definitions export omits the argument map. Explicit
+  definitions maps, including empty maps, take precedence.
 
 ## [0.7.0] - 2026-11-28
 
@@ -331,7 +342,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   broker-version detection, Basic-Auth and mTLS support, an exponential-backoff
   retry transport, and a `RabbitMQError` exception hierarchy.
 
-[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.7.0...HEAD
+[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.8.0...HEAD
+[0.8.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.4.0...v0.5.0
