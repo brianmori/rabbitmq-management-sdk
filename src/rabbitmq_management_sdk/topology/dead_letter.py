@@ -231,6 +231,9 @@ def _effective_dead_letter_exchange(queue: QueueNode, edges: Sequence[TopologyEd
     if queue.queue_type == "stream":
         return ConfigurationValue(status=ConfigurationStatus.NOT_APPLICABLE, uncertainties=())
 
+    # The exchange can be known even when its routing key is ambiguous.
+    if len(edges) > 1 and len({edge.target for edge in edges}) == 1:
+        edges = edges[:1]
     settings = _dead_letter_settings(queue, edges)
     if settings.uncertainty is DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE:
         return ConfigurationValue(uncertainties=(ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE,))
