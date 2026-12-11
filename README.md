@@ -505,6 +505,11 @@ specific HTTP outcomes when needed. Validation performed while you directly
 construct a Pydantic request or configuration model uses
 `pydantic.ValidationError`.
 
+Version-detection failure logs describe the operation and include diagnostic
+fields such as the HTTP status and exception class. Raised `APIError`
+instances still expose the broker's `reason` and `response_body` to callers.
+Treat exception text and chained tracebacks as sensitive when logging them.
+
 `UnsupportedBrokerFeatureError` is raised before a write when a request
 contains a setting that requires a newer broker. It exposes `feature`,
 `broker_version`, and `minimum_version`.

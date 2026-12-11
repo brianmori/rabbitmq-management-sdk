@@ -1,9 +1,11 @@
 """Tests for shovel response reshaping and serialization round trips."""
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
-from rabbitmq_management_sdk import ShovelParameterResponse
+from rabbitmq_management_sdk import ShovelParameterResponse, ShovelStatusResponse
 
 pytestmark = pytest.mark.unit
 
@@ -42,6 +44,36 @@ def _response(value: dict[str, object]) -> ShovelParameterResponse:
     return ShovelParameterResponse.model_validate(
         {"component": "shovel", "vhost": "/", "name": "capture-shovel", "value": value}
     )
+
+
+@pytest.mark.parametrize("failover", [False, True], ids=["scalar", "failover"])
+def test_shovel_responses_hide_uris_in_text_and_preserve_wire_values(failover: bool) -> None:
+    markers = ("synthetic-source-password", "synthetic-destination-password")
+    src = f"amqp://source:{markers[0]}@source.example"
+    dest = f"amqp://dest:{markers[1]}@dest.example"
+    src_uri = ["amqp://source-primary.example", src] if failover else src
+    dest_uri = [dest, "amqp://dest-backup.example"] if failover else dest
+    response = _response(_flat_value("amqp091", "amqp091") | {"src-uri": src_uri, "dest-uri": dest_uri})
+    status = ShovelStatusResponse.model_validate(
+        {
+            "name": "capture-shovel",
+            "vhost": "/",
+            "type": "dynamic",
+            "node": "rabbit@node",
+            "state": "running",
+            "src_uri": src_uri,
+            "dest_uri": dest_uri,
+        }
+    )
+
+    for model in (response.value, response, status):
+        assert not any(marker in str(model) or marker in repr(model) for marker in markers)
+    assert response.value.src_uri == status.src_uri == src_uri
+    assert response.value.dest_uri == status.dest_uri == dest_uri
+    wire_value = json.loads(response.model_dump_json(by_alias=True))["value"]
+    assert (wire_value["src-uri"], wire_value["dest-uri"]) == (src_uri, dest_uri)
+    wire_status = status.model_dump(by_alias=True, exclude_unset=True)
+    assert (wire_status["src_uri"], wire_status["dest_uri"]) == (src_uri, dest_uri)
 
 
 @pytest.mark.parametrize("src_protocol", ["amqp091", "local", "amqp10"])

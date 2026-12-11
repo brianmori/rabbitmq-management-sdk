@@ -127,6 +127,19 @@ Unknown resource metadata is normally ignored for forward compatibility.
 Extensible dictionaries have their own preservation rules instead of applying
 `extra="allow"` to every response.
 
+## Diagnostic text and wire dumps
+
+Default `str()` and `repr()` omit the Basic Auth password, shovel source and
+destination URIs, and exported user password hashes and runtime parameter
+values. This applies to shovel request, parameter, and status models and to
+nested values in definitions and shovel envelopes.
+
+Direct field access, `model_dump()`, `model_dump_json()`, and shovel API
+payloads still carry their original values. Treat explicit wire dumps and
+authorization headers as sensitive. Custom fields and arguments may also
+contain secrets. For offline audit bundles, see the
+[capture sanitization contract](capture-contract.md#sanitization-in-the-supported-collector).
+
 ## Constructing and serializing argument maps
 
 Use the explicit `from_fields()` factory for Python-name construction:

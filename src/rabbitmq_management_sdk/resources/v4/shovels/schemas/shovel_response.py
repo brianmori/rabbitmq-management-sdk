@@ -114,8 +114,8 @@ class ShovelResponse(RabbitMQResponse):
     """
 
     # -- Connection ----------------------------------------------------------
-    src_uri: str | list[str] = Field(alias="src-uri")
-    dest_uri: str | list[str] = Field(alias="dest-uri")
+    src_uri: str | list[str] = Field(alias="src-uri", repr=False)
+    dest_uri: str | list[str] = Field(alias="dest-uri", repr=False)
 
     # -- Protocol-specific topology ------------------------------------------
     src_arguments: ShovelSourceArgumentsResponse
@@ -246,12 +246,12 @@ class ShovelStatusResponse(RabbitMQResponse):
     remaining_unacked: int | str | None = None
 
     # -- Connection summary (protocol-agnostic echo) -------------------------
-    src_uri: str | list[str] | None = None
+    src_uri: str | list[str] | None = Field(None, repr=False)
     src_protocol: str | None = None
     src_queue: str | None = None
     src_exchange: str | None = None
     src_address: str | None = None
-    dest_uri: str | list[str] | None = None
+    dest_uri: str | list[str] | None = Field(None, repr=False)
     dest_protocol: str | None = None
     dest_queue: str | None = None
     dest_exchange: str | None = None

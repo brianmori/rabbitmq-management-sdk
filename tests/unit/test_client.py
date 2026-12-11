@@ -3,17 +3,27 @@
 from __future__ import annotations
 
 import base64
+import json
 from unittest.mock import patch
 
 import httpx2
 import pytest
 
-from rabbitmq_management_sdk import Config, MalformedResponseError, RabbitMQClient, RabbitMQVersion, TransportError
+from rabbitmq_management_sdk import (
+    Config,
+    MalformedResponseError,
+    RabbitMQClient,
+    RabbitMQVersion,
+    TransportError,
+    UnauthorizedError,
+)
 from rabbitmq_management_sdk.exceptions import ConnectionError
 from rabbitmq_management_sdk.http_adapter.base import HttpResponse
+from rabbitmq_management_sdk.http_adapter.config import BasicAuthentication
 from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
 
 pytestmark = pytest.mark.unit
+_CLIENT_LOGGER = "rabbitmq_management_sdk.client.rabbitmq_client"
 
 
 class _Adapter:
@@ -93,6 +103,74 @@ def test_failed_discovery_preserves_error_when_cleanup_also_fails() -> None:
     assert adapter.closes == 1
 
 
+def test_overview_http_error_logs_safe_fields_and_preserves_error_details(caplog: pytest.LogCaptureFixture) -> None:
+    marker = "synthetic-overview-reason"
+    payload = {"error": "not_authorised", "reason": marker}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert (request.method, request.url.path) == ("GET", "/api/overview")
+        return httpx2.Response(401, json=payload)
+
+    adapter = Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler))
+    with (
+        patch(f"{_CLIENT_LOGGER}.factory.create_adapter", return_value=adapter),
+        patch.object(adapter, "close", wraps=adapter.close) as close,
+        pytest.raises(UnauthorizedError) as caught,
+    ):
+        RabbitMQClient(_config())
+
+    close.assert_called_once_with()
+    assert caught.value.status_code == 401
+    assert caught.value.method == "GET"
+    assert caught.value.path == "/api/overview"
+    assert caught.value.reason == marker
+    assert caught.value.error == payload["error"]
+    assert caught.value.response_body is not None
+    assert json.loads(caught.value.response_body) == payload
+    assert isinstance(caught.value.__cause__, httpx2.HTTPStatusError)
+
+    (record,) = [entry for entry in caplog.records if entry.name == _CLIENT_LOGGER]
+    fields = vars(record)
+    assert "GET /api/overview" in caplog.text
+    assert marker not in caplog.text
+    assert not any(marker in repr(value) for value in fields.values())
+    assert record.exc_info is None
+    assert fields["operation"] == "GET /api/overview"
+    assert fields["status_code"] == 401
+    assert fields["exception_class"] == "UnauthorizedError"
+
+
+@pytest.mark.parametrize("case", ["missing", "non-string", "malformed"])
+def test_invalid_overview_version_logs_without_raw_value(case: str, caplog: pytest.LogCaptureFixture) -> None:
+    marker = "synthetic-overview-version"
+    payload = {
+        "missing": {"cluster_name": marker},
+        "non-string": {"rabbitmq_version": {"detail": marker}},
+        "malformed": {"rabbitmq_version": marker},
+    }[case]
+    adapter = _Adapter(json.dumps(payload).encode())
+
+    with (
+        patch(f"{_CLIENT_LOGGER}.factory.create_adapter", return_value=adapter),
+        pytest.raises(MalformedResponseError) as caught,
+    ):
+        RabbitMQClient(_config())
+
+    assert adapter.closes == 1
+    (record,) = [entry for entry in caplog.records if entry.name == _CLIENT_LOGGER]
+    fields = vars(record)
+    assert "GET /api/overview" in caplog.text
+    assert marker not in caplog.text
+    assert not any(marker in repr(value) for value in fields.values())
+    assert record.exc_info is None
+    assert fields["operation"] == "GET /api/overview"
+    assert fields["status_code"] == 200
+    assert marker not in str(caught.value)
+    if case == "malformed":
+        assert isinstance(caught.value.__cause__, ValueError)
+        assert marker in str(caught.value.__cause__)
+
+
 def test_version_override_does_not_request_overview() -> None:
     adapter = _Adapter(b"null")
     with (
@@ -115,6 +193,16 @@ def test_basic_auth_sends_utf8_credentials_including_empty_password(username: st
     scheme, token = authorization.split(" ", 1)
     assert scheme == "Basic"
     assert base64.b64decode(token).decode("utf-8") == f"{username}:{password}"
+
+
+def test_basic_authentication_hides_password_in_default_text() -> None:
+    marker = "synthetic-basic-password"
+    credentials = BasicAuthentication(username="user", password=marker)
+
+    assert marker not in str(credentials)
+    assert marker not in repr(credentials)
+    assert credentials.password == marker
+    assert base64.b64decode(credentials.auth_header.removeprefix("Basic ")).decode("utf-8") == f"user:{marker}"
 
 
 def test_cached_manager_raises_sdk_error_after_client_closes() -> None:
