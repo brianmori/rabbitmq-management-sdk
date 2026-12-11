@@ -3,6 +3,7 @@
 import pickle
 
 import pytest
+from pydantic import ValidationError
 from tests.shared.parser_fixtures import _observed_queue, _policy, _queue, _response, _vhost
 
 from rabbitmq_management_sdk import ClusterAuditor
@@ -30,11 +31,16 @@ def _audit(
     operator: dict[str, object] | None = None,
     observed_fields: dict[str, object] | None = None,
     version: str | None = "4.3.8",
+    omit_arguments: bool = False,
 ) -> ClusterAuditor:
     scope = {"classic": "classic_queues", "quorum": "quorum_queues", "stream": "streams"}[queue_type]
+    queue = _queue("work", "v", **{"x-queue-type": queue_type, **(arguments or {})})
+    if omit_arguments:
+        del queue["arguments"]
     definitions = _response(
         rabbitmq_version=version,
-        queues=[_queue("work", "v", **{"x-queue-type": queue_type, **(arguments or {})})],
+        vhosts=[_vhost("v", queue_type)] if omit_arguments else [],
+        queues=[queue],
         policies=[_policy("regular", ".*", scope, 1, vhost="v", definition=regular)] if regular is not None else [],
         parameters=[
             {
@@ -49,9 +55,8 @@ def _audit(
     )
     if observed_fields is None:
         return ClusterAuditor(definitions)
-    observation = _observed_queue(
-        "work", "v", type=queue_type, arguments={"x-queue-type": queue_type}, **observed_fields
-    )
+    fields = {"type": queue_type, "arguments": {"x-queue-type": queue_type}} | observed_fields
+    observation = _observed_queue("work", "v", **fields)
     return ClusterAuditor(definitions, queues=[observation], exchanges=[])
 
 
@@ -117,6 +122,84 @@ def test_quorum_shares_overflow_and_dlx_evidence_through_report_and_graph_transf
     assert result.dead_letter_coverage.dead_letter_exchange.name == ""
     restored = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
     assert restored.queue_limits() == auditor.queue_limits() == (result,)
+
+
+@pytest.mark.parametrize(
+    "version, reason",
+    [
+        ("4.2.9", None),
+        ("4.3.6", None),
+        (None, ConfigurationUncertainty.BROKER_VERSION_NOT_CAPTURED),
+        ("4.4.0", ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
+    ],
+)
+def test_observed_quorum_durations_use_policy_minima_and_keep_evidence(
+    version: str | None, reason: ConfigurationUncertainty | None
+) -> None:
+    auditor = _audit(
+        "quorum",
+        regular={"message-ttl": 900, "expires": 8000},
+        operator={"message-ttl": 800, "expires": 4000},
+        observed_fields={
+            "policy": "regular",
+            "operator_policy": "operator",
+            "arguments": {"x-queue-type": "quorum", "x-message-ttl": 0, "x-expires": 6000},
+        },
+        omit_arguments=True,
+        version=version,
+    )
+    (result,) = auditor.queue_limits()
+    config = result.configuration
+    assert config.message_ttl_ms.value == (0 if reason is None else None)
+    assert config.queue_expiry_ms.value == (4000 if reason is None else None)
+    expected_uncertainties = () if reason is None else (reason,)
+    assert config.message_ttl_ms.uncertainties == config.queue_expiry_ms.uncertainties == expected_uncertainties
+    assert set(config.message_ttl_ms.evidence) == {
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-message-ttl", 0),
+        ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "message-ttl", 900, "regular"),
+        ConfigurationEvidence(ConfigurationSource.OPERATOR_POLICY, "message-ttl", 800, "operator"),
+    }
+    assert set(config.queue_expiry_ms.evidence) == {
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-expires", 6000),
+        ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "expires", 8000, "regular"),
+        ConfigurationEvidence(ConfigurationSource.OPERATOR_POLICY, "expires", 4000, "operator"),
+    }
+    restored = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    assert restored.queue_limits() == auditor.audit().queue_limits == (result,)
+
+
+@pytest.mark.parametrize("key", ["x-message-ttl", "x-expires"])
+@pytest.mark.parametrize("value", [False, True], ids=["false", "true"])
+def test_quorum_observation_rejects_boolean_durations(key: str, value: bool) -> None:
+    with pytest.raises(ValidationError) as caught:
+        _observed_queue("work", "v", arguments={"x-queue-type": "quorum", key: value})
+
+    (error,) = caught.value.errors()
+    assert error["loc"][-1] == key
+    assert error["input"] is value
+
+
+@pytest.mark.parametrize("observed_type", ["quorum", "classic"])
+def test_quorum_duration_fallback_requires_matching_argument_type(observed_type: str) -> None:
+    config = _one(
+        _audit(
+            "quorum",
+            omit_arguments=True,
+            observed_fields={
+                "arguments": {"x-queue-type": observed_type, "x-message-ttl": 1000, "x-expires": 2000},
+                "policy": None,
+                "operator_policy": None,
+            },
+        )
+    ).configuration
+    if observed_type == "quorum":
+        assert config.message_ttl_ms.value == 1000
+        assert config.queue_expiry_ms.value == 2000
+    else:
+        for setting in (config.message_ttl_ms, config.queue_expiry_ms):
+            assert setting.status is ConfigurationStatus.UNKNOWN
+            assert setting.uncertainties == (ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,)
+            assert setting.evidence == ()
 
 
 @pytest.mark.parametrize("observed_fields", [None, {}, {"operator_policy": None}])
