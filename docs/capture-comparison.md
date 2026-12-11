@@ -164,9 +164,11 @@ definitions section is omitted, an empty change list says nothing about
 additions or removals in that category. An explicit empty section can
 establish removals within the shared scope. A missing or redacted argument
 map prevents comparison of bindings sharing its endpoints and routing key.
-An omitted bindings section leaves publication through ordinary exchanges
-undetermined. A headers binding with unavailable arguments leaves its
-matching decision uncertain. Default-exchange contracts use implicit queue routes.
+An omitted bindings section gives ordinary exchange contracts an `undetermined`
+outcome with the `bindings_not_captured` gap. Standalone and aggregate routing
+contracts use the section presence retained by the graph. A headers binding
+with unavailable arguments leaves its matching decision uncertain.
+Default-exchange contracts use implicit queue routes.
 
 Reported declaration attributes describe the retained wire fields. An
 explicit null differs from a missing field, and capture-local redaction

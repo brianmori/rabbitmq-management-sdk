@@ -7,11 +7,13 @@ import pytest
 from tests.shared.parser_fixtures import _binding, _exchange, _queue, _response, _vhost
 
 from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
     ClusterTopology,
     DeadLetterRoutingIssue,
     EdgeKind,
     ExchangeRoutingCoverage,
+    RoutingIssue,
     RoutingStatus,
     RoutingUncertainty,
     TopologyEdge,
@@ -171,17 +173,44 @@ def test_matching_dangling_target_is_undetermined() -> None:
     assert result.issues[0].reason == RoutingUncertainty.MISSING_RESOURCE
 
 
-def test_default_exchange_uses_queue_names_without_explicit_bindings() -> None:
+@pytest.mark.parametrize("capture_bindings", [False, True], ids=["omitted", "empty"])
+def test_exchange_coverage_distinguishes_omitted_bindings_from_empty(capture_bindings: bool) -> None:
+    payload = {
+        "exchanges": [_exchange("entry", "v")],
+        "queues": [_queue("sink", "v")],
+        "policies": [],
+        "vhosts": [_vhost("v")],
+    }
+    if capture_bindings:
+        payload["bindings"] = []
+    auditor = ClusterAuditor(ClusterDefinitionsResponse.model_validate(payload))
+
+    coverage = _entry(auditor, "key")
+    assert coverage.status == (RoutingStatus.NO_DESTINATION if capture_bindings else RoutingStatus.UNDETERMINED)
+    assert coverage.destinations == ()
+    assert coverage.issues == (
+        () if capture_bindings else (RoutingIssue(coverage.exchange.id, RoutingUncertainty.BINDINGS_NOT_CAPTURED),)
+    )
+    assert auditor.black_hole_exchanges() == (coverage.exchange,)
+    assert auditor.audit().exchange_routing_coverage == auditor.exchange_routing_coverage()
+
+
+@pytest.mark.parametrize("capture_bindings", [False, True], ids=["omitted", "empty"])
+def test_default_exchange_uses_queue_names_without_explicit_bindings(capture_bindings: bool) -> None:
     source = _auditor()
     data = source.definitions.model_dump(by_alias=True)
     data["exchanges"] = [_exchange("", "v")]
-    data["bindings"] = []
+    if capture_bindings:
+        data["bindings"] = []
+    else:
+        del data["bindings"]
     auditor = ClusterAuditor(type(source.definitions).model_validate(data))
     (matched,) = auditor.exchange_routing_coverage(routing_key="sink")
     (unmatched,) = auditor.exchange_routing_coverage(routing_key="other")
     (unknown,) = auditor.exchange_routing_coverage()
     assert matched.status == RoutingStatus.DESTINATION_POSSIBLE
     assert matched.destinations[0].name == "sink"
+    assert matched.issues == ()
     assert unmatched.status == RoutingStatus.NO_DESTINATION
     assert unknown.status == RoutingStatus.UNDETERMINED
     assert auditor.black_hole_exchanges() == ()

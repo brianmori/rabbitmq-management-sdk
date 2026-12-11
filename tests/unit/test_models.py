@@ -1310,6 +1310,25 @@ class TestClusterTopology:
         assert cache[omitted] == "omitted"
         assert cache[restored] == "captured"
 
+    def test_binding_section_evidence_affects_topology_equality_and_transfer(self) -> None:
+        captured = ClusterTopology(frozenset(), frozenset(), frozenset(), frozenset())
+        omitted = replace(captured, bindings_captured=False)
+
+        assert captured.bindings_captured is True
+        assert omitted != captured
+        assert hash(omitted) != hash(captured)
+        assert omitted.nodes == captured.nodes
+        assert omitted.edges == captured.edges
+        transferred = pickle.loads(pickle.dumps(omitted))
+        assert transferred == omitted
+        assert transferred.bindings_captured is False
+        assert hash(transferred) == hash(omitted)
+        assert {omitted: "omitted", captured: "captured"}[transferred] == "omitted"
+
+    def test_binding_section_evidence_requires_a_boolean(self) -> None:
+        with pytest.raises(TopologyValidationError, match=r"ClusterTopology\.bindings_captured must be bool"):
+            ClusterTopology(frozenset(), frozenset(), frozenset(), frozenset(), bindings_captured=1)  # type: ignore[arg-type]
+
     def test_rejects_conflicting_vhost_metadata(self) -> None:
         with pytest.raises(TopologyValidationError, match="conflicting virtual host metadata"):
             ClusterTopology(

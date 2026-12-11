@@ -488,7 +488,8 @@ def test_compare_saved_captures_after_binding_change(
         assert routing.before.verdict is RoutingVerdict.SATISFIED
         return
 
-    comparison = compare_captures(baseline, AuditCapture.load(after_path), routing_contracts=[contract])
+    after = AuditCapture.load(after_path)
+    comparison = compare_captures(baseline, after, routing_contracts=[contract])
     for category in (comparison.vhosts, comparison.queues, comparison.exchanges):
         assert not (category.indeterminate or category.added or category.removed or category.attributes)
     assert not (comparison.policy_selections.indeterminate or comparison.policy_selections.changed)
@@ -502,6 +503,8 @@ def test_compare_saved_captures_after_binding_change(
     after_verdict = RoutingVerdict.UNDETERMINED if gaps else RoutingVerdict.VIOLATED
     assert (routing.before.verdict, routing.after.verdict) == (RoutingVerdict.SATISFIED, after_verdict)
     assert (routing.before.gaps, routing.after.gaps) == ((), gaps)
+
+    assert after.to_auditor().evaluate_routing_contracts([contract])[0].verdict == after_verdict
 
 
 @pytest.mark.parametrize("reject", ["status", "schema", "changed_counts", "duplicate"])

@@ -171,6 +171,14 @@ exchange used as the origin routes a known key to the same-named queue without
 requiring an exported binding. See RabbitMQ's
 [exchange routing documentation](https://www.rabbitmq.com/docs/4.2/exchanges).
 
+An omitted `bindings` section adds `bindings_not_captured` at each reached
+ordinary exchange and leaves a routing branch open. The router follows known
+matches and suppresses that exchange's alternate. Without a known match, an
+uncaptured match could suppress the alternate, so the fallback remains
+conditional. An explicit `bindings: []` supplies evidence of zero captured
+bindings and can establish fallback or no destination when the other routing
+inputs are known.
+
 Headers matching uses captured binding arguments. An omitted map yields
 `incomplete_binding`, and a map with required headers yields
 `message_headers_not_captured`. An explicit `arguments: {}` matches through

@@ -46,6 +46,7 @@ class DeadLetterUncertainty(StrEnum):
     MESSAGE_HEADERS_NOT_CAPTURED = "message_headers_not_captured"
     UNSUPPORTED_ROUTING_SEMANTICS = "unsupported_routing_semantics"
     MISSING_RESOURCE = "missing_resource"
+    BINDINGS_NOT_CAPTURED = "bindings_not_captured"
     INCOMPLETE_BINDING = "incomplete_binding"
     UNSUPPORTED_QUEUE_TYPE = "unsupported_queue_type"
     CONFLICTING_ROUTES = "conflicting_routes"

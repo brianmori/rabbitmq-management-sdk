@@ -456,6 +456,8 @@ class ClusterDefinitionsResponse(RabbitMQResponse):
     exchanges, queues, bindings, policies, parameters, global parameters.
     At least one definitions section must be supplied, even when empty.
     Older and manual definitions may omit version and format metadata.
+    Use ``model_fields_set`` to distinguish an omitted bindings section
+    from an explicitly captured empty list.
     """
 
     rabbit_version: str | None = None

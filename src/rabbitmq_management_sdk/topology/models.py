@@ -1139,7 +1139,10 @@ class ClusterTopology:
     ``policy_inventory`` retains declaration headers, exchange reference
     findings, and selection evidence as a narrow projection of captured data.
 
-    Binding argument capture evidence participates in graph equality and hashing.
+    ``bindings_captured`` records whether the definitions included the bindings
+    section, including an explicit empty list. Hand-built graphs default to
+    treating their binding edges as supplied evidence. Section and binding
+    argument capture evidence participate in graph equality and hashing.
 
     The typed node collections retain resource attributes. ``nodes``,
     ``all_node_ids``, and ``nodes_by_id`` provide cached unified graph views.
@@ -1156,6 +1159,7 @@ class ClusterTopology:
     vhost_permissions: VhostPermissionsInventory = field(default_factory=VhostPermissionsInventory)
     policy_inventory: PolicyInventory = field(default_factory=PolicyInventory)
     captured_users: tuple[CapturedUser, ...] | None = None
+    bindings_captured: bool = True
     _bindings_without_captured_arguments: frozenset[TopologyEdge] = field(init=False, repr=False)
     _nodes: frozenset[TopologyNode] = field(init=False, repr=False, compare=False, hash=False)
     _all_node_ids: frozenset[NodeId] = field(init=False, repr=False, compare=False, hash=False)
@@ -1168,6 +1172,7 @@ class ClusterTopology:
         _require_optional_instance(self.cluster_label, str, "ClusterTopology.cluster_label")
         _require_instance(self.vhost_permissions, VhostPermissionsInventory, "ClusterTopology.vhost_permissions")
         _require_instance(self.policy_inventory, PolicyInventory, "ClusterTopology.policy_inventory")
+        _require_instance(self.bindings_captured, bool, "ClusterTopology.bindings_captured")
         if self.captured_users is not None:
             if not isinstance(self.captured_users, tuple) or any(
                 not isinstance(user, CapturedUser) for user in self.captured_users
@@ -1241,6 +1246,7 @@ class ClusterTopology:
             VhostPermissionsInventory,
             PolicyInventory,
             tuple[CapturedUser, ...] | None,
+            bool,
         ],
     ]:
         """Serialize canonical graph data and rebuild derived caches on load."""
@@ -1258,6 +1264,7 @@ class ClusterTopology:
                 self.vhost_permissions,
                 self.policy_inventory,
                 self.captured_users,
+                self.bindings_captured,
             ),
         )
 
