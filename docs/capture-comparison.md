@@ -148,7 +148,11 @@ and removals remain in the `queues` declaration comparison.
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |
 
 Identity uses the broker's `internal_cluster_id`. A captured name, label, or
-host does not establish identity. If either input lacks an ID, pass
+host does not establish identity. `AuditCapture` checks the manifest against
+the definitions before replay, so a loaded bundle and its reconstructed auditor
+use the same definition identity. [Bundle validation contract](capture-contract.md#bundle-format-and-publication)
+
+If either input lacks an ID, pass
 `cluster_id="your-explicit-mapping"` to affirm that both came from the same
 cluster. Use the captured ID as the mapping when one side already has it.
 Conflicting captured IDs raise `TopologyAnalysisError`, even with a mapping.

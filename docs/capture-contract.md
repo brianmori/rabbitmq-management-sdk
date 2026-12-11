@@ -74,11 +74,12 @@ provides no atomic snapshot or verification of total cluster visibility.
 ### Bundle format and publication
 
 The JSON file contains `manifest`, `definitions`, `queues`, and
-`exchanges`. The current bundle format uses `manifest.schema_version` set to
-`1`. The manifest records the cluster-wide request paths, the UTC start and
-finish of each endpoint read, the broker's cluster ID and name when available,
-and the broker version and its source. The manifest prefers the version in
-definitions and can fall back to the client's earlier overview request.
+`exchanges`. The current bundle format requires the JSON integer `1` for
+`manifest.schema_version`. The manifest records the cluster-wide request paths,
+the UTC start and finish of each endpoint read, the broker's cluster ID and
+name when available, and the broker version and its source. The manifest
+prefers the version in definitions and can fall back to the client's earlier
+overview request.
 A version override supplies neither overview evidence nor a captured broker
 version. Offline audit semantics continue to use the version present in the
 definitions.
@@ -93,8 +94,21 @@ The collector returns only after all reads and sanitization succeed.
 `save()` writes to a private temporary file next to the destination and
 publishes it as a single complete file. The destination must support hard
 links and must be new. An interrupted process can leave a temporary file.
-`load()` validates the bundle format version and paired page evidence, then
-reapplies sanitization before replay.
+`load()` validates the bundle format version and paired page evidence and
+reapplies sanitization. Collection and load both reject inconsistent provenance
+with `AuditCaptureError` before returning a capture for replay.
+
+- Definitions can supply one distinct nonempty `internal_cluster_id`. Repeated
+  copies of the same ID are permitted. A nonempty manifest ID must match the
+  definitions ID. Empty or absent IDs supply no identity evidence.
+- When `broker_version_source` is `definitions`, `broker_version` must match
+  the version resolved from `rabbitmq_version`, `rabbit_version`, or
+  `product_version` in that order. Overview fallback is available when
+  definitions supply no version and the client captured an overview version.
+
+These checks establish internal consistency. Authenticity requires independent
+evidence.
+
 Capture failures raise `AuditCaptureError`. Failed HTTP reads identify the path
 and, when applicable, page and status without including broker response bodies.
 

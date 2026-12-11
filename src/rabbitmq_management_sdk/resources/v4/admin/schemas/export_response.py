@@ -535,14 +535,13 @@ class ClusterDefinitionsResponse(RabbitMQResponse):
 
     @property
     def internal_cluster_id(self) -> str | None:
-        """Lookup of the well-known `internal_cluster_id` entry in `global_parameters`.
+        """Lookup of the first nonempty `internal_cluster_id` in `global_parameters`.
 
         Returns:
-            The internal cluster ID, or None if no such global parameter is
-            present.
+            The internal cluster ID, or None when unavailable.
         """
         for gp in self.global_parameters:
-            if (cluster_id := gp.as_internal_cluster_id()) is not None:
+            if cluster_id := gp.as_internal_cluster_id():
                 return cluster_id
         return None
 
