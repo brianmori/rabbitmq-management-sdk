@@ -105,6 +105,16 @@ def _binding_edge(binding: ClusterExportBinding, cluster_id: str | None) -> Topo
 
 
 @dataclass(frozen=True, slots=True)
+class _DeadLetterRoute:
+    """A queue's resolved DLX and separate routing-key evidence."""
+
+    exchange: str | None = None
+    routing_key: str | None = None
+    route_unknown: bool = False
+    routing_key_conflict: bool = False
+
+
+@dataclass(frozen=True, slots=True)
 class _TopologyBuilder:
     """Build one cluster graph from normalized parser inputs."""
 
@@ -241,11 +251,11 @@ class _TopologyBuilder:
                 policies=self.response.policies,
                 user_policy_selections=self.user_policy_selections,
             )
-            dlx, routing_key, route_unknown = None, None, True
+            route = _DeadLetterRoute(route_unknown=True)
         else:
-            dlx, routing_key, route_unknown = self._dead_letter_route(queue, queue_id, queue_type, observed)
-            if _dead_letter_exchange_conflicts(retained_dlx, dlx):
-                dlx, route_unknown = None, True
+            route = self._dead_letter_route(queue, queue_id, queue_type, observed)
+            if _dead_letter_exchange_conflicts(retained_dlx, route.exchange):
+                route = _DeadLetterRoute(route_unknown=True)
         node = QueueNode(
             id=queue_id,
             queue_type=queue_type,
@@ -254,17 +264,18 @@ class _TopologyBuilder:
             quorum_delivery=quorum_delivery,
             queue_limits=resolve_queue_limits(resolver, quorum_delivery),
             exclusive=observed.exclusive if observed is not None and observed.durable == queue.durable else None,
-            dead_letter_route_unknown=route_unknown,
-            unresolved_dead_letter_exchange=dlx if route_unknown else None,
+            dead_letter_route_unknown=route.route_unknown,
+            unresolved_dead_letter_exchange=route.exchange if route.route_unknown else None,
             classic_dead_letter_exchange=classic_dlx,
+            dead_letter_routing_key_conflict=route.routing_key_conflict,
         )
-        if dlx is None or route_unknown:
+        if route.exchange is None or route.route_unknown:
             return node, None
         return node, TopologyEdge(
             source=queue_id,
-            target=self._node_id(vhost=queue.vhost, name=dlx, kind=NodeKind.EXCHANGE),
+            target=self._node_id(vhost=queue.vhost, name=route.exchange, kind=NodeKind.EXCHANGE),
             kind=EdgeKind.DEAD_LETTER,
-            routing_key=routing_key,
+            routing_key=route.routing_key,
         )
 
     @staticmethod
@@ -297,7 +308,7 @@ class _TopologyBuilder:
 
     def _dead_letter_route(
         self, queue: ClusterExportQueue, queue_id: NodeId, queue_type: str, observed: QueueResponse | None
-    ) -> tuple[str | None, str | None, bool]:
+    ) -> _DeadLetterRoute:
         """Resolve exchange and key, retaining a captured name if the route is unknown."""
         arguments_captured = "arguments" in queue.model_fields_set
         direct_exchange = queue.arguments.dead_letter_exchange
@@ -320,11 +331,19 @@ class _TopologyBuilder:
             user_policy_selections=self.user_policy_selections,
         )
         if queue_type not in {"classic", "quorum"}:
-            return dlx, routing_key, False
+            return _DeadLetterRoute(dlx, routing_key)
         if not arguments_captured:
-            return None, None, True
+            return _DeadLetterRoute(route_unknown=True)
+        effective = observed.effective_policy_definition if observed is not None else None
         if dlx is not None or self.user_policy_selections.get(queue_id) is not None:
-            return dlx, routing_key, False
+            key_conflict = (
+                dlx is not None
+                and direct_key is None
+                and routing_key is not None
+                and effective is not None
+                and effective.dead_letter_routing_key not in (None, routing_key)
+            )
+            return _DeadLetterRoute(dlx, None if key_conflict else routing_key, routing_key_conflict=key_conflict)
 
         # The route adapter maps unavailable selectors to None. Absence needs
         # a usable selector field or other policy evidence.
@@ -332,9 +351,11 @@ class _TopologyBuilder:
             _policy_selection_captured(observed) if observed is not None else queue_id in self.user_policy_selections
         )
         if selection_captured:
-            return None, routing_key, False
-        if observed is not None and (effective := observed.effective_policy_definition) is not None:
-            return effective.dead_letter_exchange, None, "dead-letter-exchange" in effective.root
+            return _DeadLetterRoute(routing_key=routing_key)
+        if effective is not None:
+            return _DeadLetterRoute(
+                effective.dead_letter_exchange, route_unknown="dead-letter-exchange" in effective.root
+            )
         policies_unknown = "policies" not in self.response.model_fields_set or bool(
             _policies_that_can_set(
                 vhost=queue_id.vhost,
@@ -344,7 +365,7 @@ class _TopologyBuilder:
                 definition_field="dead_letter_exchange",
             )
         )
-        return None, routing_key, policies_unknown
+        return _DeadLetterRoute(routing_key=routing_key, route_unknown=policies_unknown)
 
     def _alternate_exchange_routes(self) -> tuple[frozenset[TopologyEdge], frozenset[NodeId]]:
         """Build captured alternate hops and record exchanges with no argument map."""

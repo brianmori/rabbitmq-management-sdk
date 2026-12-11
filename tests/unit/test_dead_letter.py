@@ -1,11 +1,12 @@
 """Evaluate captured DLX routing independently of queue naming conventions."""
 
+import pickle
 from dataclasses import replace
 
 import pytest
 from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _policy, _queue, _response, _vhost
 
-from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk import ClusterAuditor, compare_captures
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
 from rabbitmq_management_sdk.topology import (
@@ -15,7 +16,10 @@ from rabbitmq_management_sdk.topology import (
     EdgeKind,
     NodeId,
     NodeKind,
+    PolicyCondition,
+    PolicyContract,
     QueueNode,
+    RoutingVerdict,
     TopologyEdge,
 )
 from rabbitmq_management_sdk.topology import (
@@ -49,6 +53,142 @@ def _auditor(
 
 def _work(auditor: ClusterAuditor) -> DeadLetterCoverage:
     return next(result for result in auditor.dead_letter_coverage() if result.queue.id.name == "work")
+
+
+def _policy_key_auditor(
+    queue_type: str,
+    *,
+    exchange_type: str = "direct",
+    effective: dict[str, object] | None = None,
+    direct_key: str | None = None,
+    observed_key: bool = False,
+) -> ClusterAuditor:
+    arguments = {"x-queue-type": queue_type}
+    if direct_key is not None:
+        arguments["x-dead-letter-routing-key"] = direct_key
+    work = _queue("work", "v", **arguments)
+    if observed_key:
+        del work["arguments"]
+    exchange = _exchange("dlx", "v", exchange_type)
+    bindings = [("old-worker", "old"), ("new-worker", "new"), ("empty-worker", "")]
+    effective_evidence = (
+        {"effective_policy_definition": {"dead-letter-exchange": "dlx", **effective}} if effective is not None else {}
+    )
+    work_observation = _observed_queue(
+        "work",
+        "v",
+        type=queue_type,
+        arguments=arguments,
+        policy="p",
+        operator_policy=None,
+        **effective_evidence,
+    )
+    return ClusterAuditor(
+        _response(
+            rabbitmq_version="4.3.8",
+            vhosts=[_vhost("v", queue_type)],
+            queues=[work, *(_queue(name, "v", **{"x-queue-type": "classic"}) for name, _ in bindings)],
+            exchanges=[exchange],
+            bindings=[_binding("dlx", name, key) for name, key in bindings],
+            policies=[
+                _policy(
+                    "p",
+                    "^work$",
+                    "queues",
+                    0,
+                    vhost="v",
+                    definition={"dead-letter-exchange": "dlx", "dead-letter-routing-key": "old"},
+                )
+            ],
+        ),
+        queues=[
+            work_observation,
+            *(
+                _observed_queue(name, "v", type="classic", arguments={"x-queue-type": "classic"}, policy=None)
+                for name, _ in bindings
+            ),
+        ],
+        exchanges=[ExchangeResponse.model_validate({**exchange, "policy": None})],
+    )
+
+
+@pytest.mark.parametrize("queue_type", ["classic", "quorum"])
+@pytest.mark.parametrize("exchange_type", ["direct", "fanout"])
+@pytest.mark.parametrize("effective_key", ["new", ""], ids=["changed-key", "changed-to-empty-key"])
+def test_conflicting_policy_keys_preserve_dlx_edge_identity_and_report_uncertainty(
+    queue_type: str, exchange_type: str, effective_key: str
+) -> None:
+    auditor = _policy_key_auditor(
+        queue_type,
+        exchange_type=exchange_type,
+        effective={"dead-letter-routing-key": effective_key},
+    )
+    coverage = _work(auditor)
+    worker = NodeId("v", "work", NodeKind.QUEUE)
+    dlx = NodeId("v", "dlx", NodeKind.EXCHANGE)
+    assert (coverage.dead_letter_exchange, coverage.routing_key) == (dlx, None)
+    (edge,) = (edge for edge in auditor.topology.edges if edge.kind == EdgeKind.DEAD_LETTER)
+    assert edge == TopologyEdge(worker, dlx, EdgeKind.DEAD_LETTER)
+    assert coverage.issues == (DeadLetterRoutingIssue(worker, Uncertainty.CONFLICTING_ROUTES),)
+    if exchange_type == "direct":
+        assert coverage.status == Status.UNDETERMINED
+        assert coverage.destinations == ()
+    else:
+        assert coverage.status == Status.DESTINATION_POSSIBLE
+        assert [node.name for node in coverage.destinations] == ["empty-worker", "new-worker", "old-worker"]
+
+    contract = PolicyContract("worker DLX", worker, (PolicyCondition.dead_letter_exchange_is(dlx),))
+    (result,) = auditor.evaluate_policy_contracts([contract])
+    assert result.verdict == RoutingVerdict.SATISFIED
+    limits = auditor.queue_limits()
+    assert next(row.dead_letter_coverage for row in limits if row.queue == worker) == coverage
+    report = auditor.audit(policy_contracts=[contract])
+    assert report.dead_letter_coverage == auditor.dead_letter_coverage()
+    assert report.queue_limits == limits
+    assert report.policy_contracts == (result,)
+
+    restored = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    assert restored.dead_letter_coverage() == report.dead_letter_coverage
+    assert restored.queue_limits() == limits
+    assert restored.evaluate_policy_contracts([contract]) == (result,)
+
+    before = _policy_key_auditor(
+        queue_type,
+        exchange_type=exchange_type,
+        effective={"dead-letter-routing-key": "old"},
+    )
+    settings = compare_captures(before, restored, cluster_id="test-cluster").effective_queue_settings
+    assert all(row.setting != "dead_letter_exchange" for row in (*settings.changed, *settings.unavailable))
+
+
+@pytest.mark.parametrize("queue_type", ["classic", "quorum"])
+@pytest.mark.parametrize(
+    ("effective", "direct_key", "observed_key", "expected_key", "destination"),
+    [
+        pytest.param({"dead-letter-routing-key": "old"}, None, False, "old", "old-worker", id="equal"),
+        pytest.param(None, None, False, "old", "old-worker", id="absent-effective-map"),
+        pytest.param({}, None, False, "old", "old-worker", id="absent-effective-key"),
+        pytest.param({"dead-letter-routing-key": None}, None, False, "old", "old-worker", id="null-effective-key"),
+        pytest.param({"dead-letter-routing-key": "new"}, "", False, "", "empty-worker", id="declared-empty-key"),
+        pytest.param({"dead-letter-routing-key": "new"}, "", True, "", "empty-worker", id="observed-empty-key"),
+    ],
+)
+def test_policy_key_uses_direct_precedence_and_requires_two_concrete_values_to_conflict(
+    queue_type: str,
+    effective: dict[str, object] | None,
+    direct_key: str | None,
+    observed_key: bool,
+    expected_key: str,
+    destination: str,
+) -> None:
+    auditor = _policy_key_auditor(queue_type, effective=effective, direct_key=direct_key, observed_key=observed_key)
+    coverage = _work(auditor)
+
+    assert coverage.dead_letter_exchange == NodeId("v", "dlx", NodeKind.EXCHANGE)
+    assert coverage.routing_key == expected_key
+    assert coverage.status == Status.DESTINATION_POSSIBLE
+    assert coverage.destinations == (NodeId("v", destination, NodeKind.QUEUE),)
+    assert coverage.issues == ()
 
 
 @pytest.mark.parametrize("declared_exchange", [True, False], ids=["declared", "observed-only"])

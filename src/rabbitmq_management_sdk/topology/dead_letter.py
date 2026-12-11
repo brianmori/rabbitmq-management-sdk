@@ -20,7 +20,7 @@ from rabbitmq_management_sdk.topology.models import (
 )
 from rabbitmq_management_sdk.topology.ordering import node_sort_key
 from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
-from rabbitmq_management_sdk.topology.routing import _ExchangeRouter
+from rabbitmq_management_sdk.topology.routing import RoutingUncertainty, _ExchangeRouter
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Sequence
@@ -201,7 +201,7 @@ def _dead_letter_settings(queue: QueueNode, edges: Sequence[TopologyEdge]) -> _D
     """Read normalized exchange and routing key evidence before traversal."""
     edge = edges[0] if len(edges) == 1 else None
     exchange = edge.target if edge else None
-    routing_key = edge.routing_key if edge else None
+    routing_key = edge.routing_key if edge and not queue.dead_letter_routing_key_conflict else None
     if queue.queue_type not in {"classic", "quorum"}:
         uncertainty = None if queue.queue_type == "stream" else DeadLetterUncertainty.UNSUPPORTED_QUEUE_TYPE
         return _DeadLetterSettings(exchange, routing_key, uncertainty)
@@ -291,12 +291,22 @@ class _DeadLetterRouter:
             )
         if exchange is None:
             return DeadLetterCoverage(queue, DeadLetterCoverageStatus.NO_DLX)
+        key_issues = (
+            (DeadLetterRoutingIssue(queue.id, DeadLetterUncertainty.CONFLICTING_ROUTES),)
+            if queue.dead_letter_routing_key_conflict
+            else ()
+        )
         if exchange not in self.router.exchanges:
-            return DeadLetterCoverage(queue, DeadLetterCoverageStatus.MISSING_EXCHANGE, exchange, routing_key)
+            return DeadLetterCoverage(
+                queue, DeadLetterCoverageStatus.MISSING_EXCHANGE, exchange, routing_key, issues=key_issues
+            )
         evidence = self.router.trace(exchange, routing_key)
-        issues = tuple(
+        issues = key_issues + tuple(
             DeadLetterRoutingIssue(issue.resource, DeadLetterUncertainty(issue.reason.value))
             for issue in evidence.issues
+            if not (
+                queue.dead_letter_routing_key_conflict and issue.reason is RoutingUncertainty.ROUTING_KEY_NOT_CAPTURED
+            )
         )
         return DeadLetterCoverage(
             queue,
