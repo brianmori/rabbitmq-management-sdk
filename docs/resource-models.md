@@ -49,6 +49,23 @@ when callers need early rejection of known incompatible fields. RabbitMQ still
 checks permission and feature availability. Offline topology audits use the
 broker version recorded in the capture. [Write compatibility tests](../tests/integration/test_versioned_writes.py)
 
+## Management write redirects
+
+The HTTPX2 adapter follows a write redirect only for HTTP 307 or 308. Each hop
+must stay on the same origin (scheme, host, and port), use a single redirect URL
+without embedded credentials, and preserve the HTTP method and body. For a
+DELETE, each original query parameter must keep its values. For example, a
+redirect for `queues.delete(..., options=QueueDeleteOptions(if_empty=True))`
+must carry `if-empty=true` exactly once.
+
+The adapter raises `TransportError` before sending a rejected follow-up. The
+SDK's default retry policy propagates that error immediately. If a proxy uses
+301, 302, or 303 for writes, or redirects writes from HTTP to HTTPS, configure
+the client to use the final management endpoint directly. Same-origin proxies
+can use 307 or 308 and retain the deletion conditions. GET requests continue
+to use HTTPX2's redirect handling and credential scoping. The configured
+redirect limit applies to both reads and writes.
+
 ## Response parsing
 
 Responses recognize the exact wire names. A captured argument named

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 
 import httpx2
@@ -75,13 +76,17 @@ class Httpx2Adapter:
         if self._client.is_closed:
             raise TransportError("HTTP adapter is closed")
         try:
-            response = self._client.request(
+            request = self._client.build_request(
                 method=method.upper(),
                 url=path,
                 params=params,
                 json=json,
                 headers=headers,
             )
+            if request.method in {"GET", "HEAD", "OPTIONS", "TRACE", "QUERY"}:
+                response = self._client.send(request)
+            else:
+                response = self._send_write(request)
             response.raise_for_status()
             return HttpResponse(
                 status_code=response.status_code,
@@ -101,6 +106,42 @@ class Httpx2Adapter:
             raise RMQConnectionError(f"Network error: {method.upper()} {path}") from e
         except httpx2.HTTPError as e:
             raise TransportError(f"HTTP error: {method.upper()} {path}") from e
+
+    def _send_write(self, request: httpx2.Request) -> httpx2.Response:
+        delete_params = request.url.params if request.method == "DELETE" else None
+        for _ in range(self._client.max_redirects + 1):
+            # Use HTTPX2's resolved request to preserve URL encoding and header handling.
+            response = self._client.send(request, follow_redirects=False, stream=True)
+            try:
+                if not response.is_redirect:
+                    response.read()
+                    return response
+
+                next_request = response.next_request
+                locations = response.headers.get_list("Location")
+                if (
+                    response.status_code not in {HTTPStatus.TEMPORARY_REDIRECT, HTTPStatus.PERMANENT_REDIRECT}
+                    or next_request is None
+                    or len(locations) != 1
+                    or not locations[0].strip()
+                    or next_request.url.origin != request.url.origin
+                    or next_request.url.userinfo
+                    or next_request.method != request.method
+                    or next_request.read() != request.read()
+                ):
+                    raise TransportError(f"Unsafe HTTP {response.status_code} redirect for {request.method}")
+
+                if delete_params:
+                    next_params = next_request.url.params
+                    if any(next_params.get_list(key) != delete_params.get_list(key) for key in delete_params):
+                        raise TransportError(f"HTTP {response.status_code} redirect changes DELETE query parameters")
+
+                response.read()
+                request = next_request
+            finally:
+                response.close()
+
+        raise httpx2.TooManyRedirects("Exceeded maximum allowed redirects.", request=request)
 
     def close(self) -> None:
         self._client.close()
