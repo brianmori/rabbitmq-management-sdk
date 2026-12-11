@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx2
 import pytest
 
-from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk import ClusterAuditor, MalformedResponseError
 from rabbitmq_management_sdk.client.policy_selection import build_user_policy_selections
 from rabbitmq_management_sdk.exceptions import TopologyValidationError
 from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
@@ -21,6 +21,14 @@ from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 from rabbitmq_management_sdk.topology.models import EdgeKind, NodeId, NodeKind
 
 _FIXTURE_DIRECTORY = Path(__file__).parent / "rmq-4.2"
+_SCOPED_VHOST = "team/eu"
+_LISTINGS = [
+    pytest.param(QueueManager, "list_all", b"/api/queues", id="all-queues"),
+    pytest.param(ExchangeManager, "list_all", b"/api/exchanges", id="all-exchanges"),
+    pytest.param(QueueManager, "list_by_vhost", b"/api/queues/team%2Feu", id="vhost-queues"),
+    pytest.param(ExchangeManager, "list_by_vhost", b"/api/exchanges/team%2Feu", id="vhost-exchanges"),
+    pytest.param(QueueManager, "list_streams", b"/api/queues/team%2Feu", id="vhost-streams"),
+]
 
 
 def _assert_captured_full_export_audit(auditor: ClusterAuditor) -> None:
@@ -115,16 +123,140 @@ def _exchange(name: str) -> dict[str, object]:
     }
 
 
-def _page(items: list[dict[str, object]], *, page: int, page_count: int, page_size: int) -> dict[str, object]:
+def _page(
+    items: list[dict[str, object]], *, page: int, page_count: int, page_size: int, total: int = 2, filtered: int = 2
+) -> dict[str, object]:
     return {
-        "filtered_count": 2,
+        "filtered_count": filtered,
         "item_count": len(items),
         "items": items,
         "page": page,
         "page_count": page_count,
         "page_size": page_size,
-        "total_count": 2,
+        "total_count": total,
     }
+
+
+def _whole_listing(
+    manager: QueueManager | ExchangeManager, operation: str, *, name: str | None = None
+) -> list[QueueResponse] | list[ExchangeResponse]:
+    if operation == "list_streams":
+        assert isinstance(manager, QueueManager)
+        return manager.list_streams(page_size=1, disable_stats=True)
+    listing = manager.list_all if operation == "list_all" else manager.list_by_vhost
+    return listing(page_size=1, name=name, use_regex=True, disable_stats=True)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("manager_type", "operation", "path"), _LISTINGS)
+@pytest.mark.parametrize(
+    ("patch", "repeat_item", "diagnostic"),
+    [
+        pytest.param({"page": 1}, True, "page number", id="repeated-page"),
+        pytest.param({}, True, "Duplicate resource identities", id="duplicate-on-correct-page"),
+        pytest.param({"page": 3}, False, "page number", id="skipped-page"),
+        pytest.param({"items": []}, False, "item count", id="truncated-items"),
+        pytest.param({"items": [], "item_count": 0}, False, "item count", id="truncated-listing"),
+        pytest.param({"total_count": 3}, False, "pagination metadata", id="changed-total"),
+        pytest.param({"filtered_count": 1}, False, "pagination metadata", id="changed-filtered"),
+        pytest.param({"page_count": 1}, False, "pagination metadata", id="changed-page-count"),
+        pytest.param({"page_size": 2}, False, "pagination metadata", id="changed-page-size"),
+    ],
+)
+def test_whole_listing_rejects_inconsistent_second_page(
+    manager_type: type[QueueManager] | type[ExchangeManager],
+    operation: str,
+    path: bytes,
+    patch: dict[str, object],
+    repeat_item: bool,
+    diagnostic: str,
+) -> None:
+    make_item = _queue if manager_type is QueueManager else _exchange
+    first = {**make_item("first"), "vhost": _SCOPED_VHOST}
+    second = first if repeat_item else {**make_item("synthetic-second-name"), "vhost": _SCOPED_VHOST}
+    requests: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        page = request.url.params["page"]
+        requests.append(page)
+        assert request.url.raw_path.partition(b"?")[0] == path
+        if page == "1":
+            return httpx2.Response(200, json=_page([first], page=1, page_count=2, page_size=1))
+        return httpx2.Response(200, json=_page([second], page=2, page_count=2, page_size=1) | patch)
+
+    with (
+        Httpx2Adapter("localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter,
+        pytest.raises(MalformedResponseError, match=diagnostic) as error,
+    ):
+        _whole_listing(manager_type(adapter, "team%2Feu", False), operation)
+
+    assert requests == ["1", "2"]
+    assert f"{path.decode()} page 2" in str(error.value)
+    assert "synthetic-second-name" not in str(error.value)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(
+    ("patch", "diagnostic"),
+    [
+        pytest.param({"page": 2}, "page number", id="wrong-first-page-number"),
+        pytest.param({"page_count": 1}, "pagination metadata", id="too-few-pages"),
+        pytest.param({"total_count": 1}, "pagination metadata", id="filtered-exceeds-total"),
+    ],
+)
+def test_whole_listing_validates_first_page_before_requesting_more(patch: dict[str, object], diagnostic: str) -> None:
+    requests: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request.url.params["page"])
+        return httpx2.Response(200, json=_page([_queue("first")], page=1, page_count=2, page_size=1) | patch)
+
+    with (
+        Httpx2Adapter("localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter,
+        pytest.raises(MalformedResponseError, match=diagnostic) as error,
+    ):
+        QueueManager(adapter, "%2F", False).list_all(page_size=1)
+
+    assert requests == ["1"]
+    assert "/api/queues page 1" in str(error.value)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize(("manager_type", "operation", "path"), _LISTINGS)
+@pytest.mark.parametrize("empty", [False, True], ids=["filtered", "empty"])
+def test_whole_listing_preserves_filtered_counts_and_order(
+    manager_type: type[QueueManager] | type[ExchangeManager], operation: str, path: bytes, empty: bool
+) -> None:
+    make_item = _queue if manager_type is QueueManager else _exchange
+    first_name = "orders/eu?#% café"
+    second_name = first_name if operation == "list_all" else "orders/b"
+    second_vhost = "other" if operation == "list_all" else _SCOPED_VHOST
+    expected = [(_SCOPED_VHOST, first_name), (second_vhost, second_name)]
+    name_filter = None if operation == "list_streams" else r"^orders/(eu\?#% café|b)$"
+    requests: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        number = request.url.params["page"]
+        requests.append(number)
+        assert request.method == "GET"
+        assert request.url.raw_path.partition(b"?")[0] == path
+        params = {"page": number, "page_size": "1", "disable_stats": "true"}
+        if name_filter is not None:
+            params |= {"name": name_filter, "use_regex": "true"}
+        assert dict(request.url.params) == params
+        if empty:
+            return httpx2.Response(200, json=_page([], page=1, page_count=0, page_size=1, total=5, filtered=0))
+        vhost, name = expected[int(number) - 1]
+        row = make_item(name) | {"vhost": vhost}
+        if operation == "list_streams":
+            row |= {"type": "stream", "arguments": {"x-queue-type": "stream"}}
+        return httpx2.Response(200, json=_page([row], page=int(number), page_count=2, page_size=1, total=5))
+
+    with Httpx2Adapter("localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        rows = _whole_listing(manager_type(adapter, "team%2Feu", False), operation, name=name_filter)
+
+    assert [(row.vhost, row.name) for row in rows] == ([] if empty else expected)
+    assert requests == (["1"] if empty else ["1", "2"])
 
 
 @pytest.mark.integration
