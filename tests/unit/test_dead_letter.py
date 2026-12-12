@@ -11,6 +11,7 @@ from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response im
 from rabbitmq_management_sdk.topology import (
     ClusterTopology,
     DeadLetterCoverage,
+    DeadLetterRoutingIssue,
     EdgeKind,
     NodeId,
     NodeKind,
@@ -367,6 +368,27 @@ def test_dangling_matching_destinations_are_undetermined(kind: NodeKind) -> None
     assert [(issue.resource, issue.reason) for issue in result.issues] == [(target, Uncertainty.MISSING_RESOURCE)]
 
 
+@pytest.mark.parametrize("capture_bindings", [False, True], ids=["omitted", "empty"])
+def test_dlx_coverage_distinguishes_omitted_bindings_from_empty(capture_bindings: bool) -> None:
+    source = _auditor(routing_key="")
+    data = source.definitions.model_dump(by_alias=True, exclude_unset=True)
+    if capture_bindings:
+        data["bindings"] = []
+    else:
+        del data["bindings"]
+    auditor = ClusterAuditor(ClusterDefinitionsResponse.model_validate(data))
+
+    coverage = _work(auditor)
+    assert coverage.status == (Status.NO_DESTINATION if capture_bindings else Status.UNDETERMINED)
+    assert coverage.routing_key == ""
+    assert coverage.destinations == ()
+    dlx = NodeId("v", "dlx", NodeKind.EXCHANGE)
+    issues = () if capture_bindings else (DeadLetterRoutingIssue(dlx, Uncertainty.BINDINGS_NOT_CAPTURED),)
+    assert coverage.issues == issues
+    assert auditor.audit().dead_letter_coverage == auditor.dead_letter_coverage()
+
+
+@pytest.mark.parametrize("capture_bindings", [False, True], ids=["omitted", "empty"])
 @pytest.mark.parametrize(
     "key, expected",
     [
@@ -376,12 +398,15 @@ def test_dangling_matching_destinations_are_undetermined(kind: NodeKind) -> None
         ("", Status.NO_DESTINATION),
     ],
 )
-def test_default_dlx_uses_implicit_queue_names(key: str | None, expected: Status) -> None:
+def test_default_dlx_uses_implicit_queue_names(key: str | None, expected: Status, capture_bindings: bool) -> None:
     source = _auditor(routing_key=key)
     data = source.definitions.model_dump(by_alias=True)
     data["queues"][0]["arguments"]["x-dead-letter-exchange"] = ""
     data["exchanges"] = []
-    data["bindings"] = []
+    if capture_bindings:
+        data["bindings"] = []
+    else:
+        del data["bindings"]
     auditor = ClusterAuditor(type(source.definitions).model_validate(data))
 
     result = _work(auditor)

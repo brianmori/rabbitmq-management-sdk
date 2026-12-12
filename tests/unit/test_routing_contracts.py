@@ -1,15 +1,19 @@
 """Evaluate destination constraints against the public capture audit facade."""
 
+from __future__ import annotations
+
 import pickle
 from dataclasses import replace
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import pytest
 from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _policy, _queue, _response, _vhost
 
-from rabbitmq_management_sdk import ClusterAuditor, ExchangeResponse, TopologyAnalysisError
+from rabbitmq_management_sdk import ClusterAuditor, ExchangeResponse, TopologyAnalysisError, compare_captures
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
+    ComparisonGap,
     DeadLetterCoverageStatus,
     DeadLetterRoutingIssue,
     DeadLetterUncertainty,
@@ -26,6 +30,9 @@ from rabbitmq_management_sdk.topology import (
     RoutingVerdict,
 )
 from rabbitmq_management_sdk.topology.routing import _ExchangeRouter
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 pytestmark = pytest.mark.unit
 
@@ -61,6 +68,95 @@ def _billing_auditor(*, analytics: bool = False, plugin: bool = False) -> Cluste
             bindings=bindings,
         )
     )
+
+
+@pytest.mark.parametrize(
+    ("binding_section", "expected"),
+    [
+        pytest.param({}, (RoutingVerdict.UNDETERMINED, RoutingVerdict.UNDETERMINED), id="omitted"),
+        pytest.param({"bindings": []}, (RoutingVerdict.SATISFIED, RoutingVerdict.VIOLATED), id="empty"),
+        pytest.param(
+            {"bindings": [_binding("entry", "worker", "key")]},
+            (RoutingVerdict.VIOLATED, RoutingVerdict.SATISFIED),
+            id="matched",
+        ),
+    ],
+)
+def test_binding_section_presence_controls_routing_contract_verdicts(
+    binding_section: dict[str, object], expected: tuple[RoutingVerdict, RoutingVerdict], tmp_path: Path
+) -> None:
+    worker = NodeId("v", "worker", NodeKind.QUEUE)
+    definitions = ClusterDefinitionsResponse.model_validate(
+        {
+            "vhosts": [_vhost("v")],
+            "exchanges": [_exchange("entry", "v")],
+            "queues": [_queue("worker", "v")],
+            "policies": [],
+            **binding_section,
+        }
+    )
+    auditor = ClusterAuditor(definitions)
+    contracts = [
+        _contract(RoutingCondition.exactly(set()), key="key"),
+        _contract(RoutingCondition.reaches_all({worker}), key="key"),
+    ]
+
+    comparison = compare_captures(auditor, auditor, cluster_id="cluster", routing_contracts=contracts)
+    gaps = () if binding_section else (ComparisonGap.BINDINGS_NOT_CAPTURED,)
+    for outcome, verdict in zip(comparison.routing_contracts, expected, strict=True):
+        assert outcome.before == outcome.after
+        assert outcome.before.verdict == verdict
+        assert outcome.before.gaps == gaps
+
+    results = auditor.evaluate_routing_contracts(contracts)
+    assert tuple(result.verdict for result in results) == expected
+    assert auditor.audit(routing_contracts=contracts).routing_contracts == results
+    for result in results:
+        assert result.open_branch == bool(gaps)
+        assert result.issues == ((RoutingIssue(_ENTRY, RoutingUncertainty.BINDINGS_NOT_CAPTURED),) if gaps else ())
+        assert result.established_destinations == ((worker,) if definitions.bindings else ())
+    assert bool(auditor.black_hole_exchanges()) == (not definitions.bindings)
+
+    restored = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    assert restored.evaluate_routing_contracts(contracts) == results
+    definitions_path = tmp_path / "definitions.json"
+    definitions_path.write_text(definitions.model_dump_json(by_alias=True, exclude_unset=True), encoding="utf-8")
+    assert ClusterAuditor.from_files(definitions_path).evaluate_routing_contracts(contracts) == results
+
+
+def test_missing_binding_evidence_leaves_alternate_conditional_even_with_a_known_fallback_binding() -> None:
+    complete = _response(
+        vhosts=[_vhost("v")],
+        queues=[_queue("billing", "v")],
+        exchanges=[_exchange("entry", "v", **{"alternate-exchange": "fallback"}), _exchange("fallback", "v")],
+        bindings=[_binding("fallback", "billing", "")],
+    )
+    captured = ClusterAuditor(complete)
+    data = complete.model_dump(by_alias=True, exclude_unset=True)
+    del data["bindings"]
+    omitted = ClusterAuditor(ClusterDefinitionsResponse.model_validate(data))
+    # Retain a separately known edge without establishing that the section was captured.
+    partial = ClusterAuditor.from_topology(replace(omitted.topology, edges=captured.topology.edges))
+    contract = _contract(RoutingCondition.reaches_all({_BILLING}), key="")
+
+    assert _evaluate(captured, contract).established_destinations == (_BILLING,)
+    result = _evaluate(partial, contract)
+    assert result.verdict == RoutingVerdict.UNDETERMINED
+    assert result.established_destinations == ()
+    assert result.conditional_destinations == (_BILLING,)
+    assert result.open_branch
+    assert result.issues == (
+        RoutingIssue(_ENTRY, RoutingUncertainty.BINDINGS_NOT_CAPTURED),
+        RoutingIssue(replace(_ENTRY, name="fallback"), RoutingUncertainty.BINDINGS_NOT_CAPTURED),
+    )
+
+    known_match = _binding("entry", "billing", "")
+    matched = ClusterAuditor(ClusterDefinitionsResponse.model_validate(data | {"bindings": [known_match]}))
+    positive = ClusterAuditor.from_topology(replace(omitted.topology, edges=matched.topology.edges))
+    result = _evaluate(positive, contract)
+    assert result.established_destinations == (_BILLING,)
+    assert result.open_branch
+    assert result.issues == (RoutingIssue(_ENTRY, RoutingUncertainty.BINDINGS_NOT_CAPTURED),)
 
 
 @pytest.mark.parametrize("plugin", [False, True])
@@ -338,6 +434,7 @@ def test_omitted_policy_section_does_not_establish_discard(
             "vhosts": [_vhost("v")],
             "queues": [_queue("billing", "v")],
             "exchanges": [entry],
+            "bindings": [],
             **policy_section,
         }
     )

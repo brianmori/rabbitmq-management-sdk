@@ -190,6 +190,7 @@ class _TopologyBuilder:
                 if "users" in self.response.model_fields_set
                 else None
             ),
+            bindings_captured="bindings" in self.response.model_fields_set,
         )
 
     def _node_id(self, *, vhost: str, name: str, kind: NodeKind) -> NodeId:

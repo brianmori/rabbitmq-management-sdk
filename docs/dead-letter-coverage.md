@@ -189,6 +189,12 @@ live tests reproduce this on RabbitMQ 4.2 and 4.3; see the
 [routing implementation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_exchange.erl).
 Unknown binding matches make alternate activation conditional.
 
+An omitted definitions `bindings` section reports `bindings_not_captured`
+when a DLX path reaches an ordinary exchange. The missing matches can add
+destinations or suppress an alternate, leaving coverage `undetermined` when
+there is no established destination. The default exchange used as a DLX still
+uses implicit queue-name routing.
+
 If a reachable exchange could have a policy-defined alternate, a missing
 policy selection adds a `policy_selection_not_captured` issue when no
 immediate binding is known to match. An uncaptured exchange argument map can

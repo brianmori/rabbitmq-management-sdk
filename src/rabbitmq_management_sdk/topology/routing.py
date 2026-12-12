@@ -35,6 +35,7 @@ class RoutingUncertainty(StrEnum):
     MESSAGE_HEADERS_NOT_CAPTURED = "message_headers_not_captured"
     UNSUPPORTED_ROUTING_SEMANTICS = "unsupported_routing_semantics"
     MISSING_RESOURCE = "missing_resource"
+    BINDINGS_NOT_CAPTURED = "bindings_not_captured"
     INCOMPLETE_BINDING = "incomplete_binding"
     CONFLICTING_ROUTES = "conflicting_routes"
     POLICY_SELECTION_NOT_CAPTURED = "policy_selection_not_captured"
@@ -137,6 +138,10 @@ class _ExchangeRouter:
     ) -> list[tuple[NodeId, bool]]:
         exchange = self.exchanges[node]
         exchange_type = exchange.exchange_type
+        bindings_captured = self.topology.bindings_captured
+        if not bindings_captured:
+            evidence.issues.add(RoutingIssue(node, RoutingUncertainty.BINDINGS_NOT_CAPTURED))
+            evidence.open_branch = True
         if exchange_type not in {"direct", "topic", "fanout", "headers"}:
             evidence.issues.add(RoutingIssue(node, RoutingUncertainty.UNSUPPORTED_ROUTING_SEMANTICS))
             evidence.open_branch = True
@@ -175,6 +180,7 @@ class _ExchangeRouter:
                 evidence.open_branch = True
             definite = (
                 established
+                and bindings_captured
                 and not arguments_unknown
                 and len(alternates) == 1
                 and all(match is False for _, match, _ in matches)

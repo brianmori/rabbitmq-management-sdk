@@ -171,6 +171,7 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | --- | --- |
 | A definitions section is omitted | Some schema collections default to empty; successful parsing does not prove that section was captured or empty on the broker. |
 | A section is explicitly `[]` | The capture contains an empty list; completeness still depends on acquisition scope. |
+| The `bindings` section is omitted | Ordinary exchange routing has an open branch because matching bindings may be missing. An explicit `bindings: []` records zero captured bindings. A contained default exchange still routes implicitly by queue name. |
 | `permissions` or `topic_permissions` is omitted | That declaration section is unavailable. An explicit empty list instead supplies a section with no entries. This says nothing about effective authorization. |
 | A matching vhost limit runtime parameter has `value: []` | Both caps are explicitly empty in that parameter. A missing `parameters` section does not establish this. A supplied embedded vhost limit object can provide fallback evidence. |
 | A recognized argument-map key is omitted | No value for that key was captured. Policy/default resolution may still be needed. |

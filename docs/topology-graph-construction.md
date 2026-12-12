@@ -142,8 +142,8 @@ responses or captured files. For an SDK capture bundle, use
 [capture workflow](capture-contract.md#collect-save-and-replay-an-audit-capture).
 When comparing two captures, the auditor also retains definitions section
 presence and captured declaration fields separately from the graph. This lets
-the comparison distinguish exported declarations from supplemented exchanges
-and an omitted binding section from an empty section. [Capture comparison](capture-comparison.md)
+the comparison distinguish exported declarations from supplemented exchanges.
+[Capture comparison](capture-comparison.md)
 For separate Management API response files, use:
 
 ```python
@@ -191,7 +191,7 @@ hosts are namespaces, so retaining them does not add routing nodes or edges.
 
 | Input | Topology facts it supplies |
 | --- | --- |
-| `ClusterDefinitionsResponse` | Declared queues and exchanges, bindings and presence of their argument maps, regular and operator policy declarations, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
+| `ClusterDefinitionsResponse` | Declared queues and exchanges, binding-section presence and binding rows with their argument-map evidence, regular and operator policy declarations, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
 | `QueueResponse` records | Selected regular/operator policy names and effective policy definitions, direct dead-letter arguments when the definition argument map is omitted, queue-type consistency, observed exclusivity, and available quorum members, leader, and online members for declared queues |
 | `ExchangeResponse` records | Selected policy names when supplied, omitted alternate-exchange arguments, and attributes for referenced broker-created exchanges omitted by definitions exports |
 | `in_cluster_amqp_hosts` | Evidence that hosted AMQP shovel endpoints belong to this cluster |
@@ -575,6 +575,16 @@ available separately. See the
 [fanout capacity metrics](topology-auditing.md#fanout-exchanges-and-quorum-replication).
 
 ### Bindings
+
+`ClusterTopology.bindings_captured` records whether the validated definitions
+included the `bindings` section. An explicit `bindings: []` sets it to `True`.
+An omitted section sets it to `False` and leaves ordinary exchange routing
+open, including when an unknown binding could suppress an alternate. This flag
+is part of graph equality and hashing and survives trusted pickle transfer and
+`from_topology()`. Hand-built graphs default to `True` and use their supplied
+edge sets. The flag adds no edges and leaves structural cycles and degree
+findings based on the graph's actual edges. The contained default exchange uses
+its implicit queue routes. [Exchange routing rules](exchange-routing-coverage.md#routing-rules-and-limits)
 
 A binding source is always an exchange. `destination_type` determines whether
 the target `NodeId` is an exchange or queue.
