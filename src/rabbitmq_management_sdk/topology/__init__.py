@@ -95,6 +95,13 @@ from rabbitmq_management_sdk.topology.ordering import (
     edge_sort_key,
     node_sort_key,
 )
+from rabbitmq_management_sdk.topology.permission_exposure import (
+    CapturedPermissionId,
+    PermissionExposureReport,
+    PermissionGrantConflict,
+    PermissionWildcardField,
+    PrincipalPermissionExposure,
+)
 from rabbitmq_management_sdk.topology.policy_contracts import (
     PolicyCondition,
     PolicyConditionKind,
@@ -152,6 +159,7 @@ __all__ = [
     "BindingDurability",
     "BindingDurabilityKind",
     "CaptureComparison",
+    "CapturedPermissionId",
     "CapturedUser",
     "CatchAllPolicyScope",
     "ClusterTopology",
@@ -186,7 +194,10 @@ __all__ = [
     "NodeSortKey",
     "PermissionChange",
     "PermissionComparison",
+    "PermissionExposureReport",
+    "PermissionGrantConflict",
     "PermissionId",
+    "PermissionWildcardField",
     "PolicyCondition",
     "PolicyConditionKind",
     "PolicyConditionResult",
@@ -210,6 +221,7 @@ __all__ = [
     "PolicySettingDifference",
     "PolicyShadowing",
     "PotentialPolicyPriorityTie",
+    "PrincipalPermissionExposure",
     "PrincipalPermissions",
     "PrincipalPermissionsInventory",
     "QueueDeclarationCompatibility",

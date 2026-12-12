@@ -1,16 +1,20 @@
 """Verify the public offline inventory and its capture boundary."""
 
 import pickle
-from dataclasses import asdict
+from dataclasses import FrozenInstanceError, asdict, replace
 
 import pytest
 
 from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
+    CapturedPermissionId,
     ClusterTopology,
     NodeId,
     NodeKind,
+    PermissionGrantConflict,
+    PermissionWildcardField,
+    PrincipalPermissionExposure,
     PrincipalPermissionsInventory,
     QueueNode,
     VhostLimit,
@@ -145,6 +149,165 @@ def test_principal_users_section_presence_and_conflicting_tags() -> None:
     principal = declared.principal_lookup("app")
     assert declared.principal_permissions_inventory().users_captured
     assert principal is not None and principal.tags is None
+    row = declared.permission_exposure().by_principal["app"]
+    assert row.tags is None
+    assert row.captured_ordinary_grant_count is None
+    assert row.captured_topic_grant_count is None
 
     empty = ClusterAuditor(ClusterDefinitionsResponse.model_validate({"users": []})).principal_permissions_inventory()
     assert empty == PrincipalPermissionsInventory(users_captured=True)
+
+
+@pytest.mark.parametrize("users_captured", [False, True])
+@pytest.mark.parametrize("permissions_captured", [False, True])
+@pytest.mark.parametrize("topics_captured", [False, True])
+def test_empty_permission_exposure_preserves_all_section_flags(
+    users_captured: bool, permissions_captured: bool, topics_captured: bool
+) -> None:
+    sections: dict[str, list[object]] = {
+        name: []
+        for name, captured in (
+            ("users", users_captured),
+            ("permissions", permissions_captured),
+            ("topic_permissions", topics_captured),
+        )
+        if captured
+    }
+    auditor = ClusterAuditor(ClusterDefinitionsResponse.model_validate({"vhosts": [], **sections}))
+    report = auditor.permission_exposure()
+    assert report == auditor.audit().permission_exposure
+    assert report.principals == ()
+    assert report.by_principal == {}
+    assert report.users_captured is users_captured
+    assert report.permissions_captured is permissions_captured
+    assert report.topic_permissions_captured is topics_captured
+
+
+def test_permission_exposure_grant_facts_are_independent_of_names_and_tags() -> None:
+    def auditor(names: tuple[str, str], tags: tuple[tuple[str, ...], tuple[str, ...]]) -> ClusterAuditor:
+        return ClusterAuditor(
+            ClusterDefinitionsResponse.model_validate(
+                {
+                    "users": [
+                        {"name": name, "tags": list(markers), "password_hash": "test", "hashing_algorithm": "test"}
+                        for name, markers in zip(names, tags, strict=True)
+                    ],
+                    "permissions": [
+                        {"user": name, "vhost": "/shared", "configure": ".*", "write": "^.*$", "read": ""}
+                        for name in names
+                    ],
+                    "topic_permissions": [
+                        {"user": name, "vhost": "/shared", "exchange": "", "write": "", "read": ".*"} for name in names
+                    ],
+                }
+            )
+        )
+
+    def without_name_and_tags(row: PrincipalPermissionExposure) -> PrincipalPermissionExposure:
+        def fields(items: tuple[PermissionWildcardField, ...]) -> tuple[PermissionWildcardField, ...]:
+            return tuple(
+                replace(
+                    item,
+                    identity=replace(item.identity, principal="matched"),
+                    declaration=replace(item.declaration, principal="matched"),
+                )
+                for item in items
+            )
+
+        assert row.ordinary_wildcard_fields is not None and row.topic_wildcard_fields is not None
+        return replace(
+            row,
+            principal="matched",
+            tags=None,
+            ordinary_wildcard_fields=fields(row.ordinary_wildcard_fields),
+            topic_wildcard_fields=fields(row.topic_wildcard_fields),
+        )
+
+    names = ("application", "administrator")
+    marks = (("administrator",), ())
+    baseline = auditor(names, marks).permission_exposure()
+    tagged, plain = [baseline.by_principal[name] for name in names]
+    assert tagged.tags == ("administrator",)
+    assert plain.tags == ()
+    assert tagged.captured_ordinary_wildcard_count == tagged.captured_topic_wildcard_count == 1
+    assert without_name_and_tags(tagged) == without_name_and_tags(plain)
+    assert baseline.by_principal.get("Application") is None
+    for modified in (auditor(names, (marks[1], marks[0])), auditor((names[1], names[0]), marks)):
+        after = modified.permission_exposure()
+        for name in names:
+            assert after.by_principal[name].tags != baseline.by_principal[name].tags
+            assert replace(after.by_principal[name], tags=None) == replace(baseline.by_principal[name], tags=None)
+    with pytest.raises(FrozenInstanceError):
+        tagged.tags = ()  # type: ignore[misc]
+
+
+def test_permission_exposure_deduplicates_scope_and_keeps_conflicting_wildcards_separate() -> None:
+    ordinary = {"user": "writer", "vhost": "/ordinary", "configure": "^.*$", "write": r"^orders\.in$", "read": ".*"}
+    first = {**ordinary, "vhost": "/conflict", "configure": ".*", "write": "", "read": "^.*$"}
+    second = {**first, "write": ".*"}
+    topic = {"user": "writer", "vhost": "/topic", "exchange": "", "write": ".*", "read": ""}
+    alternate_topic = {**topic, "write": "^.*$", "read": r"\.\*"}
+    other_topic = {**topic, "vhost": "/another"}
+    permissions = [ordinary, second, first, second]
+    topics = [topic, alternate_topic, other_topic, other_topic, topic, {**topic, "user": "topic-only"}]
+    common = {"global_parameters": [{"name": "internal_cluster_id", "value": "captured-cluster"}], "users": []}
+    auditor = ClusterAuditor(
+        ClusterDefinitionsResponse.model_validate({**common, "permissions": permissions, "topic_permissions": topics})
+    )
+    reordered = ClusterAuditor(
+        ClusterDefinitionsResponse.model_validate(
+            {**common, "permissions": permissions[::-1], "topic_permissions": topics[::-1]}
+        )
+    )
+    report = auditor.permission_exposure()
+    assert report == reordered.permission_exposure()
+    assert report.cluster_id == "captured-cluster"
+    assert tuple(report.by_principal) == ("topic-only", "writer")
+    topic_only = report.by_principal["topic-only"]
+    assert topic_only.tags is None
+    assert topic_only.ordinary_vhosts == ()
+    assert topic_only.topic_exchanges == (("/topic", ""),)
+    assert topic_only.captured_topic_wildcard_count == 1
+    writer = report.by_principal["writer"]
+    assert writer.tags is None
+    assert writer.ordinary_vhosts == ("/conflict", "/ordinary")
+    assert writer.topic_exchanges == (("/another", ""), ("/topic", ""))
+    assert writer.captured_ordinary_grant_count == writer.captured_topic_grant_count == 2
+    assert writer.captured_ordinary_wildcard_count == writer.captured_topic_wildcard_count == 1
+
+    ordinary_source = VhostPermission("writer", "^.*$", r"^orders\.in$", ".*")
+    topic_source = VhostTopicPermission("writer", "", ".*", "")
+    assert writer.ordinary_wildcard_fields == (
+        PermissionWildcardField(
+            CapturedPermissionId("captured-cluster", "/ordinary", "writer"), "read", ordinary_source
+        ),
+    )
+    assert writer.topic_wildcard_fields == (
+        PermissionWildcardField(
+            CapturedPermissionId("captured-cluster", "/another", "writer", ""), "write", topic_source
+        ),
+    )
+    left = VhostPermission("writer", ".*", "", "^.*$")
+    right = VhostPermission("writer", ".*", ".*", "^.*$")
+    ordinary_id = CapturedPermissionId("captured-cluster", "/conflict", "writer")
+    topic_id = CapturedPermissionId("captured-cluster", "/topic", "writer", "")
+    assert writer.conflicts == (
+        PermissionGrantConflict(
+            ordinary_id,
+            (left, right),
+            (
+                PermissionWildcardField(ordinary_id, "configure", left),
+                PermissionWildcardField(ordinary_id, "configure", right),
+                PermissionWildcardField(ordinary_id, "write", right),
+            ),
+        ),
+        PermissionGrantConflict(
+            topic_id,
+            (topic_source, VhostTopicPermission("writer", "", "^.*$", r"\.\*")),
+            (PermissionWildcardField(topic_id, "write", topic_source),),
+        ),
+    )
+    details = auditor.principal_lookup("writer")
+    assert details is not None and details.permissions is not None and details.topic_permissions is not None
+    assert len(details.permissions) == 4 and len(details.topic_permissions) == 5
+    assert writer.ordinary_wildcard_fields[0].declaration is details.permissions[-1][1]

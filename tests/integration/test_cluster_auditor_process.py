@@ -16,6 +16,7 @@ if TYPE_CHECKING:
         DeadLetterCoverage,
         DirectDependencyInventory,
         ExchangeRoutingCoverage,
+        PermissionExposureReport,
         QueueLimits,
         QueueTypeInventory,
         ShovelSafety,
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
         DirectDependencyInventory,
         tuple[QueueLimits, ...],
         tuple[ShovelSafety, ...],
+        PermissionExposureReport,
     ]
 
 pytestmark = pytest.mark.integration
@@ -43,6 +45,8 @@ from rabbitmq_management_sdk import ClusterAuditor
 
 topology = pickle.loads(sys.stdin.buffer.read())
 auditor = ClusterAuditor.from_topology(topology)
+exposure = auditor.permission_exposure()
+assert exposure.by_principal["writer"].captured_topic_wildcard_count == 1
 result = (
     auditor.strongly_connected_components(),
     auditor.structural_cycles(),
@@ -52,6 +56,7 @@ result = (
     auditor.direct_dependency_inventory(),
     auditor.queue_limits(),
     auditor.shovel_safety(),
+    exposure,
 )
 sys.stdout.buffer.write(pickle.dumps(result, protocol=pickle.HIGHEST_PROTOCOL))
 """
@@ -61,6 +66,9 @@ def test_spawned_process_preserves_topology_analysis_results() -> None:
     """Canonical topology transfer must preserve analysis and vhost metadata."""
     definitions = _response(
         rabbitmq_version="4.3.8",
+        global_parameters=[{"name": "internal_cluster_id", "value": "captured-cluster"}],
+        permissions=[{"user": "writer", "vhost": "audit", "configure": "", "write": ".*", "read": ""}],
+        topic_permissions=[{"user": "writer", "vhost": "audit", "exchange": "", "write": "", "read": ".*"}],
         vhosts=[_vhost("audit"), _vhost("empty", "quorum")],
         queues=[
             _queue("cycle-queue", "audit", **{"x-dead-letter-exchange": "cycle-exchange", "x-message-ttl": 1000}),
@@ -99,6 +107,7 @@ def test_spawned_process_preserves_topology_analysis_results() -> None:
         source_auditor.direct_dependency_inventory(),
         source_auditor.queue_limits(),
         source_auditor.shovel_safety(),
+        source_auditor.permission_exposure(),
     )
 
     completed = subprocess.run(

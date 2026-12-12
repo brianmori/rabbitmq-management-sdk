@@ -193,3 +193,85 @@ and read patterns over time. The report has separate `permissions` and
 an empty list of changes. A captured empty section can establish a removal
 within the shared vhost scope. An omitted section leaves that category
 indeterminate. [Offline example with synthetic grants](capture-comparison.md#compare-ordinary-and-topic-permission-declarations).
+
+## Summarize captured permission exposure
+
+The saved RabbitMQ 4.2.8 definitions contain an ordinary grant for `observer`
+in `/topic` and a topic grant for the empty exchange name in that vhost. Five
+fields contain the literal pattern `.*`. Run this example from the repository
+root with the SDK installed. It reads the saved definitions without a broker.
+
+```python
+from pathlib import Path
+
+from rabbitmq_management_sdk import ClusterAuditor
+
+path = Path("tests/integration/vhost-permissions/rmq-4.2.8.json")
+auditor = ClusterAuditor.from_files(path)
+report = auditor.permission_exposure()
+observer = report.by_principal["observer"]
+assert report == auditor.audit().permission_exposure
+
+print("Principal", observer.principal)
+print("Captured ordinary grants", observer.captured_ordinary_grant_count, observer.ordinary_vhosts)
+print("Captured topic grants", observer.captured_topic_grant_count, observer.topic_exchanges)
+for fields in (observer.ordinary_wildcard_fields, observer.topic_wildcard_fields):
+    for item in fields or ():
+        identity = item.identity
+        pattern = getattr(item.declaration, f"{item.field}_pattern")
+        print(identity.kind, identity.vhost, repr(identity.exchange), item.field, pattern)
+for section, captured in (
+    ("users", report.users_captured),
+    ("permissions", report.permissions_captured),
+    ("topic_permissions", report.topic_permissions_captured),
+):
+    if not captured:
+        print("Gap", section, "section omitted")
+for conflict in observer.conflicts:
+    print("Gap conflicting declarations", conflict.identity, conflict.candidates)
+```
+
+```text
+Principal observer
+Captured ordinary grants 1 ('/topic',)
+Captured topic grants 1 (('/topic', ''),)
+ordinary /topic None configure .*
+ordinary /topic None write .*
+ordinary /topic None read .*
+topic /topic '' write .*
+topic /topic '' read .*
+Gap users section omitted
+```
+
+`PermissionExposureReport.principals` includes every exact name found in the
+three captured sections. Rows are in name order and `by_principal` is a
+read-only exact-name lookup. `tags` comes from the user declaration. `()`
+records an explicitly untagged user and `None` records unavailable or
+conflicting tag evidence. Names and tags have no effect on grant analysis.
+
+The ordinary scope contains distinct vhost names. The topic scope contains
+distinct `(vhost, exchange)` pairs. `CapturedPermissionId` retains the cluster
+ID when available, the vhost, the principal and, for a topic grant, the exact
+exchange name. `PermissionWildcardField` carries this identity, the field
+name, and the source declaration with its literal patterns. `^.*$` and `.*`
+are distinct strings. The pattern text alone cannot establish which operations
+would succeed.
+
+The scope and wildcard counts describe captured evidence. Each grant identity
+counts once, including when declarations conflict. Identical declarations
+collapse in this summary. For a conflicting identity, `conflicts` holds each
+distinct candidate declaration and its candidate wildcard fields. The
+confirmed wildcard collections and counts use identities with one distinct
+declaration. Ordinary scope and evidence are in vhost order, and topic scope
+and evidence are in vhost and exchange order. Fields within a declaration
+are in configure, write, and read order as applicable. Conflicts list
+ordinary grants before topic grants, use the same identity order within each
+kind, and list candidates in pattern order.
+
+Each grant section is independent. An omitted section leaves its scope,
+wildcard fields, and counts `None`. A supplied section with no entries for a
+principal gives empty tuples and zero counts. Report-level presence flags
+retain this distinction even with no principal rows. Saved bundles replayed
+with `AuditCapture.load(path).to_auditor()` and auditors built with
+`ClusterAuditor.from_topology()` use the same retained evidence. See the
+[capture contract](capture-contract.md#preserve-the-meaning-of-missing-evidence).

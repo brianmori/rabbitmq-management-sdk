@@ -22,6 +22,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Compare policy contract outcomes across captures with `policy_contracts`.
   Each side reports its verdict and condition evidence for policy selection,
   effective byte ceilings, or configured dead-letter exchanges.
+- Compare ordinary and topic permission declarations with `compare_captures()`
+  and `ClusterAuditor.compare()`. Review added and removed grants, literal
+  pattern changes, and conflicting declarations within shared vhosts.
+  [Offline example](docs/capture-comparison.md#compare-ordinary-and-topic-permission-declarations).
+- Summarize captured ordinary and topic grant scope per principal with
+  `ClusterAuditor.permission_exposure()` and the aggregate audit. Review
+  literal wildcard fields, source declarations, and conflicting candidates.
+  [Offline example](docs/vhost-permissions.md#summarize-captured-permission-exposure).
 
 ### Fixed
 
