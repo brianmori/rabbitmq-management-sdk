@@ -202,6 +202,11 @@ to its consumers; a disconnected timeout concerns an unreachable consumer
 node during a partition. See the
 [release notes](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/release-notes/4.3.0.md#consumer-timeouts-are-no-longer-evaluated-for-classic-queues-and-streams).
 
+On 4.2, use `ClassicQueueRequest(consumer_timeout=120_000)` or
+`StreamQueueRequest(consumer_timeout=120_000)` to set the legacy channel
+timeout at declaration. The SDK rejects that argument for those queue types
+on a known 4.3 broker. [Request compatibility](resource-models.md#broker-version-checks-on-writes)
+
 The delivery limit now counts failed deliveries rather than acquisitions.
 `basic.reject`, failed AMQP 1.0 modifications, and consumer crashes increment
 the failure count; `basic.nack` and non-failed returns do not. The new

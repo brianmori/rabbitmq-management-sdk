@@ -6,7 +6,12 @@ from typing import TYPE_CHECKING, Any
 from rabbitmq_management_sdk._paths import quote_path_segment
 from rabbitmq_management_sdk.resources._pagination import _iter_resource_pages
 from rabbitmq_management_sdk.resources.base import Page, parse_one, parse_page
-from rabbitmq_management_sdk.resources.v4._write_version import QUORUM_QUEUE_WRITE_VERSIONS, validate_write_version
+from rabbitmq_management_sdk.resources.v4._write_version import (
+    _RABBITMQ_43,
+    QUORUM_QUEUE_WRITE_VERSIONS,
+    require_broker_feature,
+    validate_write_version,
+)
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
 
 if TYPE_CHECKING:
@@ -149,9 +154,37 @@ class QueueManager:
             disable_stats=disable_stats,
         )
 
+    def list_by_user(
+        self,
+        username: str,
+        *,
+        page_size: int = 100,
+        name: str | None = None,
+        use_regex: bool = False,
+        disable_stats: bool = False,
+    ) -> list[QueueResponse]:
+        """Return every queue originally declared by a user across virtual hosts.
+
+        Requires RabbitMQ 4.3.0 or later. Supply the raw username.
+        """
+        require_broker_feature("queues.list_by_user", self._broker_version, minimum=_RABBITMQ_43)
+        return self._list_all_pages(
+            path=f"/api/users/{quote_path_segment(username)}/queues",
+            page_size=page_size,
+            name=name,
+            use_regex=use_regex,
+            disable_stats=disable_stats,
+        )
+
     def create(self, name: str, request: QueueRequest) -> None:
         payload = self._to_http_payload(request)
-        validate_write_version(payload["arguments"], self._broker_version, QUORUM_QUEUE_WRITE_VERSIONS)
+        arguments = payload["arguments"]
+        validate_write_version(arguments, self._broker_version, QUORUM_QUEUE_WRITE_VERSIONS)
+        queue_type = request.arguments.queue_type
+        if queue_type in ("classic", "stream") and "x-consumer-timeout" in arguments:
+            require_broker_feature(
+                f"x-consumer-timeout on {queue_type} queues", self._broker_version, removed_in=_RABBITMQ_43
+            )
         self._ha.request(
             method=HTTPMethod.PUT,
             path=f"/api/queues/{self._vhost}/{quote_path_segment(name)}",

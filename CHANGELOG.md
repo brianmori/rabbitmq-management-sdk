@@ -13,6 +13,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `QuorumQueueRequest` on RabbitMQ 4.2 and 4.3. Quorum request dictionaries now
   validate and send `x-max-length-bytes`, `x-message-ttl`, and `x-expires`,
   which earlier SDK releases ignored.
+- Read RabbitMQ 4.3 quorum priority counts and delayed-message statistics
+  through `QueueResponse`. The fields are optional on older brokers and
+  responses that omit statistics.
+- List queues by declaring user on RabbitMQ 4.3 with
+  `client.queues.list_by_user()`. The SDK checks the broker version before
+  requesting the endpoint.
+
+### Fixed
+
+- Preserve `x-consumer-timeout` in RabbitMQ 4.2 classic and stream
+  declarations. Quorum declarations keep the setting on both versions.
+  Classic and stream declarations reject it before a write to a known 4.3
+  broker.
 
 ## [0.8.0] - 2026-12-06
 

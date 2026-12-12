@@ -20,6 +20,21 @@ _MAX_DURATION_MS = 315_360_000_000
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("kind", ["classic", "stream"])
+def test_legacy_consumer_timeout_accepts_python_and_wire_names(kind: str) -> None:
+    model = ClassicQueueRequest if kind == "classic" else StreamQueueRequest
+    request = model(consumer_timeout=0)
+    wire = {"x-queue-type": kind, "x-consumer-timeout": 0}
+
+    assert QueueRequest.model_validate({"arguments": wire}).arguments == request
+    assert request.model_dump(by_alias=True, exclude_none=True)["x-consumer-timeout"] == 0
+
+    for invalid in (True, -1, 1.5, "1000"):
+        with pytest.raises(ValidationError):
+            model.model_validate({"x-consumer-timeout": invalid})
+
+
+@pytest.mark.unit
 @pytest.mark.parametrize("age", ["1Y", "1M", "7D", "01h", "30m", "1s"])
 def test_stream_max_age_accepts_broker_units(age: str) -> None:
     assert StreamQueueRequest(max_age=age).model_dump(by_alias=True)["x-max-age"] == age

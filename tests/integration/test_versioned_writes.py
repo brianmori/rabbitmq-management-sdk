@@ -104,6 +104,35 @@ def test_queue_manager_rejects_43_arguments_on_42(strict: bool, feature: str, va
         assert json.loads(calls[1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
 
 
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize("kind", ["classic", "stream"])
+def test_legacy_queue_timeout_writes_on_42_and_is_rejected_on_43(strict: bool, kind: str) -> None:
+    wire = {"x-queue-type": kind, "x-consumer-timeout": 120_000}
+    request = QueueRequest.model_validate({"arguments": wire})
+    with _client("4.2.9", strict) as (client, calls):
+        client.queues.create("timed", request)
+
+    if strict and kind == "classic":
+        wire["x-overflow"] = "drop-head"
+    assert [call.method for call in calls] == ["GET", "PUT"]
+    assert json.loads(calls[1].content) == {"durable": True, "auto_delete": False, "arguments": wire}
+
+    with _client("4.3.8", strict) as (client, calls):
+        with pytest.raises(UnsupportedBrokerFeatureError, match=rf"x-consumer-timeout.*{kind}") as raised:
+            client.queues.create("timed", request)
+        assert raised.value.removed_in == "4.3.0"
+    assert [call.url.path for call in calls] == ["/api/overview"]
+
+
+def test_listing_queues_by_user_is_rejected_before_get_on_42() -> None:
+    with _client("4.2.9", strict=False) as (client, calls):
+        with pytest.raises(UnsupportedBrokerFeatureError) as raised:
+            client.queues.list_by_user("owner")
+        _assert_blocked(raised.value, "queues.list_by_user")
+
+    assert [call.url.path for call in calls] == ["/api/overview"]
+
+
 @pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
 @pytest.mark.parametrize(

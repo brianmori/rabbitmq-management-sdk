@@ -12,12 +12,101 @@ from rabbitmq_management_sdk import (
     QueueDeleteOptions,
     QueueRequest,
     QuorumQueueRequest,
+    RabbitMQVersion,
     StreamQueueRequest,
 )
 from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
 from rabbitmq_management_sdk.http_adapter.retry import RetryTransport
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QuorumQueueResponse, StreamQueueResponse
 from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
+
+
+@pytest.mark.integration
+def test_user_queue_listing_encodes_username_and_reads_every_page() -> None:
+    calls: list[str] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        assert request.url.raw_path.partition(b"?")[0] == b"/api/users/owner%2Feu%3F%23%25%20caf%C3%A9/queues"
+        page = request.url.params["page"]
+        calls.append(page)
+        assert dict(request.url.params) == {
+            "page": page,
+            "page_size": "1",
+            "name": "^orders$",
+            "use_regex": "true",
+            "disable_stats": "true",
+        }
+        return httpx2.Response(
+            200,
+            json={
+                "page": int(page),
+                "page_size": 1,
+                "page_count": 2,
+                "item_count": 1,
+                "total_count": 3,
+                "filtered_count": 2,
+                "items": [
+                    {
+                        "name": "orders",
+                        "vhost": "a" if page == "1" else "b",
+                        "durable": True,
+                        "auto_delete": False,
+                        "type": "quorum",
+                        "node": "rabbit@node",
+                        "state": "running",
+                        "arguments": {"x-queue-type": "quorum"},
+                    }
+                ],
+            },
+        )
+
+    with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        manager = QueueManager(adapter, "%2F", False, broker_version=RabbitMQVersion.parse("4.3.8"))
+        queues = manager.list_by_user(
+            "owner/eu?#% café", page_size=1, name="^orders$", use_regex=True, disable_stats=True
+        )
+
+    assert calls == ["1", "2"]
+    assert [(queue.vhost, queue.name) for queue in queues] == [("a", "orders"), ("b", "orders")]
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("stats_captured", [True, False])
+def test_quorum_metrics_are_optional_and_preserve_captured_zeros(stats_captured: bool) -> None:
+    stats = {
+        "messages_by_priority": {"0": 1, "31": 2},
+        "messages_active_priorities": 2,
+        "messages_delayed": 0,
+        "delayed_retry": "disabled",
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        return httpx2.Response(
+            200,
+            json={
+                "name": "orders",
+                "vhost": "/",
+                "durable": True,
+                "auto_delete": False,
+                "type": "quorum",
+                "node": "rabbit@node",
+                "state": "running",
+                "arguments": {"x-queue-type": "quorum"},
+                **(stats if stats_captured else {}),
+            },
+        )
+
+    with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        queue = QueueManager(adapter, "%2F", False).get("orders")
+
+    assert queue.messages_by_priority == ({0: 1, 31: 2} if stats_captured else None)
+    assert queue.messages_active_priorities == (2 if stats_captured else None)
+    assert queue.messages_delayed == (0 if stats_captured else None)
+    assert queue.delayed_retry == ("disabled" if stats_captured else None)
+    assert queue.next_delayed_at is None
+    assert queue.last_delayed_at is None
 
 
 @pytest.mark.integration

@@ -41,6 +41,7 @@ class ClassicQueueRequest(RabbitMQRequest):
         dead_letter_routing_key: Routing key for the dead letter exchange.
         single_active_consumer: If True, only one consumer receives messages.
         expires: TTL (ms) for the queue itself when unused.
+        consumer_timeout: Legacy channel acknowledgement timeout in milliseconds (4.2).
     """
 
     queue_type: Literal["classic"] = Field("classic", alias="x-queue-type", frozen=True)
@@ -52,6 +53,7 @@ class ClassicQueueRequest(RabbitMQRequest):
     dead_letter_routing_key: str | None = Field(None, alias="x-dead-letter-routing-key")
     single_active_consumer: bool | None = Field(None, alias="x-single-active-consumer")
     expires: int | None = Field(None, alias="x-expires")
+    consumer_timeout: int | None = Field(None, alias="x-consumer-timeout", ge=0, strict=True)
 
 
 class QuorumQueueRequest(RabbitMQRequest):
@@ -73,7 +75,7 @@ class QuorumQueueRequest(RabbitMQRequest):
         delayed_retry_type: RabbitMQ 4.3 retry selector; omitted by default.
         delayed_retry_min: Positive retry delay in milliseconds (4.3+).
         delayed_retry_max: Positive retry delay cap in milliseconds (4.3+).
-        consumer_timeout: Nonnegative acknowledgement timeout in milliseconds (4.3+).
+        consumer_timeout: Acknowledgement timeout in milliseconds, channel-level on 4.2 and queue-owned on 4.3.
         consumer_disconnected_timeout: Nonnegative disconnected-node timeout in
             milliseconds (4.3+).
     """
@@ -131,6 +133,7 @@ class StreamQueueRequest(RabbitMQRequest):
             Older data is truncated.
         stream_max_segment_size: Size in bytes for individual segment files on disk.
         initial_cluster_size: Number of cluster nodes used for replication (must be odd).
+        consumer_timeout: Legacy channel acknowledgement timeout in milliseconds (4.2).
     """
 
     queue_type: Literal["stream"] = Field("stream", alias="x-queue-type", frozen=True)
@@ -138,6 +141,7 @@ class StreamQueueRequest(RabbitMQRequest):
     max_age: StreamMaxAge | None = Field(None, alias="x-max-age")
     stream_max_segment_size: int | None = Field(None, alias="x-stream-max-segment-size-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-initial-cluster-size")
+    consumer_timeout: int | None = Field(None, alias="x-consumer-timeout", ge=0, strict=True)
 
 
 type QueueRequestArguments = Annotated[
