@@ -1,5 +1,8 @@
 """Shovel request aliases, protocol selection, and flattened wire values."""
 
+import json
+
+import httpx2
 import pytest
 from pydantic import ValidationError
 
@@ -9,8 +12,50 @@ from rabbitmq_management_sdk import (
     ShovelRequest,
     UpsertShovelRequest,
 )
+from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
+from rabbitmq_management_sdk.resources.v4.shovels.services import ShovelManager
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize("failover", [False, True], ids=["scalar", "failover"])
+def test_shovel_upsert_hides_uris_in_text_and_sends_them_on_wire(failover: bool) -> None:
+    markers = ("synthetic-source-password", "synthetic-destination-password")
+    src = f"amqp://source:{markers[0]}@source.example"
+    dest = f"amqp://dest:{markers[1]}@dest.example"
+    src_uri = ["amqp://source-primary.example", src] if failover else src
+    dest_uri = [dest, "amqp://dest-backup.example"] if failover else dest
+    request = ShovelRequest(
+        src_uri=src_uri,
+        dest_uri=dest_uri,
+        src_arguments=Amqp10ShovelSource(src_address="/queues/source"),
+        dest_arguments=Amqp10ShovelDestination(dest_address="/queues/archive"),
+    )
+    upsert = UpsertShovelRequest(value=request)
+
+    for model in (request, upsert):
+        assert not any(marker in str(model) or marker in repr(model) for marker in markers)
+    assert request.src_uri == src_uri
+    assert request.dest_uri == dest_uri
+    dumped = json.loads(upsert.model_dump_json(by_alias=True))["value"]
+    assert dumped["src-uri"] == src_uri
+    assert dumped["dest-uri"] == dest_uri
+    wire_value = request.to_api_value()
+    assert wire_value["src-uri"] == src_uri
+    assert wire_value["dest-uri"] == dest_uri
+    sent: list[object] = []
+
+    def handler(outgoing: httpx2.Request) -> httpx2.Response:
+        assert outgoing.method == "PUT"
+        assert outgoing.url.raw_path == b"/api/parameters/shovel/%2F/archive"
+        sent.append(json.loads(outgoing.content))
+        return httpx2.Response(204)
+
+    with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        ShovelManager(adapter, "%2F", False).create("archive", request)
+
+    assert upsert.to_api_body() == {"value": wire_value}
+    assert sent == [{"value": wire_value}]
 
 
 @pytest.mark.parametrize("by_alias", [False, True], ids=["python-names", "wire-aliases"])

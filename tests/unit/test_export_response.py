@@ -1,5 +1,7 @@
 """Tests for RabbitMQ definitions-export response models."""
 
+import json
+
 import pytest
 from pydantic import ValidationError
 
@@ -14,6 +16,7 @@ from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
     ExportExchangeArguments,
     ExportQueueArguments,
     HeadersMatchMode,
+    VhostDefinitionsResponse,
     VhostExportBinding,
     VhostExportExchange,
     VhostExportParameter,
@@ -21,6 +24,45 @@ from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
 )
 
 pytestmark = pytest.mark.unit
+
+
+def test_cluster_definitions_hide_nested_password_hash_and_raw_parameter_values() -> None:
+    markers = ("synthetic-password-hash", "synthetic-plugin-token", "synthetic-global-token")
+    payload = {
+        "users": [{"name": "svc", "password_hash": markers[0], "hashing_algorithm": "fixture", "tags": []}],
+        "parameters": [{"name": "settings", "component": "plugin", "vhost": "/", "value": {"token": markers[1]}}],
+        "global_parameters": [{"name": "plugin-config", "value": [markers[2], None]}],
+    }
+    definitions = ClusterDefinitionsResponse.model_validate(payload)
+
+    for model in (definitions, definitions.users[0], definitions.parameters[0], definitions.global_parameters[0]):
+        assert not any(marker in str(model) or marker in repr(model) for marker in markers)
+    assert definitions.users[0].password_hash == markers[0]
+    assert definitions.parameters[0].value == {"token": markers[1]}
+    assert definitions.global_parameters[0].value == [markers[2], None]
+    assert json.loads(definitions.model_dump_json(by_alias=True, exclude_unset=True)) == payload
+
+
+def test_vhost_definitions_hide_nested_raw_parameter_values() -> None:
+    marker = "synthetic-federation-token"
+    payload = {
+        "rabbit_version": "4.3.8",
+        "rabbitmq_version": "4.3.8",
+        "product_name": "RabbitMQ",
+        "product_version": "4.3.8",
+        "rabbitmq_definition_format": "single_virtual_host",
+        "original_vhost_name": "/",
+        "explanation": "fixture",
+        "metadata": {},
+        "parameters": [{"name": "upstream", "component": "federation-upstream", "value": {"token": marker}}],
+    }
+    definitions = VhostDefinitionsResponse.model_validate(payload)
+
+    for model in (definitions, definitions.parameters[0]):
+        assert marker not in str(model)
+        assert marker not in repr(model)
+    assert definitions.parameters[0].value == {"token": marker}
+    assert definitions.model_dump(by_alias=True, exclude_unset=True) == payload
 
 
 @pytest.mark.parametrize(

@@ -52,7 +52,7 @@ class HeadersMatchMode(StrEnum):
 
 class ClusterExportUser(RabbitMQResponse):
     name: str
-    password_hash: str
+    password_hash: str = Field(repr=False)
     hashing_algorithm: str
     tags: list[str]
     limits: dict[str, int] = Field(default_factory=dict)
@@ -104,7 +104,7 @@ class ClusterExportGlobalParameter(RabbitMQResponse):
     """
 
     name: str
-    value: str | int | float | bool | dict[str, object] | list[object] | None
+    value: str | int | float | bool | dict[str, object] | list[object] | None = Field(repr=False)
 
     def as_cluster_name(self) -> str | None:
         """Typed view of `value` when name == 'cluster_name'.
@@ -213,7 +213,7 @@ class ClusterExportParameter(RabbitMQResponse):
     component: str
     vhost: str
     name: str
-    value: JsonValue
+    value: JsonValue = Field(repr=False)
 
     def as_operator_policy(self) -> OperatorPolicyParameterValue | None:
         """Typed view of `value` when component == 'operator_policy'."""
@@ -592,7 +592,7 @@ class VhostExportParameter(RabbitMQResponse):
 
     component: str
     name: str
-    value: JsonValue
+    value: JsonValue = Field(repr=False)
 
     def is_shovel(self) -> bool:
         return self.component == "shovel"

@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from rabbitmq_management_sdk.client.audit_capture import AuditCapture
 from rabbitmq_management_sdk.client.config import RabbitMQMajorVersion, RabbitMQVersion
 from rabbitmq_management_sdk.client.utils import create_ssl_context
-from rabbitmq_management_sdk.exceptions import MalformedResponseError, RabbitMQError, TransportError
+from rabbitmq_management_sdk.exceptions import APIError, MalformedResponseError, RabbitMQError, TransportError
 from rabbitmq_management_sdk.http_adapter import HttpAdapter, HttpResponse, factory
 from rabbitmq_management_sdk.http_adapter.config import BasicAuthentication
 from rabbitmq_management_sdk.resources.v4.admin.services import AdminManager
@@ -91,15 +91,21 @@ class RabbitMQClient:
         if self._config.version_override is not None:
             return self._config.version_override
 
+        overview_path = "/api/overview"
+        operation = f"{HTTPMethod.GET} {overview_path}"
         try:
-            hr: HttpResponse = self._ha.request(method=HTTPMethod.GET, path="/api/overview")
+            hr: HttpResponse = self._ha.request(method=HTTPMethod.GET, path=overview_path)
             data = hr.json()
         except RabbitMQError as e:
             logger.error(
-                "Failed to reach RabbitMQ Management API during version detection. "
+                "RabbitMQ version detection failed during %s. "
                 "Consider setting version_override in Config and/or proxy settings.",
-                extra={"host": self._config.host, "port": self._config.port},
-                exc_info=e,
+                operation,
+                extra={
+                    "operation": operation,
+                    "status_code": e.status_code if isinstance(e, APIError) else None,
+                    "exception_class": type(e).__name__,
+                },
             )
             raise
 
@@ -109,34 +115,34 @@ class RabbitMQClient:
 
         if not isinstance(rabbitmq_version, str):
             logger.error(
-                "RabbitMQ version field missing or not a string in /api/overview response. "
+                "RabbitMQ version field missing or not a string in the %s response. "
                 "Consider setting version_override in Config.",
+                operation,
                 extra={
-                    "host": self._config.host,
-                    "port": self._config.port,
-                    "rabbitmq_version": rabbitmq_version,
+                    "operation": operation,
+                    "status_code": hr.status_code,
+                    "version_type": type(rabbitmq_version).__name__,
                 },
             )
             raise MalformedResponseError(
                 f"Expected a string for rabbitmq_version, got {type(rabbitmq_version).__name__}. "
-                f"Set version_override in Config to bypass detection."
+                "Set version_override in Config to bypass detection."
             )
 
         try:
             version = RabbitMQVersion.parse(rabbitmq_version)
         except ValueError as e:
             logger.error(
-                "RabbitMQ version string could not be parsed.",
+                "RabbitMQ version string in the %s response could not be parsed.",
+                operation,
                 extra={
-                    "host": self._config.host,
-                    "port": self._config.port,
-                    "rabbitmq_version": rabbitmq_version,
+                    "operation": operation,
+                    "status_code": hr.status_code,
+                    "exception_class": type(e).__name__,
                 },
-                exc_info=e,
             )
             raise MalformedResponseError(
-                f"Could not parse rabbitmq_version {rabbitmq_version!r}. "
-                f"Set version_override in Config to bypass detection."
+                "Could not parse rabbitmq_version. Set version_override in Config to bypass detection."
             ) from e
         self._overview_version = rabbitmq_version
         cluster_name = data.get("cluster_name")

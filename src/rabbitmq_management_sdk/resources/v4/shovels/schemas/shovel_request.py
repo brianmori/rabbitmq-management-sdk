@@ -177,8 +177,8 @@ class ShovelRequest(RabbitMQRequest):
     """
 
     # -- Connection (common to all protocols) --------------------------------
-    src_uri: str | list[str] = Field(alias="src-uri")
-    dest_uri: str | list[str] = Field(alias="dest-uri")
+    src_uri: str | list[str] = Field(alias="src-uri", repr=False)
+    dest_uri: str | list[str] = Field(alias="dest-uri", repr=False)
 
     # -- Protocol-specific topology ------------------------------------------
     src_arguments: ShovelSourceArguments

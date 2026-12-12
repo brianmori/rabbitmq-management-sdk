@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import base64
 import random
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Protocol
 
 
@@ -17,7 +17,7 @@ class TimeoutConfig:
 @dataclass(frozen=True)
 class BasicAuthentication:
     username: str
-    password: str
+    password: str = field(repr=False)
 
     @property
     def auth_header(self) -> str:
