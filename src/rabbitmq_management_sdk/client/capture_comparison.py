@@ -1,4 +1,4 @@
-"""Compare retained definitions, policy observations, queue settings, and routing offline."""
+"""Compare retained declarations, grant patterns, policy evidence, and routing offline."""
 
 from __future__ import annotations
 
@@ -18,6 +18,9 @@ from rabbitmq_management_sdk.topology.comparison import (
     ComparisonGap,
     DeclarationChange,
     DeclarationComparison,
+    PermissionChange,
+    PermissionComparison,
+    PermissionId,
     PolicyContractComparison,
     PolicyContractOutcome,
     PolicySelectionChange,
@@ -47,6 +50,7 @@ from rabbitmq_management_sdk.topology.policy_contracts import _validate_policy_c
 from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
 from rabbitmq_management_sdk.topology.queue_limits import _retained_queue_limits
 from rabbitmq_management_sdk.topology.routing_contracts import _validate_contracts, evaluate_routing_contracts
+from rabbitmq_management_sdk.topology.vhost_permissions import VhostPermission, VhostTopicPermission
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -57,6 +61,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.models import QueueNode, TopologyEdge
     from rabbitmq_management_sdk.topology.ordering import NodeSortKey
     from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
+    from rabbitmq_management_sdk.topology.principal_permissions import PrincipalPermissionsInventory
     from rabbitmq_management_sdk.topology.queue_configuration import _ResolvedSetting
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract
 
@@ -190,10 +195,10 @@ def _shovel_attributes(value: JsonValue, sanitizer: CaptureSanitizer) -> _Attrib
     return (("value", json.dumps(endpoints, sort_keys=True)), *settings)
 
 
-def _indexed[T](rows: Iterable[tuple[T, _Attributes]]) -> dict[T, set[_Attributes]]:
-    result: dict[T, set[_Attributes]] = {}
-    for identity, attributes in rows:
-        result.setdefault(identity, set()).add(attributes)
+def _indexed[K, V](rows: Iterable[tuple[K, V]]) -> dict[K, set[V]]:
+    result: dict[K, set[V]] = {}
+    for identity, value in rows:
+        result.setdefault(identity, set()).add(value)
     return result
 
 
@@ -233,8 +238,87 @@ def _compare_declarations[T: (str, NodeId, PolicyId)](
     )
 
 
-def _duplicate_gap(rows: Iterable[set[_Attributes]]) -> tuple[ComparisonGap, ...]:
+def _duplicate_gap[T](rows: Iterable[set[T]]) -> tuple[ComparisonGap, ...]:
     return (ComparisonGap.AMBIGUOUS_DECLARATION,) if any(len(values) > 1 for values in rows) else ()
+
+
+def _compare_permissions[T: (VhostPermission, VhostTopicPermission)](
+    before: Iterable[tuple[str, T]] | None,
+    after: Iterable[tuple[str, T]] | None,
+    cluster_id: str,
+    scope: _Vhosts,
+    scope_gaps: tuple[ComparisonGap, ...],
+    missing_gap: ComparisonGap,
+) -> PermissionComparison[T]:
+    def index(rows: Iterable[tuple[str, T]] | None) -> dict[PermissionId, set[T]]:
+        return _indexed(
+            (
+                PermissionId(
+                    cluster_id,
+                    vhost,
+                    grant.principal,
+                    grant.exchange if isinstance(grant, VhostTopicPermission) else None,
+                ),
+                grant,
+            )
+            for vhost, grant in rows or ()
+            if _in_scope(vhost, scope)
+        )
+
+    old, new = index(before), index(after)
+    added, removed, changed, ambiguous = [], [], [], []
+    for identity in sorted(old.keys() | new.keys(), key=lambda row: (row.vhost, row.principal, row.exchange or "")):
+        left = tuple(sorted(old.get(identity, ())))
+        right = tuple(sorted(new.get(identity, ())))
+        conflict = len(left) > 1 or len(right) > 1
+        if left == right and not conflict:
+            continue
+        row = PermissionChange(identity, left if before is not None else None, right if after is not None else None)
+        if conflict:
+            ambiguous.append(row)
+        if before is None or after is None:
+            continue
+        if not left:
+            added.append(row)
+        elif not right:
+            removed.append(row)
+        elif not conflict:
+            changed.append(row)
+
+    return PermissionComparison(
+        added=tuple(added),
+        removed=tuple(removed),
+        changed=tuple(changed),
+        ambiguous=tuple(ambiguous),
+        evidence=ComparisonEvidence(
+            scope_gaps + ((missing_gap,) if before is None else _duplicate_gap(old.values())),
+            scope_gaps + ((missing_gap,) if after is None else _duplicate_gap(new.values())),
+        ),
+    )
+
+
+def _compare_permission_sections(
+    before: _Input, after: _Input, cluster_id: str, scope: _Vhosts, scope_gaps: tuple[ComparisonGap, ...]
+) -> tuple[PermissionComparison[VhostPermission], PermissionComparison[VhostTopicPermission]]:
+    def ordinary(capture: PrincipalPermissionsInventory) -> Iterable[tuple[str, VhostPermission]] | None:
+        if not capture.permissions_captured:
+            return None
+        return (pair for principal in capture.principals for pair in principal.permissions or ())
+
+    def topic(capture: PrincipalPermissionsInventory) -> Iterable[tuple[str, VhostTopicPermission]] | None:
+        if not capture.topic_permissions_captured:
+            return None
+        return (pair for principal in capture.principals for pair in principal.topic_permissions or ())
+
+    old, new = before.auditor.principal_permissions_inventory(), after.auditor.principal_permissions_inventory()
+    return (
+        _compare_permissions(
+            ordinary(old), ordinary(new), cluster_id, scope, scope_gaps, ComparisonGap.PERMISSIONS_NOT_CAPTURED
+        ),
+        _compare_permissions(
+            topic(old), topic(new), cluster_id, scope, scope_gaps, ComparisonGap.TOPIC_PERMISSIONS_NOT_CAPTURED
+        ),
+    )
 
 
 def _binding_group(edge: TopologyEdge) -> tuple[NodeId, NodeId, str | None]:
@@ -474,7 +558,7 @@ def compare_captures(
     routing_contracts: Sequence[RoutingContract] = (),
     policy_contracts: Sequence[PolicyContract] = (),
 ) -> CaptureComparison:
-    """Compare declarations, bindings, observed policies, settings, and contract outcomes offline.
+    """Compare declarations, grants, bindings, settings, and contract outcomes offline.
 
     Args:
         before: Baseline audit input.
@@ -574,6 +658,7 @@ def _compare(
                     attributes = _attribute_values({"value": parameter.value}, ("value",), sanitizer)
                     yield PolicyId(parameter.vhost, parameter.name, kind, cluster_id), attributes
 
+    permissions, topic_permissions = _compare_permission_sections(before, after, cluster_id, scope, scope_gaps)
     return CaptureComparison(
         cluster_id=cluster_id,
         before_vhosts=tuple(sorted(before.vhosts)) if before.vhosts is not None else None,
@@ -623,4 +708,6 @@ def _compare(
                 strict=True,
             )
         ),
+        permissions=permissions,
+        topic_permissions=topic_permissions,
     )

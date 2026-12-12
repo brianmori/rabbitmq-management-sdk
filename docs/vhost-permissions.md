@@ -183,3 +183,13 @@ The graph retains names and tags from user records. It excludes user hashes,
 credentials, and raw user records. Saved capture replay and
 `ClusterAuditor.from_topology()` expose the same inventory from the retained
 evidence.
+
+## Review grant changes between captures
+
+Use `before.compare(after)` or `compare_captures(before, after)` to review an
+ordinary grant's configure, write, and read patterns or a topic grant's write
+and read patterns over time. The report has separate `permissions` and
+`topic_permissions` fields. Check each field's evidence before interpreting
+an empty list of changes. A captured empty section can establish a removal
+within the shared vhost scope. An omitted section leaves that category
+indeterminate. [Offline example with synthetic grants](capture-comparison.md#compare-ordinary-and-topic-permission-declarations).

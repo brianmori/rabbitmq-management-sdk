@@ -748,6 +748,67 @@ def test_compare_policy_contract_between_a_saved_bundle_and_an_auditor(
     assert change.after == reverse.before
 
 
+def test_compare_captured_grants_after_sanitized_replay_and_trusted_graph_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    password_hash = "synthetic-grant-comparison-hash"
+
+    def definitions(write: str, *, include_topic: bool) -> dict[str, object]:
+        return {
+            "global_parameters": [{"name": "internal_cluster_id", "value": "broker"}],
+            "users": [{"name": "writer", "tags": [], "password_hash": password_hash, "hashing_algorithm": "sha256"}],
+            "vhosts": [_vhost("/orders"), _vhost("/staging")],
+            "permissions": [{"vhost": "/orders", "user": "writer", "configure": "^$", "write": write, "read": ""}],
+            "topic_permissions": [
+                {"vhost": "/staging", "user": "writer", "exchange": "events", "write": r"^order\.", "read": ""}
+            ]
+            if include_topic
+            else [],
+        }
+
+    def save(name: str, payload: dict[str, object]) -> AuditCapture:
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/api/definitions":
+                return httpx2.Response(200, json=payload)
+            assert request.url.path in {"/api/queues", "/api/exchanges"}
+            return httpx2.Response(200, json=_page(request, []))
+
+        path = tmp_path / f"{name}.json"
+        with _client(monkeypatch, handler) as client:
+            client.collect_audit_capture().save(path)
+        assert password_hash not in path.read_text()
+        return AuditCapture.load(path)
+
+    baseline = definitions(r"^orders\.in$", include_topic=True)
+    later = definitions(r"^orders\.out$", include_topic=False)
+    before, after = save("before", baseline), save("after", later)
+    comparison = compare_captures(before, after)
+    (change,) = comparison.permissions.changed
+    (removed,) = comparison.topic_permissions.removed
+    assert change.identity.vhost == "/orders"
+    assert change.identity.principal == removed.identity.principal == "writer"
+    assert change.before == (VhostPermission("writer", "^$", r"^orders\.in$", ""),)
+    assert change.after == (VhostPermission("writer", "^$", r"^orders\.out$", ""),)
+    assert removed.identity.vhost == "/staging"
+    assert removed.identity.exchange == "events"
+    assert removed.before == (VhostTopicPermission("writer", "events", r"^order\.", ""),)
+    assert removed.after == ()
+
+    direct_before, direct_after = (
+        ClusterAuditor(ClusterDefinitionsResponse.model_validate(payload)) for payload in (baseline, later)
+    )
+    transferred_before, transferred_after = (
+        ClusterAuditor.from_topology(pickle.loads(pickle.dumps(capture.to_auditor().topology)))
+        for capture in (before, after)
+    )
+    for result in (direct_before.compare(direct_after), transferred_before.compare(transferred_after)):
+        assert result.permissions == comparison.permissions
+        assert result.topic_permissions == comparison.topic_permissions
+        serialized = pickle.dumps(result)
+        assert password_hash.encode() not in serialized
+        assert pickle.loads(serialized) == result
+
+
 @pytest.mark.parametrize("reject", ["status", "schema", "changed_counts", "repeated_page", "duplicate"])
 def test_reject_later_page_without_publishing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reject: str) -> None:
     requested: list[tuple[str, str | None]] = []

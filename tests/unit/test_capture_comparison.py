@@ -15,6 +15,7 @@ from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import C
 from rabbitmq_management_sdk.topology import (
     BindingComparison,
     CaptureComparison,
+    ClusterTopology,
     ComparisonEvidence,
     ComparisonGap,
     ConfigurationEvidence,
@@ -24,6 +25,9 @@ from rabbitmq_management_sdk.topology import (
     ConfigurationValue,
     NodeId,
     NodeKind,
+    PermissionChange,
+    PermissionComparison,
+    PermissionId,
     PolicyCondition,
     PolicyContract,
     PolicyId,
@@ -35,6 +39,8 @@ from rabbitmq_management_sdk.topology import (
     RoutingIssue,
     RoutingUncertainty,
     RoutingVerdict,
+    VhostPermission,
+    VhostTopicPermission,
     edge_sort_key,
 )
 
@@ -221,6 +227,185 @@ def test_empty_policy_batch_preserves_existing_positional_comparison_constructio
         result.routing_contracts,
         result.effective_queue_settings,
     )
+
+
+def _permission(vhost: str, write: str, *, principal: str = "writer") -> dict[str, str]:
+    return {"vhost": vhost, "user": principal, "configure": "(", "write": write, "read": ""}
+
+
+def _topic(vhost: str, exchange: str = "events", *, read: str = "") -> dict[str, str]:
+    return {"vhost": vhost, "user": "writer", "exchange": exchange, "write": r"^order\.", "read": read}
+
+
+def test_compare_permission_patterns_by_vhost_principal_and_exchange() -> None:
+    east = _permission("/east", r"^orders\.in$")
+    west = _permission("/west", r"^\w+$")
+    events_east, events_west, archive = _topic("/east"), _topic("/west"), _topic("/west", "archive")
+    added = _permission("/east", "", principal="reader")
+    before = ClusterAuditor(
+        _capture(permissions=[west, east, east], topic_permissions=[events_west, archive, events_east])
+    )
+    reordered = ClusterAuditor(
+        _capture(permissions=[east, west], topic_permissions=[events_east, events_west, archive])
+    )
+    same = before.compare(reordered)
+    assert same == before.compare(before)
+    assert same.permissions == PermissionComparison()
+    empty_topics: PermissionComparison[VhostTopicPermission] = PermissionComparison()
+    assert same.topic_permissions == empty_topics
+
+    later = ClusterAuditor(
+        _capture(
+            permissions=[{**east, "write": r"^orders[.]in$"}, west, added],
+            topic_permissions=[events_east, {**archive, "read": r"^\d+\t$"}],
+        )
+    )
+    result = compare_captures(before, later)
+    assert result == reordered.compare(later)
+    assert result.permissions == PermissionComparison(
+        added=(
+            PermissionChange(PermissionId(_CLUSTER, "/east", "reader"), (), (VhostPermission("reader", "(", "", ""),)),
+        ),
+        changed=(
+            PermissionChange(
+                PermissionId(_CLUSTER, "/east", "writer"),
+                (VhostPermission("writer", "(", r"^orders\.in$", ""),),
+                (VhostPermission("writer", "(", r"^orders[.]in$", ""),),
+            ),
+        ),
+    )
+    assert result.topic_permissions == PermissionComparison(
+        removed=(
+            PermissionChange(
+                PermissionId(_CLUSTER, "/west", "writer", "events"),
+                (VhostTopicPermission("writer", "events", r"^order\.", ""),),
+                (),
+            ),
+        ),
+        changed=(
+            PermissionChange(
+                PermissionId(_CLUSTER, "/west", "writer", "archive"),
+                (VhostTopicPermission("writer", "archive", r"^order\.", ""),),
+                (VhostTopicPermission("writer", "archive", r"^order\.", r"^\d+\t$"),),
+            ),
+        ),
+    )
+    with pytest.raises(FrozenInstanceError):
+        result.permissions.changed[0].after = ()  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("permissions_captured", [False, True])
+@pytest.mark.parametrize("topics_captured", [False, True])
+def test_compare_grant_section_omission_and_emptiness_independently(
+    permissions_captured: bool, topics_captured: bool
+) -> None:
+    before = ClusterAuditor(_capture(permissions=[_permission(_VHOST, ".*")], topic_permissions=[_topic(_VHOST)]))
+    sections: dict[str, object] = {}
+    if permissions_captured:
+        sections["permissions"] = []
+    if topics_captured:
+        sections["topic_permissions"] = []
+    after = ClusterAuditor(ClusterDefinitionsResponse.model_validate({"vhosts": [], **sections}))
+    forward = before.compare(after, cluster_id=_CLUSTER)
+    reverse = after.compare(before, cluster_id=_CLUSTER)
+
+    for delta, reversed_delta, captured, gap in (
+        (forward.permissions, reverse.permissions, permissions_captured, ComparisonGap.PERMISSIONS_NOT_CAPTURED),
+        (
+            forward.topic_permissions,
+            reverse.topic_permissions,
+            topics_captured,
+            ComparisonGap.TOPIC_PERMISSIONS_NOT_CAPTURED,
+        ),
+    ):
+        assert not delta.added and not delta.changed and not delta.ambiguous
+        assert not reversed_delta.removed and not reversed_delta.changed and not reversed_delta.ambiguous
+        assert delta.indeterminate == reversed_delta.indeterminate == (not captured)
+        assert delta.evidence == ComparisonEvidence(after=() if captured else (gap,))
+        assert reversed_delta.evidence == ComparisonEvidence(before=() if captured else (gap,))
+        if captured:
+            (removed,) = delta.removed
+            (added,) = reversed_delta.added
+            assert removed.before == added.after
+            assert removed.after == added.before == ()
+        else:
+            assert delta.removed == reversed_delta.added == ()
+
+
+def test_conflicting_permission_rows_keep_each_candidate_and_do_not_mask_other_changes() -> None:
+    first = _permission(_VHOST, "z")
+    second = {**first, "configure": "", "read": r"\."}
+    stable = _permission(_VHOST, ".*", principal="another")
+    topic = _topic(_VHOST)
+    alternate_topic = {**topic, "write": "(", "read": "z"}
+    before = ClusterAuditor(
+        _capture(permissions=[first, second, first, stable], topic_permissions=[topic, alternate_topic])
+    )
+    after = ClusterAuditor(_capture(permissions=[{**stable, "configure": "^$"}, first], topic_permissions=[]))
+    result = before.compare(after)
+    assert result.permissions == PermissionComparison(
+        changed=(
+            PermissionChange(
+                PermissionId(_CLUSTER, _VHOST, "another"),
+                (VhostPermission("another", "(", ".*", ""),),
+                (VhostPermission("another", "^$", ".*", ""),),
+            ),
+        ),
+        ambiguous=(
+            PermissionChange(
+                PermissionId(_CLUSTER, _VHOST, "writer"),
+                (VhostPermission("writer", "", "z", r"\."), VhostPermission("writer", "(", "z", "")),
+                (VhostPermission("writer", "(", "z", ""),),
+            ),
+        ),
+        evidence=ComparisonEvidence(before=(ComparisonGap.AMBIGUOUS_DECLARATION,)),
+    )
+    (conflict,) = result.topic_permissions.ambiguous
+    assert conflict.identity == PermissionId(_CLUSTER, _VHOST, "writer", "events")
+    assert conflict.before == (
+        VhostTopicPermission("writer", "events", "(", "z"),
+        VhostTopicPermission("writer", "events", r"^order\.", ""),
+    )
+    assert conflict.after == ()
+    assert result.topic_permissions.removed == (conflict,)
+    assert result.topic_permissions.indeterminate
+    assert result.topic_permissions.evidence == ComparisonEvidence(before=(ComparisonGap.AMBIGUOUS_DECLARATION,))
+
+    missing = ClusterAuditor.from_topology(
+        ClusterTopology(frozenset(), frozenset(), frozenset(), frozenset(), cluster_id=_CLUSTER)
+    )
+    with_gaps = missing.compare(before).topic_permissions
+    assert with_gaps.evidence == ComparisonEvidence(
+        before=(ComparisonGap.TOPIC_PERMISSIONS_NOT_CAPTURED,), after=(ComparisonGap.AMBIGUOUS_DECLARATION,)
+    )
+    (unpaired,) = with_gaps.ambiguous
+    assert unpaired.before is None and unpaired.after == conflict.before
+    assert with_gaps.added == with_gaps.removed == with_gaps.changed == ()
+
+
+def test_permission_comparison_uses_shared_vhosts_and_correlates_cluster_identity() -> None:
+    left, shared, right = "/left", "/shared", "/right"
+    before = ClusterAuditor(
+        _capture(
+            None,
+            permissions=[_permission(left, ".*"), _permission(shared, "")],
+            topic_permissions=[_topic(left), _topic(shared)],
+        )
+    )
+    after = ClusterAuditor(
+        _capture(permissions=[_permission(shared, ".*"), _permission(right, ".*")], topic_permissions=[_topic(right)])
+    )
+    result = before.compare(after, cluster_id=_CLUSTER, before_vhosts=[left, shared], after_vhosts=[shared, right])
+    (ordinary,) = result.permissions.changed
+    (topic,) = result.topic_permissions.removed
+    assert ordinary.identity == PermissionId(_CLUSTER, shared, "writer")
+    assert topic.identity == PermissionId(_CLUSTER, shared, "writer", "events")
+    assert result.permissions.added == result.permissions.removed == ()
+    assert result.topic_permissions.added == ()
+    for evidence in (result.permissions.evidence, result.topic_permissions.evidence):
+        assert evidence == ComparisonEvidence(
+            (ComparisonGap.OUTSIDE_SHARED_SCOPE,), (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
+        )
 
 
 def test_identical_and_reordered_exports_have_equal_results() -> None:
