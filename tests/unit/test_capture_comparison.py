@@ -594,6 +594,20 @@ def test_conflicting_cluster_ids_are_rejected_even_with_mapping(mapping: str | N
         before.compare(after, cluster_id=mapping)
 
 
+def test_auditor_comparison_rejects_conflicting_ids_in_one_definitions_export() -> None:
+    auditor = ClusterAuditor(
+        _capture(
+            global_parameters=[
+                {"name": "internal_cluster_id", "value": _CLUSTER},
+                {"name": "internal_cluster_id", "value": "synthetic-other-id"},
+            ],
+        )
+    )
+    with pytest.raises(TopologyAnalysisError, match="definitions contain conflicting cluster IDs") as caught:
+        compare_captures(auditor, auditor, cluster_id=_CLUSTER)
+    assert "synthetic-other-id" not in str(caught.value)
+
+
 def test_topology_only_and_later_wire_model_mutation() -> None:
     definitions = _capture()
     before = ClusterAuditor(definitions)

@@ -22,6 +22,7 @@ from rabbitmq_management_sdk import (
     Config,
     RabbitMQClient,
     RabbitMQVersion,
+    TopologyAnalysisError,
     compare_captures,
 )
 from rabbitmq_management_sdk.http_adapter import factory
@@ -100,6 +101,132 @@ def _page(request: httpx2.Request, rows: list[dict[str, Any]]) -> dict[str, Any]
         "total_count": len(rows),
         "items": items,
     }
+
+
+_PROVENANCE_CLUSTER = "synthetic-definitions-cluster"
+_OTHER_CLUSTER = "synthetic-other-cluster"
+_OTHER_VERSION = "synthetic-other-version"
+
+
+def _collect_with_identity(monkeypatch: pytest.MonkeyPatch, *ids: str | None) -> AuditCapture:
+    definitions = {
+        "vhosts": [],
+        "product_version": "4.3.8",
+        "global_parameters": [{"name": "internal_cluster_id", "value": value} for value in ids],
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        return httpx2.Response(200, json=_page(request, []))
+
+    with _client(monkeypatch, handler) as client:
+        return client.collect_audit_capture()
+
+
+def _assert_safe_provenance_error(error: AuditCaptureError) -> None:
+    assert error.__cause__ is None
+    assert error.__context__ is None
+    diagnostic = "".join(traceback.format_exception(error))
+    assert not any(value in diagnostic for value in (_PROVENANCE_CLUSTER, _OTHER_CLUSTER, _OTHER_VERSION))
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "diagnostic"),
+    [
+        pytest.param("cluster_id", _OTHER_CLUSTER, "cluster ID", id="conflicting-id"),
+        pytest.param("broker_version", _OTHER_VERSION, "broker version", id="conflicting-version"),
+        pytest.param("broker_version", None, "broker version", id="missing-version-claim"),
+        pytest.param("schema_version", True, "version 1", id="boolean-schema"),
+        pytest.param("schema_version", 1.0, "version 1", id="float-schema"),
+    ],
+)
+def test_load_rejects_inconsistent_manifest_before_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, value: object, diagnostic: str
+) -> None:
+    path = tmp_path / "capture.json"
+    _collect_with_identity(monkeypatch, _PROVENANCE_CLUSTER).save(path)
+    valid = AuditCapture.load(path)
+    assert valid.manifest.broker_version == "4.3.8"
+    assert valid.manifest.broker_version_source == "definitions"
+    replay = valid.to_auditor()
+    assert compare_captures(valid, valid) == compare_captures(replay, replay)
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["manifest"][field] = value
+    tampered_path = tmp_path / "tampered.json"
+    tampered_path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AuditCaptureError, match=diagnostic) as caught:
+        AuditCapture.load(tampered_path)
+    _assert_safe_provenance_error(caught.value)
+
+
+@pytest.mark.parametrize("reverse", [False, True], ids=["first-id-first", "other-id-first"])
+def test_collect_and_load_reject_conflicting_definition_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reverse: bool
+) -> None:
+    ids = (_PROVENANCE_CLUSTER, _OTHER_CLUSTER)
+    if reverse:
+        ids = ids[::-1]
+    message = "Capture definitions contain conflicting cluster IDs"
+
+    with pytest.raises(AuditCaptureError, match=message) as collection:
+        _collect_with_identity(monkeypatch, *ids)
+    _assert_safe_provenance_error(collection.value)
+
+    path = tmp_path / "capture.json"
+    _collect_with_identity(monkeypatch, ids[0]).save(path)
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["definitions"]["global_parameters"].append({"name": "internal_cluster_id", "value": ids[1]})
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AuditCaptureError, match=message) as loading:
+        AuditCapture.load(path)
+    _assert_safe_provenance_error(loading.value)
+    assert str(collection.value) == str(loading.value)
+
+
+def test_capture_comparison_and_replay_use_the_same_definition_identity(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "capture.json"
+    capture = _collect_with_identity(monkeypatch, "", None, _PROVENANCE_CLUSTER, _PROVENANCE_CLUSTER)
+    capture.save(path)
+    loaded = AuditCapture.load(path)
+    assert loaded.manifest.cluster_id == _PROVENANCE_CLUSTER
+    replay = loaded.to_auditor()
+    assert replay.cluster_id == _PROVENANCE_CLUSTER
+
+    other = _collect_with_identity(monkeypatch, _OTHER_CLUSTER)
+    with pytest.raises(TopologyAnalysisError, match="conflicting cluster IDs"):
+        compare_captures(loaded, other, cluster_id=_PROVENANCE_CLUSTER)
+    with pytest.raises(TopologyAnalysisError, match="conflicting cluster IDs"):
+        compare_captures(replay, other.to_auditor(), cluster_id=_PROVENANCE_CLUSTER)
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["manifest"]["cluster_id"] = None
+    path.write_text(json.dumps(data), encoding="utf-8")
+    assert compare_captures(loaded, AuditCapture.load(path)).cluster_id == _PROVENANCE_CLUSTER
+
+
+def test_load_rejects_manifest_only_identity_and_allows_explicit_mapping_for_missing_ids(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    path = tmp_path / "capture.json"
+    _collect_with_identity(monkeypatch, "", None).save(path)
+    valid = AuditCapture.load(path)
+    replay = valid.to_auditor()
+    assert not valid.manifest.cluster_id and not replay.cluster_id
+    for capture in (valid, replay):
+        with pytest.raises(TopologyAnalysisError, match="mapping is required"):
+            compare_captures(capture, capture)
+        assert compare_captures(capture, capture, cluster_id="mapped-cluster").cluster_id == "mapped-cluster"
+
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["manifest"]["cluster_id"] = _OTHER_CLUSTER
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AuditCaptureError, match="cluster ID") as caught:
+        AuditCapture.load(path)
+    _assert_safe_provenance_error(caught.value)
 
 
 @pytest.mark.parametrize("ttl, expiry", [(0, 600_000), (None, None)], ids=["ints", "nulls"])
@@ -860,6 +987,11 @@ def test_empty_resources_and_version_provenance(
     data = json.loads(path.read_text())
     assert data["definitions"]["rabbitmq_version"] is None
     assert data["queues"] == data["exchanges"] == []
+
+    data["manifest"]["broker_version_source"] = "definitions"
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AuditCaptureError, match="broker version"):
+        AuditCapture.load(path)
 
 
 def test_interrupted_save_and_refusal_to_overwrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

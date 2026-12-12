@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.client._capture_sanitization import _SHOVEL_SETTING_TYPES, CaptureSanitizer
-from rabbitmq_management_sdk.client.audit_capture import AuditCapture
+from rabbitmq_management_sdk.client.audit_capture import AuditCapture, _captured_cluster_ids
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
 from rabbitmq_management_sdk.exceptions import TopologyAnalysisError
 from rabbitmq_management_sdk.topology.comparison import (
@@ -126,17 +126,13 @@ class _Input:
 def _input(value: ClusterAuditor | AuditCapture, vhosts: Collection[str] | None) -> _Input:
     if isinstance(value, AuditCapture):
         auditor = value.to_auditor()
-        if value.manifest.cluster_id and value.manifest.cluster_id != auditor.cluster_id:
-            raise TopologyAnalysisError("Audit capture manifest and definitions disagree on the cluster ID")
     elif isinstance(value, ClusterAuditor):
         auditor = value
     else:
         raise TopologyAnalysisError("Comparison inputs must be ClusterAuditor or AuditCapture values")
     result = _Input(auditor, _scope(vhosts))
     if result.definitions is not None:
-        ids = {
-            cluster_id for row in result.definitions.global_parameters if (cluster_id := row.as_internal_cluster_id())
-        }
+        ids = _captured_cluster_ids(result.definitions)
         if ids and ids != {auditor.cluster_id}:
             raise TopologyAnalysisError("Capture definitions contain conflicting cluster IDs")
     return result

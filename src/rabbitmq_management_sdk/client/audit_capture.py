@@ -11,7 +11,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import AwareDatetime, ConfigDict
+from pydantic import AwareDatetime, ConfigDict, field_validator
 
 from rabbitmq_management_sdk.client._capture_sanitization import CaptureSanitizer
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
@@ -87,6 +87,13 @@ class AuditCaptureManifest(RabbitMQBase):
     queues: AuditCaptureListing
     exchanges: AuditCaptureListing
 
+    @field_validator("schema_version", mode="before")
+    @classmethod
+    def _require_integer_schema_version(cls, value: object) -> object:
+        if type(value) is not int:
+            raise ValueError("schema_version must be an integer")
+        return value
+
 
 class _Bundle(RabbitMQBase):
     model_config = ConfigDict(extra="forbid")
@@ -95,6 +102,24 @@ class _Bundle(RabbitMQBase):
     definitions: ClusterDefinitionsResponse
     queues: tuple[QueueResponse, ...]
     exchanges: tuple[ExchangeResponse, ...]
+
+
+def _captured_cluster_ids(definitions: ClusterDefinitionsResponse) -> set[str]:
+    """Return all distinct nonempty cluster IDs supplied by the definitions."""
+    return {cluster_id for row in definitions.global_parameters if (cluster_id := row.as_internal_cluster_id())}
+
+
+def _check_provenance(bundle: _Bundle) -> None:
+    manifest = bundle.manifest
+    ids = _captured_cluster_ids(bundle.definitions)
+    if len(ids) > 1:
+        raise AuditCaptureError("Capture definitions contain conflicting cluster IDs")
+    if manifest.cluster_id and manifest.cluster_id not in ids:
+        raise AuditCaptureError("Audit capture manifest and definitions disagree on the cluster ID")
+    if manifest.broker_version_source == "definitions":
+        version, _ = captured_broker_version(bundle.definitions)
+        if not version or manifest.broker_version != version:
+            raise AuditCaptureError("Audit capture manifest and definitions disagree on the broker version")
 
 
 def _check_listing(path: _Endpoint, listing: AuditCaptureListing, items: Collection[_Resource]) -> None:
@@ -183,6 +208,7 @@ class AuditCapture:
     """
 
     def __init__(self, bundle: _Bundle) -> None:
+        _check_provenance(bundle)
         self._bundle = bundle
 
     @classmethod
@@ -269,11 +295,12 @@ class AuditCapture:
 
     @classmethod
     def load(cls, path: Path) -> AuditCapture:
-        """Open a version 1 bundle and validate the paired acquisition evidence.
+        """Open a version 1 bundle and validate the manifest and paired acquisition evidence.
 
         Raises:
             AuditCaptureError: If the file cannot be read or has an invalid
-                schema, unsupported version, or inconsistent page evidence.
+                schema, unsupported schema version, or inconsistent provenance
+                or page evidence.
         """
         try:
             with path.open(encoding="utf-8") as source:
