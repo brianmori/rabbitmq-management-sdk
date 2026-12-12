@@ -64,9 +64,10 @@ configured endpoint for each request. Proxies and load balancers must supply
 consistent routing. [RabbitMQ 4.3 management permissions](https://www.rabbitmq.com/docs/4.3/management#access-and-permissions)
 
 Capture during a quiet window when possible. Topology changes and permission
-changes can occur between requests or pages. The collector checks page
-numbers, counts, and duplicate identities to detect some changes. Equal
-counts can still hide replacements or visibility gaps. A successful bundle
+changes can occur between requests or pages. The collector uses the same page
+number, count, and duplicate-identity checks as whole-list manager reads and
+raises `AuditCaptureError` when a listing fails validation. Equal counts can
+still hide replacements or visibility gaps. A successful bundle
 records the pages returned to that account during sequential reads. It
 provides no atomic snapshot or verification of total cluster visibility.
 

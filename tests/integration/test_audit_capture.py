@@ -507,7 +507,7 @@ def test_compare_saved_captures_after_binding_change(
     assert after.to_auditor().evaluate_routing_contracts([contract])[0].verdict == after_verdict
 
 
-@pytest.mark.parametrize("reject", ["status", "schema", "changed_counts", "duplicate"])
+@pytest.mark.parametrize("reject", ["status", "schema", "changed_counts", "repeated_page", "duplicate"])
 def test_reject_later_page_without_publishing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, reject: str) -> None:
     requested: list[tuple[str, str | None]] = []
     rows = [
@@ -530,21 +530,22 @@ def test_reject_later_page_without_publishing(tmp_path: Path, monkeypatch: pytes
                 envelope["items"] = [{"secret": "broker-credential-in-error"}]
             if reject == "changed_counts":
                 envelope["total_count"] += 1
-            if reject == "duplicate":
+            if reject in {"repeated_page", "duplicate"}:
                 envelope["items"] = rows[:1]
+            if reject == "repeated_page":
+                envelope["page"] = 1
         return httpx2.Response(200, json=envelope)
 
     with _client(monkeypatch, handler) as client, pytest.raises(AuditCaptureError) as caught:
         client.collect_audit_capture(page_size=1).save(tmp_path / "capture.json")
 
-    assert requested[:4] == [
+    assert requested == [
         ("/api/definitions", None),
         ("/api/queues", "1"),
         ("/api/exchanges", "1"),
         ("/api/exchanges", "2"),
     ]
-    if reject != "duplicate":
-        assert len(requested) == 4
+    assert "/api/exchanges page 2" in str(caught.value)
     assert "broker-credential-in-error" not in "".join(traceback.format_exception(caught.value))
     assert caught.value.__context__ is None
     assert list(tmp_path.iterdir()) == []

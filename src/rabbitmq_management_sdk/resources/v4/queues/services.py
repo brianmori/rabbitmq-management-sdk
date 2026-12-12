@@ -4,6 +4,7 @@ from http import HTTPMethod
 from typing import TYPE_CHECKING, Any
 
 from rabbitmq_management_sdk._paths import quote_path_segment
+from rabbitmq_management_sdk.resources._pagination import _iter_resource_pages
 from rabbitmq_management_sdk.resources.base import Page, parse_one, parse_page
 from rabbitmq_management_sdk.resources.v4._write_version import QUORUM_QUEUE_WRITE_VERSIONS, validate_write_version
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
@@ -182,27 +183,19 @@ class QueueManager:
         use_regex: bool,
         disable_stats: bool,
     ) -> list[QueueResponse]:
-        first_page = self._list_page(
+        pages = _iter_resource_pages(
+            lambda page: self._list_page(
+                path=path,
+                page=page,
+                page_size=page_size,
+                name=name,
+                use_regex=use_regex,
+                disable_stats=disable_stats,
+            ),
             path=path,
-            page=1,
             page_size=page_size,
-            name=name,
-            use_regex=use_regex,
-            disable_stats=disable_stats,
         )
-        queues = list(first_page.items)
-        for page in range(first_page.page + 1, first_page.page_count + 1):
-            queues.extend(
-                self._list_page(
-                    path=path,
-                    page=page,
-                    page_size=page_size,
-                    name=name,
-                    use_regex=use_regex,
-                    disable_stats=disable_stats,
-                ).items
-            )
-        return queues
+        return [item for page in pages for item in page.items]
 
     def _list_page(
         self,

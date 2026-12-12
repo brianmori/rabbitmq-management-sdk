@@ -15,7 +15,14 @@ from pydantic import AwareDatetime, ConfigDict
 
 from rabbitmq_management_sdk.client._capture_sanitization import CaptureSanitizer
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
-from rabbitmq_management_sdk.exceptions import APIError, AuditCaptureError, RabbitMQError, TopologyError
+from rabbitmq_management_sdk.exceptions import (
+    APIError,
+    AuditCaptureError,
+    MalformedResponseError,
+    RabbitMQError,
+    TopologyError,
+)
+from rabbitmq_management_sdk.resources._pagination import _iter_resource_pages, _page_metadata_issue
 from rabbitmq_management_sdk.resources.base import RabbitMQBase
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
@@ -90,29 +97,13 @@ class _Bundle(RabbitMQBase):
     exchanges: tuple[ExchangeResponse, ...]
 
 
-def _check_page(
-    path: _Endpoint, first: AuditCapturePage, current: AuditCapturePage, requested: int, page_size: int
-) -> None:
-    remaining = max(0, first.filtered_count - (requested - 1) * page_size)
-    if (
-        current.page != requested
-        or current.page_size != page_size
-        or current.page_count != (first.filtered_count + page_size - 1) // page_size
-        or current.total_count != first.total_count
-        or current.filtered_count != first.filtered_count
-        or current.total_count < current.filtered_count
-        or current.filtered_count < 0
-        or current.item_count != min(page_size, remaining)
-    ):
-        raise AuditCaptureError(f"Inconsistent pagination metadata for {path} page {requested}")
-
-
 def _check_listing(path: _Endpoint, listing: AuditCaptureListing, items: Collection[_Resource]) -> None:
     if listing.path != path or not 1 <= listing.requested_page_size <= _MAX_PAGE_SIZE or not listing.pages:
         raise AuditCaptureError(f"Invalid pagination evidence for {path}")
     first = listing.pages[0]
     for number, page in enumerate(listing.pages, 1):
-        _check_page(path, first, page, number, listing.requested_page_size)
+        if issue := _page_metadata_issue(first, page, number, listing.requested_page_size):
+            raise AuditCaptureError(f"{issue} for {path} page {number}")
     if len(listing.pages) != max(1, first.page_count) or len(items) != first.filtered_count:
         raise AuditCaptureError(f"Incomplete pagination evidence for {path}")
     if len({(item.vhost, item.name) for item in items}) != len(items):
@@ -137,34 +128,35 @@ def _list_resources[T: _Resource](
     started_at = datetime.now(UTC)
     evidence: list[AuditCapturePage] = []
     resources: list[T] = []
-    page_count = 1
-    number = 1
-    while number <= page_count:
-        page = _read(partial(list_page, page=number, page_size=page_size), path, page=number)
-        counters = AuditCapturePage(
-            page=page.page,
-            page_count=page.page_count,
-            page_size=page.page_size,
-            total_count=page.total_count,
-            filtered_count=page.filtered_count,
-            item_count=page.item_count,
+
+    def fetch_page(number: int) -> Page[T]:
+        return _read(partial(list_page, page=number, page_size=page_size), path, page=number)
+
+    try:
+        for page in _iter_resource_pages(fetch_page, path=path, page_size=page_size):
+            evidence.append(
+                AuditCapturePage(
+                    page=page.page,
+                    page_count=page.page_count,
+                    page_size=page.page_size,
+                    total_count=page.total_count,
+                    filtered_count=page.filtered_count,
+                    item_count=page.item_count,
+                )
+            )
+            resources.extend(page.items)
+    except MalformedResponseError as exc:
+        # The iterator's errors identify the endpoint and page without including resources.
+        failure = str(exc)
+    else:
+        return tuple(resources), AuditCaptureListing(
+            path=path,
+            started_at=started_at,
+            finished_at=datetime.now(UTC),
+            requested_page_size=page_size,
+            pages=tuple(evidence),
         )
-        _check_page(path, evidence[0] if evidence else counters, counters, number, page_size)
-        if len(page.items) != counters.item_count:
-            raise AuditCaptureError(f"Inconsistent item count for {path} page {number}")
-        evidence.append(counters)
-        resources.extend(page.items)
-        page_count = counters.page_count
-        number += 1
-    listing = AuditCaptureListing(
-        path=path,
-        started_at=started_at,
-        finished_at=datetime.now(UTC),
-        requested_page_size=page_size,
-        pages=tuple(evidence),
-    )
-    _check_listing(path, listing, resources)
-    return tuple(resources), listing
+    raise AuditCaptureError(failure)
 
 
 def _sanitize(bundle: _Bundle) -> _Bundle:

@@ -127,6 +127,24 @@ Unknown resource metadata is normally ignored for forward compatibility.
 Extensible dictionaries have their own preservation rules instead of applying
 `extra="allow"` to every response.
 
+## Whole-list pagination
+
+Queue and exchange `list_all()` and `list_by_vhost()` validate page numbers,
+page sizes, and counts across the listing. The managers verify each page's
+reported item count and the final filtered count, and reject duplicate
+`(vhost, name)` identities. An inconsistent listing raises
+`MalformedResponseError`. Successful listings preserve broker order.
+`queues.list_streams()` validates every queue page before filtering for streams.
+
+RabbitMQ reports `total_count` before name filtering and `filtered_count`
+after filtering. An empty listing can return page 1 with `page_count=0`.
+[RabbitMQ 4.2.9 pagination](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbitmq_management/src/rabbit_mgmt_util.erl#L543-L578)
+· [RabbitMQ 4.3.8 pagination](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbitmq_management/src/rabbit_mgmt_util.erl#L555-L590)
+
+Use `list_page()` or `list_page_by_vhost()` for an individual `Page` and its
+metadata. Sequential reads can miss replacements that leave counts unchanged,
+so they cannot prove an atomic snapshot.
+
 ## Diagnostic text and wire dumps
 
 Default `str()` and `repr()` omit the Basic Auth password, shovel source and
