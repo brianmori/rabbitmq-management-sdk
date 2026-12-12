@@ -514,6 +514,11 @@ TLS certificate-loading failures during client initialization raise
 `__cause__`. This includes invalid PEM files and certificate files that become
 unavailable after configuration validation.
 
+The HTTPX2 adapter raises `TransportError` for unsafe management write
+redirects. These errors bypass the SDK's default retry policy.
+See [management write redirects](docs/resource-models.md#management-write-redirects)
+for the requirements on proxy redirects.
+
 ```python
 from rabbitmq_management_sdk import ConflictError, NotFoundError, RabbitMQError
 
@@ -530,7 +535,7 @@ except RabbitMQError as exc:
 ```text
 RabbitMQError
 ├── UnsupportedBrokerFeatureError (request requires a newer broker)
-├── TransportError              (no HTTP response)
+├── TransportError              (transport failure or rejected redirect)
 │   ├── TimeoutError
 │   └── ConnectionError
 ├── APIError                    (HTTP status >= 400)
