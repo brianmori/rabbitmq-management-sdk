@@ -275,3 +275,9 @@ retain this distinction even with no principal rows. Saved bundles replayed
 with `AuditCapture.load(path).to_auditor()` and auditors built with
 `ClusterAuditor.from_topology()` use the same retained evidence. See the
 [capture contract](capture-contract.md#preserve-the-meaning-of-missing-evidence).
+
+For changes across captures, use `before.compare(after).permission_exposure`
+to review grant identities, field transitions, and cluster-level tag
+membership evidence by principal. The guide shows an application applying
+its own expectations to a computed result.
+[Exposure comparison example](capture-comparison.md#compare-exposure-fields-and-management-tags).

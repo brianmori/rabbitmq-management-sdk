@@ -12,6 +12,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   to declarations, bindings, [ordinary and topic grants](capture-comparison.md#compare-ordinary-and-topic-permission-declarations),
   observed policy selections, effective queue settings, and routing and
   policy contract outcomes.
+- [Compare permission exposure fields and management tags](capture-comparison.md#compare-exposure-fields-and-management-tags).
 - [Trace configured paths](topology-tracing.md) upstream or downstream from a
   queue, exchange, or shovel.
 - [Check exchange routing and publication contracts](exchange-routing-coverage.md)

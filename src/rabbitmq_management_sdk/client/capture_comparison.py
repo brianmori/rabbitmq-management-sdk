@@ -1,4 +1,4 @@
-"""Compare retained declarations, grant patterns, policy evidence, and routing offline."""
+"""Compare retained declarations, grant and tag evidence, policy, and routing offline."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.client._capture_sanitization import _SHOVEL_SETTING_TYPES, CaptureSanitizer
+from rabbitmq_management_sdk.client._permission_exposure_comparison import compare_permission_exposure
 from rabbitmq_management_sdk.client.audit_capture import AuditCapture, _captured_cluster_ids
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
 from rabbitmq_management_sdk.exceptions import TopologyAnalysisError
@@ -710,4 +711,7 @@ def _compare(
         ),
         permissions=permissions,
         topic_permissions=topic_permissions,
+        permission_exposure=compare_permission_exposure(
+            before.auditor, after.auditor, permissions, topic_permissions, scope
+        ),
     )

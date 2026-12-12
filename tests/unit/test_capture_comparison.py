@@ -23,10 +23,13 @@ from rabbitmq_management_sdk.topology import (
     ConfigurationStatus,
     ConfigurationUncertainty,
     ConfigurationValue,
+    ManagementTagChange,
     NodeId,
     NodeKind,
     PermissionChange,
     PermissionComparison,
+    PermissionExposureComparison,
+    PermissionFieldChange,
     PermissionId,
     PolicyCondition,
     PolicyContract,
@@ -212,6 +215,7 @@ def test_empty_policy_batch_preserves_existing_positional_comparison_constructio
         result = auditor.compare(auditor, routing_contracts=[_contract()])
         assert result == auditor.compare(auditor, routing_contracts=[_contract()], policy_contracts=[])
     assert result.policy_contracts == ()
+    assert result.permission_exposure == PermissionExposureComparison()
     assert result == CaptureComparison(
         result.cluster_id,
         result.before_vhosts,
@@ -235,6 +239,221 @@ def _permission(vhost: str, write: str, *, principal: str = "writer") -> dict[st
 
 def _topic(vhost: str, exchange: str = "events", *, read: str = "") -> dict[str, str]:
     return {"vhost": vhost, "user": "writer", "exchange": exchange, "write": r"^order\.", "read": read}
+
+
+def _captured_user(name: str, *tags: str) -> dict[str, object]:
+    return {"name": name, "tags": list(tags), "password_hash": "test", "hashing_algorithm": "test"}
+
+
+def test_exposure_wildcard_edit_is_the_same_for_operator_and_application() -> None:
+    users = [_captured_user("operator", "administrator"), _captured_user("application")]
+
+    def snapshot(write: str) -> ClusterAuditor:
+        return ClusterAuditor(
+            _capture(
+                users=users,
+                permissions=[_permission(_VHOST, write, principal=name) for name in ("operator", "application")],
+            )
+        )
+
+    before, after = snapshot("^events$"), snapshot(".*")
+    forward = before.compare(after).permission_exposure
+    reverse = after.compare(before).permission_exposure
+    assert tuple(row.principal for row in forward.principals) == ("application", "operator")
+    for row, reversed_row in zip(forward.principals, reverse.principals, strict=True):
+        assert row.management_tags is None
+        assert row.ordinary_vhosts_added == row.ordinary_vhosts_removed == ()
+        assert row.before.captured_ordinary_grant_count == row.after.captured_ordinary_grant_count == 1
+        assert row.before.captured_ordinary_wildcard_count == 0
+        assert row.after.captured_ordinary_wildcard_count == 1
+        assert (row.before, row.after) == (reversed_row.after, reversed_row.before)
+        (field,) = row.fields
+        (reversed_field,) = reversed_row.fields
+        assert field.identity == reversed_field.identity == PermissionId(_CLUSTER, _VHOST, row.principal)
+        assert field.field == reversed_field.field == "write"
+        assert field.kind == reversed_field.kind == "pattern_changed"
+        assert (field.before, field.after) == ("^events$", ".*")
+        assert (reversed_field.before, reversed_field.after) == (".*", "^events$")
+        assert field.entered_wildcard and not field.left_wildcard
+        assert reversed_field.left_wildcard and not reversed_field.entered_wildcard
+    assert not forward.indeterminate
+
+
+def test_exposure_comparison_retains_scope_changes_with_equal_counts_and_literal_edits() -> None:
+    old_only, new_only = _permission("/old", ".*"), _permission("/new", ".*")
+    unchanged_vhost = _permission("/steady", r"^events\.")
+    old_topics = [_topic("/old", "", read=".*"), _topic("/left")]
+    new_topics = [_topic("/new", "", read=".*"), _topic("/right")]
+    old_grants = [old_only, unchanged_vhost, _permission("/left", ".*")]
+    new_grants = [new_only, {**unchanged_vhost, "write": ""}, _permission("/right", ".*")]
+    users = [_captured_user("writer")]
+    before = ClusterAuditor(
+        _capture(None, users=users, permissions=[*old_grants, old_only], topic_permissions=old_topics)
+    )
+    after = ClusterAuditor(_capture(users=users, permissions=new_grants, topic_permissions=new_topics))
+    shared = {"/old", "/new", "/steady"}
+    before_scope, after_scope = shared | {"/left"}, shared | {"/right"}
+    report = compare_captures(
+        before, after, cluster_id=_CLUSTER, before_vhosts=before_scope, after_vhosts=after_scope
+    ).permission_exposure
+    reordered = ClusterAuditor(
+        _capture(None, users=users, permissions=old_grants[::-1], topic_permissions=old_topics[::-1])
+    )
+    assert (
+        reordered.compare(
+            after, cluster_id=_CLUSTER, before_vhosts=before_scope, after_vhosts=after_scope
+        ).permission_exposure
+        == report
+    )
+    (row,) = report.principals
+    assert row.before == row.after
+    assert row.before.captured_ordinary_grant_count == 2
+    assert row.before.captured_ordinary_wildcard_count == 1
+    assert row.before.captured_topic_grant_count == row.before.captured_topic_wildcard_count == 1
+    assert row.management_tags is None
+    assert (row.ordinary_vhosts_added, row.ordinary_vhosts_removed) == (("/new",), ("/old",))
+    assert row.topic_exchanges_added == (("/new", ""),)
+    assert row.topic_exchanges_removed == (("/old", ""),)
+    assert tuple(field for field in row.fields if field.kind == "pattern_changed") == (
+        PermissionFieldChange(PermissionId(_CLUSTER, "/steady", "writer"), "write", r"^events\.", ""),
+    )
+    assert [
+        (field.identity.vhost, field.identity.exchange, field.field, field.kind)
+        for field in row.fields
+        if field.entered_wildcard
+    ] == [
+        ("/new", None, "write", "grant_added"),
+        ("/new", "", "read", "grant_added"),
+    ]
+    assert [
+        (field.identity.vhost, field.identity.exchange, field.field, field.kind)
+        for field in row.fields
+        if field.left_wildcard
+    ] == [
+        ("/old", None, "write", "grant_removed"),
+        ("/old", "", "read", "grant_removed"),
+    ]
+    gaps = (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
+    assert report.permissions_evidence == report.topic_permissions_evidence == ComparisonEvidence(gaps, gaps)
+    assert report.users_evidence == ComparisonEvidence()
+    assert report.indeterminate
+    with pytest.raises(FrozenInstanceError):
+        row.fields = ()  # type: ignore[misc]
+
+
+def test_exposure_comparison_reports_tag_membership_once_outside_shared_grant_scope() -> None:
+    before = ClusterAuditor(
+        _capture(
+            users=[_captured_user("operator"), _captured_user("steady", "monitoring", "monitoring")],
+            permissions=[_permission("/before-only", ".*", principal="operator")],
+        )
+    )
+    after = ClusterAuditor(
+        _capture(users=[_captured_user("steady", "monitoring"), _captured_user("operator", "administrator")])
+    )
+    before_scope, after_scope = {"/before-only"}, {"/after-only"}
+    (row,) = before.compare(after, before_vhosts=before_scope, after_vhosts=after_scope).permission_exposure.principals
+    (reverse,) = after.compare(
+        before, before_vhosts=after_scope, after_vhosts=before_scope
+    ).permission_exposure.principals
+    assert row.principal == "operator"
+    assert not row.fields and not row.ordinary_vhosts_removed
+    assert row.before.captured_ordinary_grant_count == row.after.captured_ordinary_grant_count == 0
+    assert row.management_tags == ManagementTagChange((), ("administrator",))
+    assert row.management_tags.added == ("administrator",)
+    assert row.management_tags.removed == ()
+    assert reverse.management_tags == ManagementTagChange(("administrator",), ())
+    assert reverse.management_tags.removed == ("administrator",)
+
+
+@pytest.mark.parametrize(
+    ("later_users", "tag_gap", "section_gaps"),
+    [
+        ({}, ComparisonGap.USERS_NOT_CAPTURED, (ComparisonGap.USERS_NOT_CAPTURED,)),
+        ({"users": []}, ComparisonGap.USER_NOT_DECLARED, ()),
+        (
+            {"users": [_captured_user("operator"), _captured_user("operator", "administrator")]},
+            ComparisonGap.AMBIGUOUS_DECLARATION,
+            (),
+        ),
+    ],
+)
+def test_exposure_comparison_preserves_gaps_for_unavailable_tag_membership(
+    later_users: dict[str, object], tag_gap: ComparisonGap, section_gaps: tuple[ComparisonGap, ...]
+) -> None:
+    before = ClusterAuditor(
+        _capture(
+            users=[_captured_user("operator", "administrator")],
+            permissions=[_permission("/left", ".*", principal="operator")],
+        )
+    )
+    later = ClusterAuditor(
+        ClusterDefinitionsResponse.model_validate(
+            {"vhosts": [], "permissions": [], "topic_permissions": [], **later_users}
+        )
+    )
+    report = before.compare(
+        later, cluster_id=_CLUSTER, before_vhosts={"/left"}, after_vhosts={"/right"}
+    ).permission_exposure
+    (row,) = report.principals
+    assert not row.fields and not row.ordinary_vhosts_removed
+    assert row.management_tags == ManagementTagChange(("administrator",), None, ComparisonEvidence(after=(tag_gap,)))
+    assert row.management_tags.added is row.management_tags.removed is None
+    assert report.users_evidence == ComparisonEvidence(after=section_gaps)
+    assert report.indeterminate
+
+
+@pytest.mark.parametrize("topics_captured", [False, True])
+def test_exposure_comparison_distinguishes_topic_removal_from_omission(topics_captured: bool) -> None:
+    before = ClusterAuditor(
+        _capture(
+            users=[_captured_user("writer")],
+            permissions=[_permission(_VHOST, "^events$")],
+            topic_permissions=[{**_topic(_VHOST, ""), "write": ".*"}],
+        )
+    )
+    sections: dict[str, list[object]] = {"topic_permissions": []} if topics_captured else {}
+    after = ClusterAuditor(
+        ClusterDefinitionsResponse.model_validate(
+            {"users": [_captured_user("writer")], "permissions": [_permission(_VHOST, ".*")], **sections}
+        )
+    )
+    report = before.compare(after, cluster_id=_CLUSTER).permission_exposure
+    (row,) = report.principals
+    assert row.before.captured_topic_grant_count == row.before.captured_topic_wildcard_count == 1
+    assert (
+        row.after.captured_topic_grant_count
+        == row.after.captured_topic_wildcard_count
+        == (0 if topics_captured else None)
+    )
+    topic_fields = tuple(field for field in row.fields if field.identity.exchange is not None)
+    if topics_captured:
+        identity = PermissionId(_CLUSTER, _VHOST, "writer", "")
+        assert row.topic_exchanges_removed == ((_VHOST, ""),)
+        assert topic_fields == (
+            PermissionFieldChange(identity, "write", ".*", None),
+            PermissionFieldChange(identity, "read", "", None),
+        )
+        assert topic_fields[0].left_wildcard
+        assert not report.indeterminate
+    else:
+        assert not row.topic_exchanges_removed and not topic_fields
+        assert report.topic_permissions_evidence == ComparisonEvidence(
+            after=(ComparisonGap.TOPIC_PERMISSIONS_NOT_CAPTURED,)
+        )
+
+
+def test_exposure_comparison_retains_section_gaps_with_no_principals() -> None:
+    before = ClusterAuditor(_capture())
+    after = ClusterAuditor(ClusterDefinitionsResponse.model_validate({"vhosts": []}))
+    result = before.compare(after, cluster_id=_CLUSTER).permission_exposure
+    assert result.principals == ()
+    assert result.permissions_evidence == ComparisonEvidence(after=(ComparisonGap.PERMISSIONS_NOT_CAPTURED,))
+    assert result.topic_permissions_evidence == ComparisonEvidence(
+        after=(ComparisonGap.TOPIC_PERMISSIONS_NOT_CAPTURED,)
+    )
+    assert result.users_evidence == ComparisonEvidence(after=(ComparisonGap.USERS_NOT_CAPTURED,))
+    assert result.indeterminate
 
 
 def test_compare_permission_patterns_by_vhost_principal_and_exchange() -> None:
@@ -370,6 +589,20 @@ def test_conflicting_permission_rows_keep_each_candidate_and_do_not_mask_other_c
     assert result.topic_permissions.removed == (conflict,)
     assert result.topic_permissions.indeterminate
     assert result.topic_permissions.evidence == ComparisonEvidence(before=(ComparisonGap.AMBIGUOUS_DECLARATION,))
+    exposure = after.compare(before).permission_exposure
+    stable_change, writer = exposure.principals
+    assert stable_change.fields == (
+        PermissionFieldChange(PermissionId(_CLUSTER, _VHOST, "another"), "configure", "^$", "("),
+    )
+    assert writer.topic_exchanges_added == ((_VHOST, "events"),)
+    assert writer.fields == ()
+    assert writer.ambiguous_topic_permissions == (PermissionChange(conflict.identity, conflict.after, conflict.before),)
+    assert writer.ambiguous_permissions[0].after == result.permissions.ambiguous[0].before
+    assert writer.after.captured_topic_grant_count == 1
+    assert writer.after.captured_topic_wildcard_count == 0
+    assert writer.management_tags == ManagementTagChange(
+        None, None, ComparisonEvidence((ComparisonGap.USER_NOT_DECLARED,), (ComparisonGap.USER_NOT_DECLARED,))
+    )
 
     missing = ClusterAuditor.from_topology(
         ClusterTopology(frozenset(), frozenset(), frozenset(), frozenset(), cluster_id=_CLUSTER)
@@ -381,6 +614,9 @@ def test_conflicting_permission_rows_keep_each_candidate_and_do_not_mask_other_c
     (unpaired,) = with_gaps.ambiguous
     assert unpaired.before is None and unpaired.after == conflict.before
     assert with_gaps.added == with_gaps.removed == with_gaps.changed == ()
+    (writer_with_gap,) = missing.compare(before).permission_exposure.principals
+    assert writer_with_gap.ambiguous_topic_permissions == (unpaired,)
+    assert writer_with_gap.before.captured_topic_grant_count is None
 
 
 def test_permission_comparison_uses_shared_vhosts_and_correlates_cluster_identity() -> None:

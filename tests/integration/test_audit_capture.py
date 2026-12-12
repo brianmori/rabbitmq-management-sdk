@@ -775,7 +775,14 @@ def test_compare_captured_grants_after_sanitized_replay_and_trusted_graph_transf
     def definitions(write: str, *, include_topic: bool) -> dict[str, object]:
         return {
             "global_parameters": [{"name": "internal_cluster_id", "value": "broker"}],
-            "users": [{"name": "writer", "tags": [], "password_hash": password_hash, "hashing_algorithm": "sha256"}],
+            "users": [
+                {
+                    "name": "writer",
+                    "tags": [] if include_topic else ["administrator"],
+                    "password_hash": password_hash,
+                    "hashing_algorithm": "sha256",
+                }
+            ],
             "vhosts": [_vhost("/orders"), _vhost("/staging")],
             "permissions": [{"vhost": "/orders", "user": "writer", "configure": "^$", "write": write, "read": ""}],
             "topic_permissions": [
@@ -812,6 +819,10 @@ def test_compare_captured_grants_after_sanitized_replay_and_trusted_graph_transf
     assert removed.identity.exchange == "events"
     assert removed.before == (VhostTopicPermission("writer", "events", r"^order\.", ""),)
     assert removed.after == ()
+    exposure = comparison.permission_exposure
+    (writer,) = exposure.principals
+    assert writer.topic_exchanges_removed == (("/staging", "events"),)
+    assert writer.management_tags is not None and writer.management_tags.added == ("administrator",)
 
     direct_before, direct_after = (
         ClusterAuditor(ClusterDefinitionsResponse.model_validate(payload)) for payload in (baseline, later)
@@ -820,9 +831,15 @@ def test_compare_captured_grants_after_sanitized_replay_and_trusted_graph_transf
         ClusterAuditor.from_topology(pickle.loads(pickle.dumps(capture.to_auditor().topology)))
         for capture in (before, after)
     )
-    for result in (direct_before.compare(direct_after), transferred_before.compare(transferred_after)):
+    for result in (
+        direct_before.compare(direct_after),
+        transferred_before.compare(transferred_after),
+        compare_captures(before, direct_after),
+        direct_before.compare(after),
+    ):
         assert result.permissions == comparison.permissions
         assert result.topic_permissions == comparison.topic_permissions
+        assert result.permission_exposure == exposure
         serialized = pickle.dumps(result)
         assert password_hash.encode() not in serialized
         assert pickle.loads(serialized) == result

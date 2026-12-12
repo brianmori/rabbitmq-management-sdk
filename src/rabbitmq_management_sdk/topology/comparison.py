@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Literal
 
 from rabbitmq_management_sdk.topology.models import NodeId, PolicyId
 from rabbitmq_management_sdk.topology.routing_contracts import RoutingVerdict
@@ -26,6 +26,8 @@ class ComparisonGap(StrEnum):
     EXCHANGES_NOT_CAPTURED = "exchanges_not_captured"
     PARAMETERS_NOT_CAPTURED = "parameters_not_captured"
     POLICIES_NOT_CAPTURED = "policies_not_captured"
+    USERS_NOT_CAPTURED = "users_not_captured"
+    USER_NOT_DECLARED = "user_not_declared"
     PERMISSIONS_NOT_CAPTURED = "permissions_not_captured"
     TOPIC_PERMISSIONS_NOT_CAPTURED = "topic_permissions_not_captured"
     BINDINGS_NOT_CAPTURED = "bindings_not_captured"
@@ -127,6 +129,111 @@ class PermissionComparison[T: (VhostPermission, VhostTopicPermission)]:
     def indeterminate(self) -> bool:
         """Whether scope, section presence, or conflicts limit the comparison."""
         return self.evidence.indeterminate or bool(self.ambiguous)
+
+
+type _PermissionField = Literal["configure", "write", "read"]
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionFieldChange:
+    """A literal field delta from unambiguous captured grant evidence.
+
+    None means that side establishes the absence of the grant. An empty
+    string is a captured pattern.
+    """
+
+    identity: PermissionId
+    field: _PermissionField
+    before: str | None
+    after: str | None
+
+    @property
+    def kind(self) -> Literal["grant_added", "grant_removed", "pattern_changed"]:
+        """Identify a grant appearance, disappearance, or literal pattern edit."""
+        if self.before is None:
+            return "grant_added"
+        if self.after is None:
+            return "grant_removed"
+        return "pattern_changed"
+
+    @property
+    def entered_wildcard(self) -> bool:
+        """Whether the field entered the literal wildcard set."""
+        return self.before != ".*" and self.after == ".*"
+
+    @property
+    def left_wildcard(self) -> bool:
+        """Whether the field left the literal wildcard set."""
+        return self.before == ".*" and self.after != ".*"
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionExposureCounts:
+    """Captured grant identities and confirmed wildcard fields in shared vhosts."""
+
+    captured_ordinary_grant_count: int | None
+    captured_topic_grant_count: int | None
+    captured_ordinary_wildcard_count: int | None
+    captured_topic_wildcard_count: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class ManagementTagChange:
+    """Cluster-level tag membership evidence for one principal."""
+
+    before: tuple[str, ...] | None
+    after: tuple[str, ...] | None
+    evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+
+    @property
+    def added(self) -> tuple[str, ...] | None:
+        """Return added tag names or None when either side is unavailable."""
+        return None if self.before is None or self.after is None else tuple(sorted(set(self.after) - set(self.before)))
+
+    @property
+    def removed(self) -> tuple[str, ...] | None:
+        """Return removed tag names or None when either side is unavailable."""
+        return None if self.before is None or self.after is None else tuple(sorted(set(self.before) - set(self.after)))
+
+
+@dataclass(frozen=True, slots=True)
+class PrincipalPermissionExposureChange:
+    """Captured grant changes and cluster-level tag evidence for one principal."""
+
+    principal: str
+    before: PermissionExposureCounts
+    after: PermissionExposureCounts
+    ordinary_vhosts_added: tuple[str, ...] = ()
+    ordinary_vhosts_removed: tuple[str, ...] = ()
+    topic_exchanges_added: tuple[tuple[str, str], ...] = ()
+    topic_exchanges_removed: tuple[tuple[str, str], ...] = ()
+    fields: tuple[PermissionFieldChange, ...] = ()
+    ambiguous_permissions: tuple[PermissionChange[VhostPermission], ...] = ()
+    ambiguous_topic_permissions: tuple[PermissionChange[VhostTopicPermission], ...] = ()
+    management_tags: ManagementTagChange | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionExposureComparison:
+    """Changes and evidence gaps by exact principal name."""
+
+    principals: tuple[PrincipalPermissionExposureChange, ...] = ()
+    permissions_evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+    topic_permissions_evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+    users_evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether scope, section gaps, or unresolved declarations limit the comparison."""
+        return (
+            self.permissions_evidence.indeterminate
+            or self.topic_permissions_evidence.indeterminate
+            or self.users_evidence.indeterminate
+            or any(
+                row.management_tags is not None and row.management_tags.evidence.indeterminate
+                for row in self.principals
+            )
+        )
 
 
 @dataclass(frozen=True, slots=True)
@@ -254,3 +361,4 @@ class CaptureComparison:
     policy_contracts: tuple[PolicyContractComparison, ...] = ()
     permissions: PermissionComparison[VhostPermission] = field(default_factory=PermissionComparison)
     topic_permissions: PermissionComparison[VhostTopicPermission] = field(default_factory=PermissionComparison)
+    permission_exposure: PermissionExposureComparison = field(default_factory=PermissionExposureComparison)
