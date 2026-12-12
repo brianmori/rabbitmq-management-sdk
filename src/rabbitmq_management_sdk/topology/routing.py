@@ -7,9 +7,10 @@ are implementation details shared by exchange and dead-letter coverage.
 from __future__ import annotations
 
 import json
-from collections import deque
+from collections import defaultdict, deque
 from dataclasses import dataclass, field
 from enum import StrEnum
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.exceptions import TopologyValidationError
@@ -88,8 +89,15 @@ class _ExchangeRouter:
             elif edge.kind == EdgeKind.ALTERNATE_EXCHANGE:
                 self.alternates.setdefault(edge.source, []).append(edge)
         self.exchanges = {exchange.id: exchange for exchange in topology.exchanges}
-        self.queues = {queue.id: queue for queue in topology.queues}
         self._evidence_cache: dict[tuple[NodeId, str | None], _RoutingEvidence] = {}
+
+    @cached_property
+    def _queues_by_vhost(self) -> dict[str, list[NodeId]]:
+        queues: dict[str, list[NodeId]] = defaultdict(list)
+        for queue in self.topology.queues:
+            queue_id = queue.id
+            queues[queue_id.vhost].append(queue_id)
+        return queues
 
     def trace(self, origin: NodeId, routing_key: str | None) -> _RoutingEvidence:
         cache_key = (origin, routing_key)
@@ -125,13 +133,16 @@ class _ExchangeRouter:
             evidence.issues.add(RoutingIssue(node, RoutingUncertainty.UNSUPPORTED_ROUTING_SEMANTICS))
             evidence.open_branch = True
             return
-        queues = {queue for queue in self.queues if queue.vhost == node.vhost}
         if routing_key is None:
+            queues = self._queues_by_vhost.get(node.vhost)
             if queues:
                 evidence.issues.add(RoutingIssue(node, RoutingUncertainty.ROUTING_KEY_NOT_CAPTURED))
                 evidence.conditional_destinations.update(queues)
-        else:
-            evidence.destinations.update(queue for queue in queues if queue.name == routing_key and established)
+        elif established:
+            target = NodeId(node.vhost, routing_key, NodeKind.QUEUE, node.cluster_id)
+            queue = self.topology.nodes_by_id.get(target)
+            if queue is not None:
+                evidence.destinations.add(queue.id)
 
     def _exchange_routes(
         self, node: NodeId, routing_key: str | None, established: bool, evidence: _RoutingEvidence
