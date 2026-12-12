@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `ClusterAuditor.permission_exposure()` and the aggregate audit. Review
   literal wildcard fields, source declarations, and conflicting candidates.
   [Offline example](docs/vhost-permissions.md#summarize-captured-permission-exposure).
+- Compare captured permission exposure and management tags by principal.
+  Review scoped grant changes, literal wildcard transitions, and tag evidence
+  with the `permission_exposure` field on capture comparisons.
+  [Offline example](docs/capture-comparison.md#compare-exposure-fields-and-management-tags).
 
 ### Fixed
 

@@ -233,6 +233,9 @@ uses tags and grants from the existing bundle and tracks presence for each
 of the three sections independently. The
 [permission exposure summary](vhost-permissions.md#summarize-captured-permission-exposure)
 uses the same retained evidence. Counts reflect the scope of the capture.
+The [exposure comparison](capture-comparison.md#compare-exposure-fields-and-management-tags)
+uses the shared vhost scope for grant counts and deltas. It compares tag
+membership at cluster scope when both captures supply known tags.
 The [grant comparison](capture-comparison.md#compare-ordinary-and-topic-permission-declarations)
 uses those same independent grant flags to establish additions and removals
 within the shared scope.

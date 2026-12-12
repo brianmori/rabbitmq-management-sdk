@@ -120,6 +120,132 @@ on each side. Auditors reconstructed from a trusted topology use the retained
 grants and section flags, as do auditors replayed from sanitized bundles.
 [Permissions inventory](vhost-permissions.md).
 
+## Compare exposure fields and management tags
+
+The `permission_exposure` result groups captured grant changes by principal.
+An ordinary write pattern changing from `^events$` to `.*` produces the
+same field transition for every account. An application can decide how to
+review that transition using its own expectations for each identity.
+
+Run this example with the SDK installed. It builds two synthetic captures
+in memory and computes their comparison once. The application checks
+ordinary write edits using its own mapping keyed by cluster, vhost, and
+principal.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+from rabbitmq_management_sdk.topology import PermissionExposureComparison
+
+
+def capture(write: str, *, capture_topics: bool) -> ClusterAuditor:
+    payload: dict[str, object] = {
+        "global_parameters": [{"name": "internal_cluster_id", "value": "example-broker"}],
+        "vhosts": [{"name": "/events"}],
+        "permissions": [
+            {"vhost": "/events", "user": name, "configure": "", "write": write, "read": ""}
+            for name in ("operator", "application", "service")
+        ],
+    }
+    if capture_topics:
+        payload["topic_permissions"] = []
+    return ClusterAuditor(ClusterDefinitionsResponse.model_validate(payload))
+
+
+def review(
+    exposure: PermissionExposureComparison,
+    expected_edits: dict[tuple[str, str, str], tuple[str, str]],
+) -> None:
+    for row in exposure.principals:
+        for field in row.fields:
+            identity = field.identity
+            if identity.exchange is not None or field.field != "write" or field.kind != "pattern_changed":
+                continue
+            key = (identity.cluster_id, identity.vhost, identity.principal)
+            expected = expected_edits.get(key)
+            if expected is None:
+                decision = "unassigned"
+            elif expected == (field.before, field.after):
+                decision = "expected"
+            else:
+                decision = "outside local policy"
+            print(row.principal, field.field, repr(field.before), "->", repr(field.after), decision)
+
+
+before = capture("^events$", capture_topics=True)
+after = capture(".*", capture_topics=False)
+facts = before.compare(after).permission_exposure
+expected_edits = {
+    ("example-broker", "/events", "operator"): ("^events$", ".*"),
+    ("example-broker", "/events", "application"): ("^events$", "^event-v2$"),
+}
+
+print("Application review")
+review(facts, expected_edits)
+print("Capture gaps")
+for section, evidence in (
+    ("ordinary", facts.permissions_evidence),
+    ("topic", facts.topic_permissions_evidence),
+    ("users", facts.users_evidence),
+):
+    for side, gaps in (("before", evidence.before), ("after", evidence.after)):
+        for gap in gaps:
+            print(section, side, gap)
+
+print("Updated application review")
+expected_edits[("example-broker", "/events", "application")] = ("^events$", ".*")
+review(facts, expected_edits)
+```
+
+```text
+Application review
+application write '^events$' -> '.*' outside local policy
+operator write '^events$' -> '.*' expected
+service write '^events$' -> '.*' unassigned
+Capture gaps
+topic after topic_permissions_not_captured
+users before users_not_captured
+users after users_not_captured
+Updated application review
+application write '^events$' -> '.*' expected
+operator write '^events$' -> '.*' expected
+service write '^events$' -> '.*' unassigned
+```
+
+Read `ordinary_vhosts_added` and `ordinary_vhosts_removed` for exact vhost
+names and `topic_exchanges_added` and `topic_exchanges_removed` for exact
+`(vhost, exchange)` pairs. The `before` and `after` counts cover the shared
+vhost scope. An omitted grant section leaves its counts unavailable. Equal
+counts can still describe different identities.
+
+Each `PermissionFieldChange` contains the full grant identity, field name,
+and original before and after patterns. Its `kind` is `grant_added`,
+`grant_removed`, or `pattern_changed`. `None` establishes that the grant
+was absent on that side. `""` is a captured string. `entered_wildcard`
+and `left_wildcard` refer to the literal `.*` set. A conflicting identity
+appears in `ambiguous_permissions` or `ambiguous_topic_permissions` with
+the original candidate declarations. Its confirmed appearance or
+disappearance can still be reported. Confirmed wildcard counts and field
+transitions use unambiguous declarations. The results describe captured
+text and scope. Operational access requires separate evidence.
+
+`management_tags` reports membership changes or gaps once per principal at
+cluster scope. When tags are known on both sides, `added` and `removed`
+contain distinct tag names, and an explicitly untagged account has an empty
+tag tuple. Unchanged known membership has no tag delta. Unavailable tags
+leave both membership deltas `None`. The affected side records
+`users_not_captured`, `user_not_declared`, or `ambiguous_declaration`.
+A missing user declaration establishes a gap in tag evidence.
+
+Rows are ordered by exact principal name and include grant changes,
+conflicts, and relevant tag changes or gaps. Fields are ordered by grant
+kind, vhost and exchange, then configure, write, and read as applicable.
+Section evidence remains available with an empty result. A scope gap can
+accompany confirmed changes inside the intersection. Management tags use
+cluster evidence independently of that intersection. The comparison uses
+the same retained evidence from file-loaded auditors, saved bundles, and
+trusted topology transfer. [Single-capture exposure report](vhost-permissions.md#summarize-captured-permission-exposure).
+
 ## Compare policy contract outcomes
 
 A queue can keep selecting the same policy when a deployment increases its
@@ -300,6 +426,7 @@ and removals remain in the `queues` declaration comparison.
 | `vhosts`, `queues`, `exchanges`, `shovels`, `regular_policies`, `operator_policies` | Added and removed identities from captured definitions. The `attributes` rows name changed or unavailable fields for identities present on both sides. Queue and exchange shapes use captured declaration arguments and flags. Vhosts compare their default queue type, regular policies compare their selector and definition fields, and operator policies compare their captured configuration. Shovels report endpoint and acknowledgement changes under `value` and name the supported transfer settings that changed. A shovel URI comparison uses its credential-free capture form. |
 | `bindings` | Added and removed binding edges in canonical edge order. Endpoints, destination kind, routing key, and the complete argument map form the identity. Parallel bindings stay distinct. An argument change removes one binding identity and adds another. |
 | `permissions`, `topic_permissions` | Separate added, removed, changed, and ambiguous grant declarations in the shared vhost scope. Topic identity includes the exchange. Each section has independent presence evidence. |
+| `permission_exposure` | Scoped grant identities, literal field transitions, counts, and conflicts by principal, plus cluster-level management tag evidence. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
 | `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, with before-and-after values and resolution evidence. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |
