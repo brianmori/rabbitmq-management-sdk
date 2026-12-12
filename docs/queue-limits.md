@@ -131,9 +131,21 @@ Capture the arguments, regular policies, and runtime parameters, plus the
 complete queue and exchange observation pair when selection evidence is
 needed. When the definitions export omits the argument map, a matching queue
 observation can supply `x-max-length-bytes` for classic, quorum, and stream
-queues, `x-message-ttl` for classic and quorum queues, and `x-max-age` for
-streams. These inputs carry `observed_queue_argument` evidence. Stream age is
-normalized to milliseconds and retains the captured duration text.
+queues, `x-message-ttl` for classic queues, and `x-max-age` for streams. These
+inputs carry `observed_queue_argument` evidence. Stream age is normalized to
+milliseconds and retains the captured duration text.
+
+- Quorum message TTL uses a captured `x-message-ttl` observation as fallback
+  evidence. An observed zero remains a configured TTL.
+- Quorum queue expiry uses the same fallback for a captured `x-expires` value.
+
+Both durations retain `observed_queue_argument` provenance and use the policy
+minima above. An explicit null remains captured uncertainty. Earlier serializers
+discarded these two fields from quorum observations. When the definitions
+argument map is omitted, a missing observed duration leaves that setting
+unknown with the `arguments_not_captured` uncertainty. Replay the raw observations
+if they still contain the values.
+
 An explicit definitions argument map, including `{}`, takes precedence over
 the observation map. An omitted map by itself supplies no evidence of absence.
 A queue node constructed without limits metadata keeps applicable settings unknown,

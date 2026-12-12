@@ -283,6 +283,9 @@ class _Resolver:
         observed = self._observed_arguments
         if observed is None or key not in _OBSERVED_ARGUMENT_KEYS.get(self.queue_type, ()):
             return _unknown(ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED)
+        # Earlier serializers discarded these quorum durations. An omitted key leaves the argument unknown.
+        if self.queue_type == "quorum" and key in {"x-message-ttl", "x-expires"} and key not in observed:
+            return _unknown(ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED)
         setting = _entry(observed, key, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, minimum=minimum)
         choices = _OBSERVED_QUORUM_ARGUMENT_CHOICES.get(key) if self.queue_type == "quorum" else None
         if choices is not None and setting.status == ConfigurationStatus.KNOWN and setting.value not in choices:

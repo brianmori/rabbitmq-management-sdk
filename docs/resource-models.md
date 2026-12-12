@@ -123,6 +123,12 @@ top-level placement fields on `QueueResponse` include
 into immutable evidence for declared quorum queues. See
 [quorum resilience capture inputs](quorum-resilience.md#capture-and-interpret-the-evidence).
 
+`QuorumQueueResponse.message_ttl` retains the observed `x-message-ttl` value,
+including zero. `QuorumQueueResponse.expires` retains the observed `x-expires`
+queue expiry. Both fields accept integer durations or explicit nulls and
+reject booleans. A wire dump with `by_alias=True` and `exclude_unset=True`
+preserves explicit nulls and omits absent keys.
+
 Unknown resource metadata is normally ignored for forward compatibility.
 Extensible dictionaries have their own preservation rules instead of applying
 `extra="allow"` to every response.

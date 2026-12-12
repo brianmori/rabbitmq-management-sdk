@@ -9,6 +9,7 @@ from tests.shared.parser_fixtures import _queue, _vhost
 
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.exceptions import TopologyDefinitionsError, TopologyResourceSnapshotError
+from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse, QuorumQueueResponse
 from rabbitmq_management_sdk.topology import (
     ConfigurationEvidence,
     ConfigurationSource,
@@ -154,8 +155,16 @@ def test_queue_limits_from_sanitized_capture(version: str, tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("version", ["4.2.9", "4.3.6"])
-def test_replay_recovers_quorum_byte_limit_from_observations(version: str, tmp_path: Path) -> None:
+def test_replay_recovers_quorum_limits_from_observations(version: str, tmp_path: Path) -> None:
     capture = json.loads((_CAPTURES / f"rmq-{version}.json").read_text(encoding="utf-8"))
+    observed_work = next(row for row in capture["queues"] if row["name"] == "work")
+    assert observed_work["arguments"]["x-message-ttl"] == 80_000
+    assert observed_work["arguments"]["x-expires"] == 600_000
+    arguments = QueueResponse.model_validate(observed_work).arguments
+    assert isinstance(arguments, QuorumQueueResponse)
+    assert arguments.model_dump(by_alias=True, exclude_unset=True)["x-message-ttl"] == 80_000
+    assert arguments.model_dump(by_alias=True, exclude_unset=True)["x-expires"] == 600_000
+
     definitions = capture["definitions"]
     worker = next(row for row in definitions["queues"] if row["name"] == "work")
     del worker["arguments"]
@@ -176,4 +185,12 @@ def test_replay_recovers_quorum_byte_limit_from_observations(version: str, tmp_p
     assert any(
         entry.source == ConfigurationSource.OBSERVED_QUEUE_ARGUMENT
         for entry in work.configuration.max_length_bytes.evidence
+    )
+    assert work.configuration.message_ttl_ms.value == 50_000
+    assert ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-message-ttl", 80_000) in (
+        work.configuration.message_ttl_ms.evidence
+    )
+    assert work.configuration.queue_expiry_ms.value == 600_000
+    assert work.configuration.queue_expiry_ms.evidence == (
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-expires", 600_000),
     )

@@ -124,7 +124,11 @@ which can include a policy edit, a queue argument, or a broker version change.
 [Queue setting resolution](queue-limits.md#how-effective-settings-are-resolved).
 
 Read `effective_queue_settings.unavailable` when either value is unknown or
-opaque. An explicit `x-dead-letter-exchange: null` or conflicting dead-letter
+opaque. A captured quorum message TTL or queue expiry can produce a change
+with `observed_queue_argument` evidence when the definitions argument map was
+omitted. Older saved observations may lack either duration after serialization.
+Those values appear in `unavailable` when the comparison needs that observation.
+An explicit `x-dead-letter-exchange: null` or conflicting dead-letter
 exchange values put the setting in `unavailable` with the captured evidence.
 An independently captured exchange can confirm a literal target name in the
 same vhost. Redaction placeholders remain unavailable. An `unset` value

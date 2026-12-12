@@ -342,6 +342,8 @@ def test_effective_settings_keep_conflicting_dead_letter_sources_unavailable(que
         ("quorum", "x-max-length-bytes", "max_length_bytes", (1024, 2048), (1024, 2048)),
         ("stream", "x-max-length-bytes", "stream_max_length_bytes", (1024, 2048), (1024, 2048)),
         ("classic", "x-message-ttl", "message_ttl_ms", (1000, 2000), (1000, 2000)),
+        ("quorum", "x-message-ttl", "message_ttl_ms", (1000, 2000), (1000, 2000)),
+        ("quorum", "x-expires", "queue_expiry_ms", (3000, 4000), (3000, 4000)),
         ("stream", "x-max-age", "stream_max_age_ms", ("1D", "2D"), (86_400_000, 172_800_000)),
     ],
 )

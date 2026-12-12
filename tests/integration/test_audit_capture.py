@@ -32,6 +32,10 @@ from rabbitmq_management_sdk.topology import (
     CapturedUser,
     ComparisonEvidence,
     ComparisonGap,
+    ConfigurationEvidence,
+    ConfigurationSource,
+    ConfigurationStatus,
+    ConfigurationUncertainty,
     EdgeKind,
     NodeId,
     NodeKind,
@@ -96,6 +100,68 @@ def _page(request: httpx2.Request, rows: list[dict[str, Any]]) -> dict[str, Any]
         "total_count": len(rows),
         "items": items,
     }
+
+
+@pytest.mark.parametrize("ttl, expiry", [(0, 600_000), (None, None)], ids=["ints", "nulls"])
+def test_quorum_duration_evidence_survives_sanitized_capture_replay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, ttl: int | None, expiry: int | None
+) -> None:
+    worker = _queue("worker", "v")
+    del worker["arguments"]
+    definitions = {
+        "rabbitmq_version": "4.3.8",
+        "vhosts": [_vhost("v", "quorum")],
+        "queues": [worker],
+        "policies": [],
+        "parameters": [],
+    }
+    arguments = {"x-queue-type": "quorum", "x-message-ttl": ttl, "x-expires": expiry}
+    observation = {
+        **worker,
+        "node": "rabbit@a",
+        "state": "running",
+        "type": "quorum",
+        "policy": None,
+        "operator_policy": None,
+        "arguments": arguments,
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        rows = [observation] if request.url.path == "/api/queues" else []
+        return httpx2.Response(200, json=_page(request, rows))
+
+    saved_path = tmp_path / "quorum.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(saved_path)
+
+    bundle = json.loads(saved_path.read_text(encoding="utf-8"))
+    assert bundle["queues"][0]["arguments"] == arguments
+    saved = AuditCapture.load(saved_path)
+    (row,) = saved.to_auditor().queue_limits()
+    for setting, key, value in (
+        (row.configuration.message_ttl_ms, "x-message-ttl", ttl),
+        (row.configuration.queue_expiry_ms, "x-expires", expiry),
+    ):
+        assert setting.value == value
+        assert setting.status is (ConfigurationStatus.UNKNOWN if value is None else ConfigurationStatus.KNOWN)
+        assert setting.uncertainties == ((ConfigurationUncertainty.CAPTURED_NULL,) if value is None else ())
+        assert setting.evidence == (ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, key, value),)
+
+    # Mimic a bundle saved before these keys were retained.
+    bundle["queues"][0]["arguments"] = {"x-queue-type": "quorum"}
+    legacy_path = tmp_path / "legacy.json"
+    legacy_path.write_text(json.dumps(bundle), encoding="utf-8")
+    legacy = AuditCapture.load(legacy_path)
+    (legacy_row,) = legacy.to_auditor().queue_limits()
+    for setting in (legacy_row.configuration.message_ttl_ms, legacy_row.configuration.queue_expiry_ms):
+        assert setting.status is ConfigurationStatus.UNKNOWN
+        assert setting.uncertainties == (ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,)
+        assert setting.evidence == ()
+    comparison = compare_captures(legacy, saved, cluster_id="test-cluster").effective_queue_settings
+    assert comparison.changed == ()
+    assert {item.setting for item in comparison.unavailable} >= {"message_ttl_ms", "queue_expiry_ms"}
 
 
 def test_collect_multiple_pages_and_replay_existing_audit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

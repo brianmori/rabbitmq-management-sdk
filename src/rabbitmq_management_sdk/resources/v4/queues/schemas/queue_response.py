@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field
+from pydantic import Field, StrictInt
 
 from rabbitmq_management_sdk.resources.base import RabbitMQResponse
 from rabbitmq_management_sdk.resources.v4.common import DelayedRetryType, _CapturedMaxLengthBytes
@@ -31,6 +31,8 @@ class QuorumQueueResponse(RabbitMQResponse):
     """Arguments echoed back by the server for a quorum queue."""
 
     queue_type: Literal["quorum"] = Field(alias="x-queue-type")
+    message_ttl: StrictInt | None = Field(None, alias="x-message-ttl")
+    expires: StrictInt | None = Field(None, alias="x-expires")
     delivery_limit: int | None = Field(None, alias="x-delivery-limit")
     dead_letter_exchange: str | None = Field(None, alias="x-dead-letter-exchange")
     dead_letter_routing_key: str | None = Field(None, alias="x-dead-letter-routing-key")
