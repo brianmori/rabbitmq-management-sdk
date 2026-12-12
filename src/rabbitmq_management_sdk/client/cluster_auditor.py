@@ -458,11 +458,12 @@ class ClusterAuditor:
         before_vhosts: Collection[str] | None = None,
         after_vhosts: Collection[str] | None = None,
         routing_contracts: Sequence[RoutingContract] = (),
+        policy_contracts: Sequence[PolicyContract] = (),
     ) -> CaptureComparison:
         """Compare this baseline with another same-cluster capture.
 
         See :func:`rabbitmq_management_sdk.compare_captures` for the identity
-        mapping, capture scope, and routing contract inputs.
+        mapping, capture scope, and contract inputs.
         """
         from rabbitmq_management_sdk.client.capture_comparison import compare_captures  # noqa: PLC0415
 
@@ -473,6 +474,7 @@ class ClusterAuditor:
             before_vhosts=before_vhosts,
             after_vhosts=after_vhosts,
             routing_contracts=routing_contracts,
+            policy_contracts=policy_contracts,
         )
 
     def unreachable_internal_exchanges(self) -> tuple[ExchangeNode, ...]:

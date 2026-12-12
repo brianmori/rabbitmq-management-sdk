@@ -11,11 +11,12 @@ from rabbitmq_management_sdk.topology.routing_contracts import RoutingVerdict
 
 if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.models import ConfigurationValue, PolicySelection, TopologyEdge
+    from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
 
 
 class ComparisonGap(StrEnum):
-    """Evidence that limits a category or routing outcome on one side."""
+    """Evidence that limits a category or contract outcome on one side."""
 
     OUTSIDE_SHARED_SCOPE = "outside_shared_scope"
     DEFINITIONS_NOT_CAPTURED = "definitions_not_captured"
@@ -156,11 +157,38 @@ class RoutingContractComparison:
 
 
 @dataclass(frozen=True, slots=True)
+class PolicyContractOutcome:
+    """One side's policy contract result or the gaps that prevented evaluation."""
+
+    result: PolicyContractResult | None = None
+    gaps: tuple[ComparisonGap, ...] = ()
+
+    @property
+    def verdict(self) -> RoutingVerdict:
+        """Return the evaluated verdict or undetermined when the side is unavailable."""
+        return self.result.verdict if self.result is not None else RoutingVerdict.UNDETERMINED
+
+
+@dataclass(frozen=True, slots=True)
+class PolicyContractComparison:
+    """Before and after outcomes for one queue policy contract."""
+
+    contract: PolicyContract
+    before: PolicyContractOutcome
+    after: PolicyContractOutcome
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether either capture leaves the contract verdict undetermined."""
+        return RoutingVerdict.UNDETERMINED in (self.before.verdict, self.after.verdict)
+
+
+@dataclass(frozen=True, slots=True)
 class CaptureComparison:
-    """Same-cluster declaration, binding, policy, queue setting, and routing changes.
+    """Same-cluster changes to declarations, bindings, settings, and contract outcomes.
 
     Scope tuples name caller-declared vhost projections. A None scope denotes
-    an input expected to cover the cluster. Routing contracts are in caller
+    an input expected to cover the cluster. Contract comparisons are in caller
     order. Other rows use canonical identity, field, or edge order.
     """
 
@@ -177,3 +205,4 @@ class CaptureComparison:
     policy_selections: PolicySelectionComparison
     routing_contracts: tuple[RoutingContractComparison, ...] = ()
     effective_queue_settings: QueueSettingsComparison = field(default_factory=QueueSettingsComparison)
+    policy_contracts: tuple[PolicyContractComparison, ...] = ()

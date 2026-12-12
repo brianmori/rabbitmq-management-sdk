@@ -10,7 +10,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   possible message loops, and missing routes.
 - [Compare before and after captures](capture-comparison.md), including changes
   to declarations, bindings, observed policy selections, effective queue
-  settings, and routing contracts.
+  settings, and routing and policy contract outcomes.
 - [Trace configured paths](topology-tracing.md) upstream or downstream from a
   queue, exchange, or shovel.
 - [Check exchange routing and publication contracts](exchange-routing-coverage.md)

@@ -467,3 +467,7 @@ the condition undetermined. Each condition exposes its `PolicySelection` or
 Use `auditor.audit(policy_contracts=contracts).policy_contracts` for the same
 results in the aggregate audit. Batches retain caller order and can be evaluated
 after file replay or trusted `from_topology()` transfer.
+
+Pass the same batch as `policy_contracts` when comparing captures to inspect
+each contract's before and after verdicts along with each condition's evidence.
+[Offline comparison example](capture-comparison.md#compare-policy-contract-outcomes)

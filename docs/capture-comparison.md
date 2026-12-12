@@ -52,6 +52,94 @@ validated in-memory responses. `before_auditor.compare(after_auditor, ...)`
 is the same operation with the auditor as the baseline. Auditors and bundles
 can be mixed. The comparison reads the evidence already held by the inputs.
 
+## Compare policy contract outcomes
+
+A queue can keep selecting the same policy when a deployment increases its
+effective byte limit. Supply a policy contract to check both captures against
+the same ceiling. This offline example uses in-memory definitions and queue
+observations with the SDK installed.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor, QueueResponse
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+from rabbitmq_management_sdk.topology import (
+    ConfigurationValue,
+    NodeId,
+    NodeKind,
+    PolicyCondition,
+    PolicyContract,
+    PolicyId,
+    PolicyKind,
+)
+
+vhost = "orders"
+queue = {
+    "name": "worker",
+    "vhost": vhost,
+    "durable": True,
+    "auto_delete": False,
+    "arguments": {"x-queue-type": "classic"},
+}
+observation = QueueResponse.model_validate({
+    **queue,
+    "type": "classic",
+    "state": "running",
+    "node": "rabbit@captured",
+    "policy": "budget",
+    "operator_policy": None,
+})
+
+
+def capture(byte_cap: int) -> ClusterAuditor:
+    definitions = ClusterDefinitionsResponse.model_validate({
+        "rabbitmq_version": "4.3.8",
+        "global_parameters": [{"name": "internal_cluster_id", "value": "orders-broker"}],
+        "vhosts": [{"name": vhost}],
+        "queues": [queue],
+        "policies": [{
+            "name": "budget",
+            "vhost": vhost,
+            "pattern": "^worker$",
+            "apply-to": "queues",
+            "priority": 10,
+            "definition": {"max-length-bytes": byte_cap},
+        }],
+        "parameters": [],
+    })
+    return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+
+contract = PolicyContract(
+    "Worker selects budget and fits within 4 KiB",
+    NodeId(vhost, "worker", NodeKind.QUEUE),
+    (
+        PolicyCondition.selects_policy(PolicyId(vhost, "budget", PolicyKind.REGULAR)),
+        PolicyCondition.byte_limit_at_most(4_096),
+    ),
+)
+(outcome,) = capture(2_048).compare(capture(8_192), policy_contracts=[contract]).policy_contracts
+print(outcome.before.verdict, "->", outcome.after.verdict)
+assert outcome.before.result is not None and outcome.after.result is not None
+before_limit = outcome.before.result.conditions[1].evidence
+after_limit = outcome.after.result.conditions[1].evidence
+assert isinstance(before_limit, ConfigurationValue) and isinstance(after_limit, ConfigurationValue)
+print(before_limit.value, "->", after_limit.value)
+```
+
+```text
+satisfied -> violated
+2048 -> 8192
+```
+
+Each `PolicyContractComparison` holds the contract and two immutable
+`PolicyContractOutcome` values. Inspect `outcome.before.result.conditions` or
+`outcome.after.result.conditions` for the evaluated predicates and retained
+selection or configuration evidence. Each side applies the ordinary policy
+contract rules, including distinct unknown, unset, and inapplicable values.
+An observation-only queue can satisfy a selection condition. A topology-only
+auditor can supply the evidence retained on its graph after trusted transfer.
+[Policy contract rules](policy-inventory.md#check-caller-defined-policy-contracts)
+
 ## Review effective changes after a policy edit
 
 A queue can keep selecting `retention` while its effective message TTL drops
@@ -146,6 +234,7 @@ and removals remain in the `queues` declaration comparison.
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
 | `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, with before-and-after values and resolution evidence. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |
+| `policy_contracts` | Before and after verdicts in caller order, with each condition's policy selection or effective setting evidence. An outcome outside that side's vhost projection has no `result` and reports `undetermined` with an `outside_shared_scope` gap. |
 
 Identity uses the broker's `internal_cluster_id`. A captured name, label, or
 host does not establish identity. `AuditCapture` checks the manifest against
@@ -157,15 +246,16 @@ If either input lacks an ID, pass
 cluster. Use the captured ID as the mapping when one side already has it.
 Conflicting captured IDs raise `TopologyAnalysisError`, even with a mapping.
 Contract resource IDs with an omitted cluster ID use the comparison's
-cluster ID. The comparison also uses that ID for reported declarations,
-bindings, policy selections, and routing destinations.
+cluster ID, including the queue and expected policy or exchange in a policy
+contract. Reported declarations, bindings, policy selections, and routing
+destinations also use that identity.
 
 Pass `before_vhosts` and `after_vhosts` for manually assembled projections
 of cluster-wide responses. The comparison reports identity changes inside
 their intersection. If the scopes differ, affected categories are
-indeterminate outside that intersection. A contract can still be evaluated
-on a side that covers its origin vhost. A vhost-specific Management API
-definitions export has a different schema.
+indeterminate outside that intersection. Each side can evaluate a contract
+when its scope covers the routing origin or policy contract queue. A
+vhost-specific Management API definitions export has a different schema.
 
 Read a category's `indeterminate` flag alongside its changes. If either
 definitions section is omitted, an empty change list says nothing about

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import pickle
 from dataclasses import FrozenInstanceError
 from typing import TYPE_CHECKING
+from unittest.mock import patch
 
 import pytest
 from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _policy, _queue, _response, _vhost
@@ -12,15 +14,21 @@ from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError, compa
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
     BindingComparison,
+    CaptureComparison,
     ComparisonEvidence,
     ComparisonGap,
     ConfigurationEvidence,
     ConfigurationSource,
     ConfigurationStatus,
     ConfigurationUncertainty,
+    ConfigurationValue,
     NodeId,
     NodeKind,
+    PolicyCondition,
+    PolicyContract,
+    PolicyId,
     PolicyKind,
+    PolicySelection,
     PolicySelectionStatus,
     RoutingCondition,
     RoutingContract,
@@ -64,6 +72,155 @@ def _contract(cluster_id: str | None = None) -> RoutingContract:
 
 def _worker_observation(**fields: object) -> QueueResponse:
     return _observed_queue("worker", _VHOST, type="classic", arguments={"x-queue-type": "classic"}, **fields)
+
+
+def _policy_snapshot(
+    cap: int, *, name: str = "budget", dlx: str | None = None, cluster_id: str | None = _CLUSTER
+) -> ClusterAuditor:
+    arguments = {"x-dead-letter-exchange": dlx} if dlx is not None else {}
+    policy = _policy(name, "^worker$", "queues", 10, vhost=_VHOST, definition={"max-length-bytes": cap})
+    return ClusterAuditor(
+        _capture(
+            cluster_id,
+            rabbitmq_version="4.3.8",
+            queues=[_queue("worker", _VHOST, **arguments)],
+            bindings=[_binding("events", "worker", vhost=_VHOST)],
+            policies=[policy],
+        ),
+        queues=[_worker_observation(policy=name, operator_policy=None)],
+        exchanges=[],
+    )
+
+
+def test_policy_comparison_reports_byte_cap_regression_with_the_same_selection() -> None:
+    before, after = _policy_snapshot(2_048), _policy_snapshot(8_192)
+    worker = NodeId(_VHOST, "worker", NodeKind.QUEUE, _CLUSTER)
+    budget = PolicyId(_VHOST, "budget", PolicyKind.REGULAR, _CLUSTER)
+    select, ceiling = PolicyCondition.selects_policy(budget), PolicyCondition.byte_limit_at_most(4_096)
+    contracts = (
+        PolicyContract("2. Require the same policy and a byte ceiling", worker, (select, ceiling)),
+        PolicyContract("1. Require the same policy", worker, (select,)),
+    )
+    routing = (_contract(),)
+    report = compare_captures(before, after, policy_contracts=contracts, routing_contracts=routing)
+    changed, steady = report.policy_contracts
+
+    assert tuple(row.contract for row in report.policy_contracts) == contracts
+    assert report.policy_selections.changed == ()
+    assert report.routing_contracts == before.compare(after, routing_contracts=routing).routing_contracts
+    assert (changed.before.verdict, changed.after.verdict) == (RoutingVerdict.SATISFIED, RoutingVerdict.VIOLATED)
+    assert not changed.indeterminate
+    assert steady.before == steady.after
+    for outcome, cap in ((changed.before, 2_048), (changed.after, 8_192)):
+        assert outcome.result is not None
+        assert outcome.gaps == ()
+        selected, size = outcome.result.conditions
+        assert selected.evidence == PolicySelection(
+            worker, PolicyKind.REGULAR, PolicySelectionStatus.SELECTED, "budget"
+        )
+        assert isinstance(size.evidence, ConfigurationValue)
+        assert size.evidence.value == cap
+        assert size.evidence.evidence == (
+            ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "max-length-bytes", cap, "budget"),
+        )
+    assert changed.before.result == before.evaluate_policy_contracts(contracts)[0]
+    assert changed.after.result == after.evaluate_policy_contracts(contracts)[0]
+    with pytest.raises(FrozenInstanceError):
+        changed.after.gaps = (ComparisonGap.OUTSIDE_SHARED_SCOPE,)  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("contract_cluster", [None, "", _CLUSTER])
+def test_policy_comparison_rebases_expected_targets_and_transferred_evidence(contract_cluster: str | None) -> None:
+    before = _policy_snapshot(2_048, dlx="parking", cluster_id=None)
+    after = _policy_snapshot(2_048, name="replacement", dlx="archive")
+    worker = NodeId(_VHOST, "worker", NodeKind.QUEUE, contract_cluster)
+    budget = PolicyId(_VHOST, "budget", PolicyKind.REGULAR, contract_cluster)
+    parking = NodeId(_VHOST, "parking", NodeKind.EXCHANGE, contract_cluster)
+    contract = PolicyContract(
+        "Keep the selected policy and parking exchange",
+        worker,
+        (PolicyCondition.selects_policy(budget), PolicyCondition.dead_letter_exchange_is(parking)),
+    )
+    with pytest.raises(TopologyAnalysisError, match="cluster_id mapping is required"):
+        before.compare(after, policy_contracts=[contract])
+
+    (change,) = before.compare(after, cluster_id=_CLUSTER, policy_contracts=[contract]).policy_contracts
+    assert change.contract.queue == NodeId(_VHOST, "worker", NodeKind.QUEUE, _CLUSTER)
+    assert tuple(condition.expected for condition in change.contract.conditions) == (
+        PolicyId(_VHOST, "budget", PolicyKind.REGULAR, _CLUSTER),
+        NodeId(_VHOST, "parking", NodeKind.EXCHANGE, _CLUSTER),
+    )
+    for outcome, verdict, policy_name, exchange in (
+        (change.before, RoutingVerdict.SATISFIED, "budget", "parking"),
+        (change.after, RoutingVerdict.VIOLATED, "replacement", "archive"),
+    ):
+        assert outcome.result is not None
+        assert outcome.gaps == ()
+        assert outcome.result.contract == change.contract
+        selection, dlx = outcome.result.conditions
+        assert selection.verdict is dlx.verdict is verdict
+        assert selection.evidence == PolicySelection(
+            change.contract.queue, PolicyKind.REGULAR, PolicySelectionStatus.SELECTED, policy_name
+        )
+        assert isinstance(dlx.evidence, ConfigurationValue)
+        assert dlx.evidence.value == exchange
+
+    left, right = (
+        ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology))) for auditor in (before, after)
+    )
+    assert left.compare(right, cluster_id=_CLUSTER, policy_contracts=[contract]).policy_contracts == (change,)
+
+
+def test_policy_comparison_marks_only_the_side_outside_its_vhost_projection() -> None:
+    before = _policy_snapshot(2_048)
+    after = ClusterAuditor(_capture(vhosts=[_vhost("other")], queues=[], exchanges=[], bindings=[]))
+    worker = NodeId(_VHOST, "worker", NodeKind.QUEUE)
+    contract = PolicyContract("Require a byte ceiling", worker, (PolicyCondition.byte_limit_at_most(4_096),))
+    (change,) = before.compare(after, after_vhosts={"other"}, policy_contracts=[contract]).policy_contracts
+    assert change.before.verdict is RoutingVerdict.SATISFIED
+    assert change.before.gaps == ()
+    assert change.after.verdict is RoutingVerdict.UNDETERMINED
+    assert change.after.result is None
+    assert change.after.gaps == (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
+    assert change.indeterminate
+
+    (in_scope,) = before.compare(after, policy_contracts=[contract]).policy_contracts
+    assert in_scope.after.result is not None
+    assert in_scope.after.gaps == ()
+    assert in_scope.after.verdict is RoutingVerdict.UNDETERMINED
+
+
+def test_policy_comparison_rejects_a_contract_from_another_cluster() -> None:
+    source = _policy_snapshot(2_048)
+    foreign_queue = NodeId(_VHOST, "worker", NodeKind.QUEUE, "other")
+    contract = PolicyContract("Foreign queue", foreign_queue, (PolicyCondition.byte_limit_at_most(4_096),))
+    with pytest.raises(TopologyAnalysisError, match="Policy contract queues must belong to the compared cluster"):
+        source.compare(source, policy_contracts=[contract])
+    with pytest.raises(TopologyAnalysisError, match="sequence of PolicyContract values"):
+        source.compare(source, policy_contracts="invalid")  # type: ignore[arg-type]
+
+
+def test_empty_policy_batch_preserves_existing_positional_comparison_construction() -> None:
+    auditor = ClusterAuditor(_capture())
+    with patch.object(ClusterAuditor, "evaluate_policy_contracts", side_effect=AssertionError):
+        result = auditor.compare(auditor, routing_contracts=[_contract()])
+        assert result == auditor.compare(auditor, routing_contracts=[_contract()], policy_contracts=[])
+    assert result.policy_contracts == ()
+    assert result == CaptureComparison(
+        result.cluster_id,
+        result.before_vhosts,
+        result.after_vhosts,
+        result.vhosts,
+        result.queues,
+        result.exchanges,
+        result.shovels,
+        result.regular_policies,
+        result.operator_policies,
+        result.bindings,
+        result.policy_selections,
+        result.routing_contracts,
+        result.effective_queue_settings,
+    )
 
 
 def test_identical_and_reordered_exports_have_equal_results() -> None:
@@ -590,8 +747,10 @@ def test_missing_identity_needs_explicit_mapping_and_rebases_contract_results() 
 def test_conflicting_cluster_ids_are_rejected_even_with_mapping(mapping: str | None) -> None:
     before = ClusterAuditor(_capture())
     after = ClusterAuditor(_capture("rabbitmq-cluster-id-other"))
+    worker = NodeId(_VHOST, "worker", NodeKind.QUEUE)
+    contract = PolicyContract("Byte ceiling", worker, (PolicyCondition.byte_limit_at_most(4_096),))
     with pytest.raises(TopologyAnalysisError, match="conflicting cluster IDs"):
-        before.compare(after, cluster_id=mapping)
+        before.compare(after, cluster_id=mapping, policy_contracts=[contract])
 
 
 def test_auditor_comparison_rejects_conflicting_ids_in_one_definitions_export() -> None:

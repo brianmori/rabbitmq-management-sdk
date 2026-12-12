@@ -169,16 +169,20 @@ def _evaluate_condition(
     return PolicyConditionResult(condition, RoutingVerdict.SATISFIED if satisfied else RoutingVerdict.VIOLATED, actual)
 
 
-def evaluate_policy_contracts(
-    topology: ClusterTopology, contracts: Sequence[PolicyContract]
-) -> tuple[PolicyContractResult, ...]:
-    """Evaluate a batch against retained selections and effective queue settings."""
+def _validate_policy_contracts(contracts: Sequence[PolicyContract]) -> None:
     if (
         not isinstance(contracts, Sequence)
         or isinstance(contracts, (str, bytes))
         or any(not isinstance(contract, PolicyContract) for contract in contracts)
     ):
         raise TopologyAnalysisError("contracts must be a sequence of PolicyContract values")
+
+
+def evaluate_policy_contracts(
+    topology: ClusterTopology, contracts: Sequence[PolicyContract]
+) -> tuple[PolicyContractResult, ...]:
+    """Evaluate a batch against retained selections and effective queue settings."""
+    _validate_policy_contracts(contracts)
     if not contracts:
         return ()
 
