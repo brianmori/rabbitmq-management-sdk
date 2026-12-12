@@ -372,6 +372,12 @@ routing evidence values. `exchange_routing.py` builds per-exchange results;
 result types. `routing_contracts.py` evaluates caller conditions over the
 same engine's evidence. Consumers use the package facade and `ClusterAuditor`.
 
+For a concrete key at a default origin, the router looks up the queue by its
+full identity. For an unknown key, it groups queues by vhost on first use and
+reports conditional destinations and a `routing_key_not_captured` issue when
+that vhost contains queues. The standalone benchmark measures contract and DLX
+coverage for distinct default-exchange keys. [Benchmark](../tests/integration/benchmark_default_exchange.py)
+
 - Result invariants: `tests/unit/test_models.py`.
 - Contextual findings: `tests/unit/test_exchange_routing.py`.
 - Literal topic binding coverage: [analysis](../src/rabbitmq_management_sdk/topology/topic_bindings.py),

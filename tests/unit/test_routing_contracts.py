@@ -637,6 +637,86 @@ def test_open_branch_cannot_supply_a_queue_from_another_vhost_or_cluster() -> No
     assert [item.verdict for item in result.conditions] == [RoutingVerdict.SATISFIED] + [RoutingVerdict.VIOLATED] * 3
 
 
+def test_default_exchange_contracts_preserve_key_context_and_vhost_scope() -> None:
+    auditor = ClusterAuditor(
+        _response(
+            global_parameters=[{"name": "internal_cluster_id", "value": "broker"}],
+            vhosts=[_vhost(vhost) for vhost in ("v", "other", "empty")],
+            exchanges=[
+                _exchange("", "v"),
+                _exchange("", "empty"),
+                _exchange("other-only", "v"),
+                _exchange("entry", "v", **{"alternate-exchange": ""}),
+            ],
+            queues=[
+                *(_queue(name, "v") for name in ("z", "shared", "")),
+                _queue("shared", "other"),
+                _queue("other-only", "other"),
+            ],
+        )
+    )
+    origin = NodeId("v", "", NodeKind.EXCHANGE, "broker")
+    shared = NodeId("v", "shared", NodeKind.QUEUE, "broker")
+    empty_name = replace(shared, name="")
+    exactly_none = (RoutingCondition.exactly(set()),)
+    present, empty_key, missing, unknown, empty_vhost, nested = auditor.evaluate_routing_contracts(
+        [
+            RoutingContract("present", origin, "shared", (RoutingCondition.exactly({shared}),)),
+            RoutingContract("empty key", origin, "", (RoutingCondition.exactly({empty_name}),)),
+            RoutingContract("missing queue", origin, "other-only", exactly_none),
+            RoutingContract("unknown key", origin, None, exactly_none),
+            RoutingContract("empty vhost", replace(origin, vhost="empty"), None, exactly_none),
+            RoutingContract("nested default", replace(origin, name="entry"), "shared", exactly_none),
+        ]
+    )
+    for result, destinations in [(present, (shared,)), (empty_key, (empty_name,)), (missing, ()), (empty_vhost, ())]:
+        assert result.verdict is RoutingVerdict.SATISFIED
+        assert result.established_destinations == destinations
+        assert not result.conditional_destinations
+        assert not result.issues
+        assert not result.open_branch
+
+    assert unknown.verdict is RoutingVerdict.UNDETERMINED
+    assert unknown.established_destinations == ()
+    assert unknown.conditional_destinations == (empty_name, shared, replace(shared, name="z"))
+    assert unknown.issues == (RoutingIssue(origin, RoutingUncertainty.ROUTING_KEY_NOT_CAPTURED),)
+    assert not unknown.open_branch
+
+    assert nested.verdict is RoutingVerdict.UNDETERMINED
+    assert nested.established_destinations == nested.conditional_destinations == ()
+    assert nested.issues == (RoutingIssue(origin, RoutingUncertainty.UNSUPPORTED_ROUTING_SEMANTICS),)
+    assert nested.open_branch
+
+
+def test_concrete_default_exchange_trace_only_inspects_the_target_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+    auditor = ClusterAuditor(
+        _response(
+            vhosts=[_vhost("v")],
+            exchanges=[_exchange("", "v")],
+            queues=[_queue("", "v"), *(_queue(str(index), "v") for index in range(64))],
+        )
+    )
+    router = _ExchangeRouter(auditor.topology)
+    origin = NodeId("v", "", NodeKind.EXCHANGE)
+    inspected_names: list[str] = []
+    read_attribute = NodeId.__getattribute__
+
+    def inspect(node: NodeId, attribute: str) -> object:
+        if attribute in ("name", "vhost") and read_attribute(node, "kind") == NodeKind.QUEUE:
+            inspected_names.append(read_attribute(node, "name"))
+        return read_attribute(node, attribute)
+
+    for key, exists in [("23", True), ("", True), ("missing", False)]:
+        inspected_names.clear()
+        with monkeypatch.context() as scoped:
+            scoped.setattr(NodeId, "__getattribute__", inspect)
+            evidence = router.trace(origin, key)
+        assert set(inspected_names) <= {key}
+        assert len(inspected_names) <= 16
+        assert evidence.destinations == ({NodeId("v", key, NodeKind.QUEUE)} if exists else set())
+        assert not evidence.issues
+
+
 def test_batch_shares_traces_and_aggregate_evaluation_is_optional(monkeypatch: pytest.MonkeyPatch) -> None:
     auditor = _billing_auditor()
     contract = _contract(RoutingCondition.reaches_all({_BILLING}))
