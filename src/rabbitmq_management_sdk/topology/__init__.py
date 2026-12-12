@@ -30,6 +30,9 @@ from rabbitmq_management_sdk.topology.comparison import (
     QueueSettingsComparison,
     RoutingContractComparison,
     RoutingContractOutcome,
+    VhostCapacity,
+    VhostCapacityChange,
+    VhostCapacityComparison,
 )
 from rabbitmq_management_sdk.topology.cycles import (
     Cycle,
@@ -283,6 +286,9 @@ __all__ = [
     "TopologyNode",
     "TopologyTrace",
     "TraceDirection",
+    "VhostCapacity",
+    "VhostCapacityChange",
+    "VhostCapacityComparison",
     "VhostLimit",
     "VhostLimitStatus",
     "VhostPermission",

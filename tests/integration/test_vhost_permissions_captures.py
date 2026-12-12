@@ -6,6 +6,7 @@ import pytest
 
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import (
+    ComparisonGap,
     PrincipalPermissions,
     VhostLimit,
     VhostLimitStatus,
@@ -62,6 +63,21 @@ def test_vhost_permissions_and_empty_limit_mirror_from_rabbitmq_43_capture() -> 
     assert auditor.principal_lookup("operator") == PrincipalPermissions(
         "operator", permissions=(("/control", VhostPermission("operator", ".*", ".*", ".*")),), topic_permissions=()
     )
+
+
+def test_compare_vhost_limits_when_queue_declarations_were_not_projected() -> None:
+    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.8.json")
+
+    report = auditor.compare(auditor, cluster_id="rabbitmq-42-fixture").vhost_capacity
+
+    assert report.evidence.before == report.evidence.after == (ComparisonGap.QUEUES_NOT_CAPTURED,)
+    limited, no_cap, topic = report.vhosts
+    assert (limited.vhost, no_cap.vhost, topic.vhost) == ("/limited", "/no-cap", "/topic")
+    assert limited.before is not None and limited.before == limited.after
+    assert limited.before.max_queues == VhostLimit(VhostLimitStatus.CAPPED, 3)
+    assert limited.before.captured_queue_count is limited.before.queue_limit_minus_captured_count is None
+    assert limited.changed_fields == ()
+    assert limited.indeterminate_fields == ("captured_queue_count",)
 
 
 def test_observer_exposure_preserves_the_empty_exchange_in_the_rabbitmq_42_capture() -> None:

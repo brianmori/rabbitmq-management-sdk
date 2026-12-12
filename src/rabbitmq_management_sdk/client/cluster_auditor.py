@@ -465,7 +465,7 @@ class ClusterAuditor:
         """Compare this baseline with another same-cluster capture.
 
         See :func:`rabbitmq_management_sdk.compare_captures` for the identity
-        mapping, capture scope, grant and tag comparisons, and contract inputs.
+        mapping, capture scope, grant, tag, and capacity comparisons, and contract inputs.
         """
         from rabbitmq_management_sdk.client.capture_comparison import compare_captures  # noqa: PLC0415
 

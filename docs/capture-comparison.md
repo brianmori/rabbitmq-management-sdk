@@ -246,6 +246,78 @@ cluster evidence independently of that intersection. The comparison uses
 the same retained evidence from file-loaded auditors, saved bundles, and
 trusted topology transfer. [Single-capture exposure report](vhost-permissions.md#summarize-captured-permission-exposure).
 
+## Compare vhost limits and captured queue counts
+
+Both captures contain the same 18 queue declarations in `/pay`. The later
+capture lowers `max-queues` from 30 to 20. The configured cap minus captured
+declarations goes from 12 to 2. The `vhosts` and `queues` declaration
+comparisons show no edits.
+
+Run this example with the SDK installed. It builds two synthetic captures in
+memory and runs without a broker.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor, compare_captures
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+
+
+def capture(cap: int) -> ClusterAuditor:
+    definitions = ClusterDefinitionsResponse.model_validate({
+        "global_parameters": [{"name": "internal_cluster_id", "value": "payments-broker"}],
+        "vhosts": [{"name": "/pay"}],
+        "queues": [
+            {
+                "name": f"worker-{index}", "vhost": "/pay", "durable": True,
+                "auto_delete": False, "arguments": {"x-queue-type": "classic"},
+            }
+            for index in range(18)
+        ],
+        "parameters": [{
+            "vhost": "/pay", "component": "vhost-limits", "name": "limits",
+            "value": {"max-queues": cap},
+        }],
+    })
+    return ClusterAuditor(definitions)
+
+
+comparison = compare_captures(capture(30), capture(20))
+(row,) = comparison.vhost_capacity.vhosts
+assert row.before is not None and row.after is not None
+print(row.vhost, row.changed_fields)
+for side, facts in (("before", row.before), ("after", row.after)):
+    print(side, facts.max_queues.value, "-", facts.captured_queue_count, "=", facts.queue_limit_minus_captured_count)
+```
+
+```text
+/pay ('max_queues',)
+before 30 - 18 = 12
+after 20 - 18 = 2
+```
+
+`VhostCapacityComparison.vhosts` contains rows with a confirmed input change,
+missing evidence, or a declared vhost addition or removal, in exact vhost name
+order within the shared scope. Each `VhostCapacityChange` has the resolved
+`cluster_id`, the vhost name, and `before` and `after` facts. `changed_fields`
+lists confirmed changes to `max_queues`, `max_connections`, or
+`captured_queue_count`, even when the computed difference is unchanged.
+`indeterminate_fields` lists inputs unavailable on either side. Confirmed
+changes and gaps can appear in the same row.
+
+Each side retains both `VhostLimit` values from the permissions inventory,
+including their original statuses and integer values. Queue counts come from
+distinct captured declarations across all types, including streams. A captured
+queue section can establish zero for a represented vhost, including one with
+only limit evidence. An omitted `queues` section gives `queues_not_captured`
+in the affected side's `evidence`. Topology-only replay retains limits and
+reports `definitions_not_captured` for count evidence. A side missing from
+both inventories is `None`. Read `declaration_change` for `added` or `removed`
+as established by the existing `vhosts` comparison.
+
+`queue_limit_minus_captured_count` is arithmetic against the captured
+declarations. It is available for `capped` and `blocked` limits with a
+known count and can be negative. Live capacity and connection usage require
+separate evidence. [Limit statuses and precedence](vhost-permissions.md#interpret-the-capture-evidence).
+
 ## Compare policy contract outcomes
 
 A queue can keep selecting the same policy when a deployment increases its
@@ -427,6 +499,7 @@ and removals remain in the `queues` declaration comparison.
 | `bindings` | Added and removed binding edges in canonical edge order. Endpoints, destination kind, routing key, and the complete argument map form the identity. Parallel bindings stay distinct. An argument change removes one binding identity and adds another. |
 | `permissions`, `topic_permissions` | Separate added, removed, changed, and ambiguous grant declarations in the shared vhost scope. Topic identity includes the exchange. Each section has independent presence evidence. |
 | `permission_exposure` | Scoped grant identities, literal field transitions, counts, and conflicts by principal, plus cluster-level management tag evidence. |
+| `vhost_capacity` | Vhost queue and connection limits, distinct captured queue counts, and the signed queue limit minus count. Rows retain independent changes and gaps within the shared scope. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
 | `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, with before-and-after values and resolution evidence. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |

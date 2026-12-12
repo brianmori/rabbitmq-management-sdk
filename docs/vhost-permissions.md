@@ -101,6 +101,8 @@ integer values. [RabbitMQ 4.2 vhost limits](https://www.rabbitmq.com/docs/4.2/vh
 The status concerns the captured per-vhost cap. Other broker limits,
 current usage, and later changes require separate evidence. The
 [`queue_limits()` audit](queue-limits.md) addresses individual queue settings.
+The [vhost capacity comparison](capture-comparison.md#compare-vhost-limits-and-captured-queue-counts)
+shows changes to these caps and the distinct captured queue counts across two captures.
 
 Trusted graph transfer preserves the projected inventory for
 `ClusterAuditor.from_topology()`. A hand-built graph without permission or

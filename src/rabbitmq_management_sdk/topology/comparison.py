@@ -8,7 +8,11 @@ from typing import TYPE_CHECKING, Literal
 
 from rabbitmq_management_sdk.topology.models import NodeId, PolicyId
 from rabbitmq_management_sdk.topology.routing_contracts import RoutingVerdict
-from rabbitmq_management_sdk.topology.vhost_permissions import VhostPermission, VhostTopicPermission
+from rabbitmq_management_sdk.topology.vhost_permissions import (
+    VhostLimit,
+    VhostPermission,
+    VhostTopicPermission,
+)
 
 if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.models import ConfigurationValue, PolicySelection, TopologyEdge
@@ -282,6 +286,56 @@ class QueueSettingsComparison:
         return self.evidence.indeterminate or bool(self.unavailable)
 
 
+type _VhostCapacityField = Literal["max_queues", "max_connections", "captured_queue_count"]
+
+
+@dataclass(frozen=True, slots=True)
+class VhostCapacity:
+    """Captured vhost limits and the count of distinct queue declarations."""
+
+    max_queues: VhostLimit
+    max_connections: VhostLimit
+    captured_queue_count: int | None
+
+    @property
+    def queue_limit_minus_captured_count(self) -> int | None:
+        """Subtract captured declarations from a finite queue limit, including zero."""
+        limit, count = self.max_queues.value, self.captured_queue_count
+        if limit is None or limit < 0 or count is None:
+            return None
+        return limit - count
+
+
+@dataclass(frozen=True, slots=True)
+class VhostCapacityChange:
+    """Capacity evidence for one vhost, with independent input changes and gaps.
+
+    A None side means the inventories have no row for this name. Only the
+    vhost declaration comparison can establish an addition or removal.
+    """
+
+    cluster_id: str
+    vhost: str
+    before: VhostCapacity | None
+    after: VhostCapacity | None
+    changed_fields: tuple[_VhostCapacityField, ...] = ()
+    indeterminate_fields: tuple[_VhostCapacityField, ...] = ()
+    declaration_change: Literal["added", "removed"] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class VhostCapacityComparison:
+    """Vhost limit and declaration count changes or gaps in exact vhost name order."""
+
+    vhosts: tuple[VhostCapacityChange, ...] = ()
+    evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether scope or missing inputs leave part of the comparison unresolved."""
+        return self.evidence.indeterminate or any(row.indeterminate_fields for row in self.vhosts)
+
+
 @dataclass(frozen=True, slots=True)
 class RoutingContractOutcome:
     """One side's evaluated result or the gaps that prevented evaluation."""
@@ -338,7 +392,7 @@ class PolicyContractComparison:
 
 @dataclass(frozen=True, slots=True)
 class CaptureComparison:
-    """Same-cluster changes to declarations, bindings, settings, and contract outcomes.
+    """Same-cluster changes to declarations, capacity, settings, and contract outcomes.
 
     Scope tuples name caller-declared vhost projections. A None scope denotes
     an input expected to cover the cluster. Contract comparisons are in caller
@@ -362,3 +416,4 @@ class CaptureComparison:
     permissions: PermissionComparison[VhostPermission] = field(default_factory=PermissionComparison)
     topic_permissions: PermissionComparison[VhostTopicPermission] = field(default_factory=PermissionComparison)
     permission_exposure: PermissionExposureComparison = field(default_factory=PermissionExposureComparison)
+    vhost_capacity: VhostCapacityComparison = field(default_factory=VhostCapacityComparison)
