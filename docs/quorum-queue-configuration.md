@@ -52,6 +52,44 @@ though 4.3.6 validates those queue arguments less strictly than policy values.
 Captured responses do not enforce request positivity or cross-field rules.
 See [configuration resolution](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_quorum_queue.erl#L1859-L1895).
 
+## Declare byte limits, message TTL, and queue expiry
+
+RabbitMQ 4.2 and 4.3 support these quorum queue declaration arguments.
+The request fields accept integers and default to `None`. Validation rejects
+booleans, floats, and strings. The queue manager omits unset fields in both
+serialization modes.
+
+| Python field | Wire key | Request values |
+| --- | --- | --- |
+| `max_length_bytes` | `x-max-length-bytes` | Nonnegative integer bytes |
+| `message_ttl` | `x-message-ttl` | 0 through 315,360,000,000 milliseconds |
+| `expires` | `x-expires` | 1 through 315,360,000,000 milliseconds |
+
+The duration ceiling is ten years. [4.2.9 argument validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_amqqueue.erl#L919-L952)
+and [duration ceiling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit_common/src/rabbit_misc.erl#L1015-L1022).
+[4.3.8 argument validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_amqqueue.erl#L937-L970)
+and [duration ceiling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit_common/src/rabbit_misc.erl#L1064-L1071).
+
+Construct this request with the SDK installed. Pass it to
+`client.queues.create("orders", request)` on either broker version.
+
+```python
+from rabbitmq_management_sdk import QueueRequest, QuorumQueueRequest
+
+request = QueueRequest(
+    arguments=QuorumQueueRequest(
+        max_length_bytes=8192,
+        message_ttl=80_000,
+        expires=600_000,
+    ),
+)
+```
+
+To read back the declaration, use `client.admin.export_definitions()` and
+find the queue by vhost and name. Its `arguments` retain the three wire keys.
+Use the queue limits audit to resolve the effective settings when policies
+also apply. [Queue limits audit](queue-limits.md)
+
 ## Declare a queue
 
 This complete example requires a reachable RabbitMQ 4.3 Management API, a `/`
@@ -163,6 +201,11 @@ AMQP 1.0, and MQTT; the stream protocol is excluded. A queue timeout applies
 to its consumers; a disconnected timeout concerns an unreachable consumer
 node during a partition. See the
 [release notes](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/release-notes/4.3.0.md#consumer-timeouts-are-no-longer-evaluated-for-classic-queues-and-streams).
+
+On 4.2, use `ClassicQueueRequest(consumer_timeout=120_000)` or
+`StreamQueueRequest(consumer_timeout=120_000)` to set the legacy channel
+timeout at declaration. The SDK rejects that argument for those queue types
+on a known 4.3 broker. [Request compatibility](resource-models.md#broker-version-checks-on-writes)
 
 The delivery limit now counts failed deliveries rather than acquisitions.
 `basic.reject`, failed AMQP 1.0 modifications, and consumer crashes increment

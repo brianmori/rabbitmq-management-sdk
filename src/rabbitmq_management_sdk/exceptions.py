@@ -9,13 +9,22 @@ class RabbitMQError(Exception):
 
 
 class UnsupportedBrokerFeatureError(RabbitMQError):
-    """A request setting requires a newer RabbitMQ version."""
+    """An operation or setting is unavailable on this RabbitMQ version."""
 
-    def __init__(self, *, feature: str, broker_version: str, minimum_version: str) -> None:
+    def __init__(
+        self, *, feature: str, broker_version: str, minimum_version: str | None = None, removed_in: str | None = None
+    ) -> None:
         self.feature = feature
         self.broker_version = broker_version
         self.minimum_version = minimum_version
-        super().__init__(f"{feature} requires RabbitMQ {minimum_version} or later. Broker version is {broker_version}.")
+        self.removed_in = removed_in
+        if removed_in is not None:
+            requirement = f"{feature} requires a RabbitMQ version earlier than {removed_in}."
+        elif minimum_version is not None:
+            requirement = f"{feature} requires RabbitMQ {minimum_version} or later."
+        else:
+            requirement = f"{feature} is unavailable."
+        super().__init__(f"{requirement} Broker version is {broker_version}.")
 
 
 class TransportError(RabbitMQError):

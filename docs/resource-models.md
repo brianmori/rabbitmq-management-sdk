@@ -21,6 +21,12 @@ assert body["arguments"]["x-dead-letter-exchange"] == "failures"
 
 The manager may further apply its documented strict/compatibility behavior.
 
+`QuorumQueueRequest` accepts `max_length_bytes`, `message_ttl`, and `expires`.
+Quorum request dictionaries that supply these fields or their `x-` aliases
+now validate and send values that earlier SDK releases ignored. Both
+serialization modes send configured values, including zero where allowed.
+[Quorum declaration example](quorum-queue-configuration.md#declare-byte-limits-message-ttl-and-queue-expiry)
+
 Pass a finite `int` or `float` as the priority for a regular or operator
 policy. For example, `priority=1.5` is sent to RabbitMQ as `1.5` and preserved
 in the response. This also applies to the stream retention helper.
@@ -42,10 +48,18 @@ contains a guarded setting and the broker is older than 4.3.0, the SDK raises
 serialization modes. Unset values and custom policy keys retain their normal
 serialization behavior.
 
+On RabbitMQ 4.2, `ClassicQueueRequest` and `StreamQueueRequest` accept
+`consumer_timeout` or `x-consumer-timeout` for the legacy channel timeout.
+Request dictionaries now send these previously ignored values on 4.2. For
+those two queue types, the SDK raises `UnsupportedBrokerFeatureError` before
+the PUT when this argument targets a known 4.3 or newer broker.
+The error exposes the first version without that behavior as `removed_in`.
+Quorum declarations accept the key on both versions. [4.2 timeout handling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_channel.erl#L2679-L2692) · [4.3 timeout changes](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.0#consumer-timeouts-are-no-longer-evaluated-for-classic-queues-and-streams)
+
 Directly constructed queue, policy, operator-policy, and shovel managers can
 receive a `RabbitMQVersion` through `broker_version`. Without a version, those
-managers send the payload to RabbitMQ for handling. Include the broker version
-when callers need early rejection of known incompatible fields. RabbitMQ still
+managers send the request to RabbitMQ for handling. Include the broker version
+when callers need early rejection of known incompatible features. RabbitMQ still
 checks permission and feature availability. Offline topology audits use the
 broker version recorded in the capture. [Write compatibility tests](../tests/integration/test_versioned_writes.py)
 
@@ -129,6 +143,16 @@ queue expiry. Both fields accept integer durations or explicit nulls and
 reject booleans. A wire dump with `by_alias=True` and `exclude_unset=True`
 preserves explicit nulls and omits absent keys.
 
+`QueueResponse` exposes RabbitMQ 4.3 quorum runtime statistics when captured.
+`messages_by_priority` maps integer priorities to ready-message counts.
+`messages_active_priorities` counts occupied priority levels, and
+`messages_delayed` counts messages awaiting delayed retry. The optional
+`next_delayed_at` and `last_delayed_at` timestamps are Unix milliseconds.
+`delayed_retry` preserves the broker's display string. Older responses and
+requests that disable stats can omit these fields. Absent values read as
+`None`, and captured zero counts and empty maps are preserved.
+[RabbitMQ 4.3.8 queue metrics](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_quorum_queue.erl#L661-L708)
+
 Unknown resource metadata is normally ignored for forward compatibility.
 Extensible dictionaries have their own preservation rules instead of applying
 `extra="allow"` to every response.
@@ -150,6 +174,15 @@ after filtering. An empty listing can return page 1 with `page_count=0`.
 Use `list_page()` or `list_page_by_vhost()` for an individual `Page` and its
 metadata. Sequential reads can miss replacements that leave counts unchanged,
 so they cannot prove an atomic snapshot.
+
+## List queues by declaring user
+
+On RabbitMQ 4.3, call `client.queues.list_by_user("orders-service")` with the
+raw username. The method fetches every matching page across virtual hosts and
+supports the same `name`, `use_regex`, `page_size`, and `disable_stats` options
+as `list_all()`. RabbitMQ filters by the user who originally declared each
+queue. A known older broker raises `UnsupportedBrokerFeatureError` before
+the request. [RabbitMQ HTTP API](https://www.rabbitmq.com/docs/http-api-reference#get-apiusersuserqueues)
 
 ## Diagnostic text and wire dumps
 

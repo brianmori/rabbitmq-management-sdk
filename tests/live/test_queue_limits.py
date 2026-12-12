@@ -13,7 +13,14 @@ from urllib.parse import quote
 import pytest
 from tests.shared.live_broker import wait_for
 
-from rabbitmq_management_sdk import AuditCapture, ClusterAuditor, compare_captures
+from rabbitmq_management_sdk import (
+    AuditCapture,
+    ClusterAuditor,
+    QueueRequest,
+    QuorumQueueRequest,
+    RabbitMQClient,
+    compare_captures,
+)
 from rabbitmq_management_sdk.topology import (
     ConfigurationStatus,
     NodeId,
@@ -26,11 +33,29 @@ from rabbitmq_management_sdk.topology import (
 )
 
 if TYPE_CHECKING:
+    from tests.conftest import RabbitSettings
     from tests.shared.live_broker import ManagementAPI
 
-    from rabbitmq_management_sdk import RabbitMQClient
-
 pytestmark = pytest.mark.live
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+def test_typed_quorum_limits_round_trip_through_definitions(
+    rabbit_config: RabbitSettings, live_vhost: str, strict: bool
+) -> None:
+    with RabbitMQClient(rabbit_config.client_config(virtual_host=live_vhost, strict=strict)) as client:
+        client.queues.create(
+            "typed-limits",
+            QueueRequest(arguments=QuorumQueueRequest(max_length_bytes=8192, message_ttl=80_000, expires=600_000)),
+        )
+        exported = client.admin.export_definitions()
+
+    (queue,) = (row for row in exported.queues if (row.vhost, row.name) == (live_vhost, "typed-limits"))
+    arguments = queue.arguments.root
+    assert arguments["x-queue-type"] == "quorum"
+    assert arguments["x-max-length-bytes"] == 8192
+    assert arguments["x-message-ttl"] == 80_000
+    assert arguments.get("x-expires") == 600_000
 
 
 def test_captured_effective_limits_and_retention(

@@ -25,6 +25,7 @@ class ClassicQueueResponse(RabbitMQResponse):
     dead_letter_routing_key: str | None = Field(None, alias="x-dead-letter-routing-key")
     single_active_consumer: bool | None = Field(None, alias="x-single-active-consumer")
     expires: int | None = Field(None, alias="x-expires")
+    consumer_timeout: int | None = Field(None, alias="x-consumer-timeout")
 
 
 class QuorumQueueResponse(RabbitMQResponse):
@@ -57,6 +58,7 @@ class StreamQueueResponse(RabbitMQResponse):
     max_age: str | None = Field(None, alias="x-max-age")
     stream_max_segment_size: int | None = Field(None, alias="x-stream-max-segment-size-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-initial-cluster-size")
+    consumer_timeout: int | None = Field(None, alias="x-consumer-timeout")
 
 
 type QueueResponseArguments = Annotated[
@@ -149,3 +151,11 @@ class QueueResponse(RabbitMQResponse):
     messages_ready: int | None = None
     messages_unacknowledged: int | None = None
     message_stats: MessageStats | None = None
+
+    # Quorum runtime statistics exposed by RabbitMQ 4.3.
+    messages_by_priority: dict[int, int] | None = None
+    messages_active_priorities: int | None = None
+    messages_delayed: int | None = None
+    next_delayed_at: int | None = None
+    last_delayed_at: int | None = None
+    delayed_retry: str | None = None

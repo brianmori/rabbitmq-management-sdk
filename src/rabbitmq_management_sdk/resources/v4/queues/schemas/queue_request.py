@@ -17,6 +17,9 @@ from rabbitmq_management_sdk.resources.v4.common import (
 # Arguments — per queue type (request side)
 # ---------------------------------------------------------------------------
 
+# RabbitMQ applies this ten-year ceiling to declaration TTL and expiry.
+_MAX_QUEUE_EXPIRY_MS = 315_360_000_000
+
 
 class QuorumQueueOverflow(StrEnum):
     """Overflow behaviours supported by quorum queue declarations."""
@@ -38,6 +41,7 @@ class ClassicQueueRequest(RabbitMQRequest):
         dead_letter_routing_key: Routing key for the dead letter exchange.
         single_active_consumer: If True, only one consumer receives messages.
         expires: TTL (ms) for the queue itself when unused.
+        consumer_timeout: Legacy channel acknowledgement timeout in milliseconds (4.2).
     """
 
     queue_type: Literal["classic"] = Field("classic", alias="x-queue-type", frozen=True)
@@ -49,6 +53,7 @@ class ClassicQueueRequest(RabbitMQRequest):
     dead_letter_routing_key: str | None = Field(None, alias="x-dead-letter-routing-key")
     single_active_consumer: bool | None = Field(None, alias="x-single-active-consumer")
     expires: int | None = Field(None, alias="x-expires")
+    consumer_timeout: int | None = Field(None, alias="x-consumer-timeout", ge=0, strict=True)
 
 
 class QuorumQueueRequest(RabbitMQRequest):
@@ -63,11 +68,14 @@ class QuorumQueueRequest(RabbitMQRequest):
         overflow: Strategy ("drop-head", "reject-publish") when limits hit.
         single_active_consumer: If True, restricts consumption to one node at a time.
         max_length: Limit on total message count before overflow logic triggers.
+        max_length_bytes: Limit on total message body bytes.
+        message_ttl: Message expiration in milliseconds.
+        expires: Expiry in milliseconds for the unused queue.
         initial_cluster_size: Number of nodes the queue should be hosted on.
         delayed_retry_type: RabbitMQ 4.3 retry selector; omitted by default.
         delayed_retry_min: Positive retry delay in milliseconds (4.3+).
         delayed_retry_max: Positive retry delay cap in milliseconds (4.3+).
-        consumer_timeout: Nonnegative acknowledgement timeout in milliseconds (4.3+).
+        consumer_timeout: Acknowledgement timeout in milliseconds, channel-level on 4.2 and queue-owned on 4.3.
         consumer_disconnected_timeout: Nonnegative disconnected-node timeout in
             milliseconds (4.3+).
     """
@@ -80,6 +88,9 @@ class QuorumQueueRequest(RabbitMQRequest):
     overflow: QuorumQueueOverflow | None = Field(QuorumQueueOverflow.DROP_HEAD, alias="x-overflow")
     single_active_consumer: bool | None = Field(None, alias="x-single-active-consumer")
     max_length: int | None = Field(None, alias="x-max-length")
+    max_length_bytes: int | None = Field(None, alias="x-max-length-bytes", ge=0, strict=True)
+    message_ttl: int | None = Field(None, alias="x-message-ttl", ge=0, le=_MAX_QUEUE_EXPIRY_MS, strict=True)
+    expires: int | None = Field(None, alias="x-expires", gt=0, le=_MAX_QUEUE_EXPIRY_MS, strict=True)
     initial_cluster_size: int | None = Field(None, alias="x-quorum-initial-group-size")
     delayed_retry_type: DelayedRetryType | None = Field(None, alias="x-delayed-retry-type")
     delayed_retry_min: int | None = Field(None, alias="x-delayed-retry-min", gt=0, strict=True)
@@ -122,6 +133,7 @@ class StreamQueueRequest(RabbitMQRequest):
             Older data is truncated.
         stream_max_segment_size: Size in bytes for individual segment files on disk.
         initial_cluster_size: Number of cluster nodes used for replication (must be odd).
+        consumer_timeout: Legacy channel acknowledgement timeout in milliseconds (4.2).
     """
 
     queue_type: Literal["stream"] = Field("stream", alias="x-queue-type", frozen=True)
@@ -129,6 +141,7 @@ class StreamQueueRequest(RabbitMQRequest):
     max_age: StreamMaxAge | None = Field(None, alias="x-max-age")
     stream_max_segment_size: int | None = Field(None, alias="x-stream-max-segment-size-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-initial-cluster-size")
+    consumer_timeout: int | None = Field(None, alias="x-consumer-timeout", ge=0, strict=True)
 
 
 type QueueRequestArguments = Annotated[
@@ -167,7 +180,7 @@ class QueueRequest(RabbitMQRequest):
     Example — quorum queue::
 
         QueueRequest(
-            arguments=QuorumQueueRequest(delivery_limit=5),
+            arguments=QuorumQueueRequest(delivery_limit=5, max_length_bytes=8192, message_ttl=80_000, expires=600_000),
         )
     """
 

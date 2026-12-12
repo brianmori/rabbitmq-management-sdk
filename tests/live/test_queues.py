@@ -16,6 +16,7 @@ from rabbitmq_management_sdk import (
     QueueDeleteOptions,
     RabbitMQClient,
     ShovelRequest,
+    UnsupportedBrokerFeatureError,
     VhostRequest,
 )
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_request import (
@@ -32,6 +33,8 @@ if TYPE_CHECKING:
 
     from tests.conftest import RabbitSettings
     from tests.shared.live_broker import ManagementAPI
+
+    from rabbitmq_management_sdk import QueueResponse
 
 
 @pytest.mark.live
@@ -71,6 +74,102 @@ def test_quorum_consumer_timeout_round_trips_on_both_broker_versions(live_client
     arguments = live_client.queues.get("with-timeout").arguments
     assert isinstance(arguments, QuorumQueueResponse)
     assert arguments.consumer_timeout == timeout
+
+
+@pytest.mark.live
+@pytest.mark.parametrize(
+    "arguments",
+    [ClassicQueueRequest(consumer_timeout=120_000), StreamQueueRequest(consumer_timeout=120_000)],
+    ids=["classic", "stream"],
+)
+def test_legacy_queue_timeout_is_applied_only_on_42(
+    live_client: RabbitMQClient, arguments: ClassicQueueRequest | StreamQueueRequest
+) -> None:
+    request = QueueRequest(arguments=arguments)
+    if live_client.version.minor >= 3:
+        with pytest.raises(UnsupportedBrokerFeatureError, match="x-consumer-timeout") as raised:
+            live_client.queues.create("legacy-timeout", request)
+        assert raised.value.removed_in == "4.3.0"
+        return
+
+    live_client.queues.create("legacy-timeout", request)
+    observed = live_client.queues.get("legacy-timeout").arguments
+    assert observed.queue_type == arguments.queue_type
+    assert observed.consumer_timeout == 120_000
+
+
+@pytest.mark.live
+def test_user_queue_listing_spans_vhosts(
+    live_client: RabbitMQClient,
+    live_vhost: str,
+    rabbit_config: RabbitSettings,
+    vhost_factory: Callable[[VhostRequest | None], str],
+) -> None:
+    queues = live_client.queues
+    if live_client.version.minor < 3:
+        with pytest.raises(UnsupportedBrokerFeatureError, match=r"4\.3\.0"):
+            queues.list_by_user(rabbit_config.username)
+        return
+
+    other_vhost = vhost_factory(None)
+    name = "declaring-user-round-trip"
+    request = QueueRequest(arguments=ClassicQueueRequest())
+    queues.create(name, request)
+    with RabbitMQClient(rabbit_config.client_config(virtual_host=other_vhost)) as other:
+        other.queues.create(name, request)
+
+    rows = queues.list_by_user(
+        rabbit_config.username, name=f"^{name}$", use_regex=True, page_size=1, disable_stats=True
+    )
+    assert [(row.vhost, row.name) for row in rows] == [(vhost, name) for vhost in sorted((live_vhost, other_vhost))]
+
+
+@pytest.mark.live
+def test_quorum_runtime_metrics_read_back_on_43(
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI
+) -> None:
+    if live_client.version.minor < 3:
+        pytest.skip("quorum priority and delayed-message metrics require RabbitMQ 4.3")
+
+    name = "runtime-metrics"
+    vhost = quote(live_vhost, safe="")
+    queues = live_client.queues
+    queues.create(
+        name,
+        QueueRequest.model_validate(
+            {"arguments": {"x-queue-type": "quorum", "x-delayed-retry-type": "all", "x-delayed-retry-min": 120_000}}
+        ),
+    )
+    for priority in (5, 31):
+        published = management_api.request(
+            "POST",
+            f"exchanges/{vhost}/amq.default/publish",
+            {
+                "routing_key": name,
+                "properties": {"priority": priority},
+                "payload": "probe",
+                "payload_encoding": "string",
+            },
+        )
+        assert published == {"routed": True}
+    returned = management_api.request(
+        "POST", f"queues/{vhost}/{name}/get", {"count": 1, "ackmode": "reject_requeue_true", "encoding": "auto"}
+    )
+    assert isinstance(returned, list) and len(returned) == 1
+
+    def captured_metrics() -> QueueResponse | None:
+        queue = queues.get(name)
+        return queue if queue.messages_delayed == 1 and queue.messages_by_priority == {5: 1} else None
+
+    result = wait_for(captured_metrics, "quorum runtime metrics")
+    assert result is not None
+    assert result.messages_active_priorities == 1
+    assert result.delayed_retry == "all (min: 120000ms, max: 120000ms)"
+    assert result.next_delayed_at is not None
+    assert result.last_delayed_at == result.next_delayed_at
+    without_stats = queues.get(name, disable_stats=True)
+    assert without_stats.messages_by_priority is None
+    assert without_stats.messages_delayed is None
 
 
 @pytest.mark.live
