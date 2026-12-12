@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - List queues by declaring user on RabbitMQ 4.3 with
   `client.queues.list_by_user()`. The SDK checks the broker version before
   requesting the endpoint.
+- Compare policy contract outcomes across captures with `policy_contracts`.
+  Each side reports its verdict and condition evidence for policy selection,
+  effective byte ceilings, or configured dead-letter exchanges.
 
 ### Fixed
 

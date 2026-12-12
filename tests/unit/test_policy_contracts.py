@@ -180,6 +180,13 @@ def test_policy_contracts_distinguish_unknown_absent_and_inapplicable_values() -
         assert isinstance(row.evidence, ConfigurationValue)
         assert row.evidence.status == status
 
+    evaluated = (unknown, null, transient, absent, stream)
+    transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    comparisons = auditor.compare(transferred, policy_contracts=contracts).policy_contracts
+    for comparison, result in zip(comparisons, evaluated, strict=True):
+        assert comparison.before.result == comparison.after.result == result
+        assert comparison.before.gaps == comparison.after.gaps == ()
+
 
 def test_policy_contract_keeps_opaque_targets_unavailable() -> None:
     auditor = ClusterAuditor(

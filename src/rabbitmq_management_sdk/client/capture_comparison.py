@@ -18,6 +18,8 @@ from rabbitmq_management_sdk.topology.comparison import (
     ComparisonGap,
     DeclarationChange,
     DeclarationComparison,
+    PolicyContractComparison,
+    PolicyContractOutcome,
     PolicySelectionChange,
     PolicySelectionComparison,
     QueueSettingChange,
@@ -36,10 +38,12 @@ from rabbitmq_management_sdk.topology.models import (
     NodeKind,
     PolicyId,
     PolicyKind,
+    PolicySelection,
     PolicySelectionStatus,
 )
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key, node_sort_key
 from rabbitmq_management_sdk.topology.parser import _binding_edge
+from rabbitmq_management_sdk.topology.policy_contracts import _validate_policy_contracts
 from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
 from rabbitmq_management_sdk.topology.queue_limits import _retained_queue_limits
 from rabbitmq_management_sdk.topology.routing_contracts import _validate_contracts, evaluate_routing_contracts
@@ -50,8 +54,9 @@ if TYPE_CHECKING:
     from pydantic import JsonValue
 
     from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
-    from rabbitmq_management_sdk.topology.models import PolicySelection, QueueNode, TopologyEdge
+    from rabbitmq_management_sdk.topology.models import QueueNode, TopologyEdge
     from rabbitmq_management_sdk.topology.ordering import NodeSortKey
+    from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
     from rabbitmq_management_sdk.topology.queue_configuration import _ResolvedSetting
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract
 
@@ -411,6 +416,54 @@ def _routing_outcomes(
     return tuple(outcomes)
 
 
+def _map_policy_contract(contract: PolicyContract, cluster_id: str | None) -> PolicyContract:
+    """Map the queue and its same-cluster condition targets together."""
+    if contract.queue.cluster_id == cluster_id:
+        return contract
+    return replace(
+        contract,
+        queue=replace(contract.queue, cluster_id=cluster_id),
+        conditions=tuple(
+            replace(condition, expected=replace(expected, cluster_id=cluster_id))
+            if isinstance(expected := condition.expected, (NodeId, PolicyId))
+            else condition
+            for condition in contract.conditions
+        ),
+    )
+
+
+def _map_policy_result(result: PolicyContractResult, contract: PolicyContract) -> PolicyContractResult:
+    """Report the evaluator's evidence using the comparison contract identity."""
+    if result.contract == contract:
+        return result
+    conditions = []
+    for row, condition in zip(result.conditions, contract.conditions, strict=True):
+        evidence = row.evidence
+        if isinstance(evidence, PolicySelection):
+            evidence = replace(evidence, resource=contract.queue)
+        conditions.append(replace(row, condition=condition, evidence=evidence))
+    return replace(result, contract=contract, conditions=tuple(conditions))
+
+
+def _policy_outcomes(capture: _Input, contracts: tuple[PolicyContract, ...]) -> tuple[PolicyContractOutcome, ...]:
+    if not contracts:
+        return ()
+    auditor = capture.auditor
+    in_scope = tuple(_in_scope(contract.queue.vhost, capture.vhosts) for contract in contracts)
+    local_contracts = tuple(
+        _map_policy_contract(contract, auditor.cluster_id)
+        for contract, covered in zip(contracts, in_scope, strict=True)
+        if covered
+    )
+    evaluated = iter(auditor.evaluate_policy_contracts(local_contracts) if local_contracts else ())
+    return tuple(
+        PolicyContractOutcome(_map_policy_result(next(evaluated), contract))
+        if covered
+        else PolicyContractOutcome(gaps=(ComparisonGap.OUTSIDE_SHARED_SCOPE,))
+        for contract, covered in zip(contracts, in_scope, strict=True)
+    )
+
+
 def compare_captures(
     before: ClusterAuditor | AuditCapture,
     after: ClusterAuditor | AuditCapture,
@@ -419,8 +472,9 @@ def compare_captures(
     before_vhosts: Collection[str] | None = None,
     after_vhosts: Collection[str] | None = None,
     routing_contracts: Sequence[RoutingContract] = (),
+    policy_contracts: Sequence[PolicyContract] = (),
 ) -> CaptureComparison:
-    """Compare declarations, bindings, policy selections, effective settings, and routing offline.
+    """Compare declarations, bindings, observed policies, settings, and contract outcomes offline.
 
     Args:
         before: Baseline audit input.
@@ -430,6 +484,7 @@ def compare_captures(
         before_vhosts: Complete vhost scope of the baseline if it is a projection.
         after_vhosts: Complete vhost scope of the later input if it is a projection.
         routing_contracts: Publication conditions to evaluate against both inputs.
+        policy_contracts: Queue policy conditions to evaluate against both inputs.
 
     Returns:
         Confirmed deltas within the shared scope and any evidence gaps.
@@ -443,7 +498,11 @@ def compare_captures(
     _validate_contracts(routing_contracts)
     if any(contract.origin.cluster_id not in {None, "", identity} for contract in routing_contracts):
         raise TopologyAnalysisError("Routing contract origins must belong to the compared cluster")
-    contracts = tuple(_map_contract(contract, None, identity) for contract in routing_contracts)
+    routing = tuple(_map_contract(contract, None, identity) for contract in routing_contracts)
+    _validate_policy_contracts(policy_contracts)
+    if any(contract.queue.cluster_id not in {None, "", identity} for contract in policy_contracts):
+        raise TopologyAnalysisError("Policy contract queues must belong to the compared cluster")
+    policy = tuple(_map_policy_contract(contract, identity) for contract in policy_contracts)
     if baseline.vhosts is None:
         scope = later.vhosts
     elif later.vhosts is None:
@@ -451,7 +510,7 @@ def compare_captures(
     else:
         scope = baseline.vhosts & later.vhosts
     scope_gaps = () if baseline.vhosts == later.vhosts else (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
-    return _compare(baseline, later, identity, scope, scope_gaps, contracts)
+    return _compare(baseline, later, identity, scope, scope_gaps, routing, policy)
 
 
 def _compare(
@@ -460,7 +519,8 @@ def _compare(
     cluster_id: str,
     scope: _Vhosts,
     scope_gaps: tuple[ComparisonGap, ...],
-    contracts: tuple[RoutingContract, ...],
+    routing_contracts: tuple[RoutingContract, ...],
+    policy_contracts: tuple[PolicyContract, ...],
 ) -> CaptureComparison:
     def evidence(section: str) -> ComparisonEvidence:
         return ComparisonEvidence(scope_gaps + before.gaps(section), scope_gaps + after.gaps(section))
@@ -545,13 +605,22 @@ def _compare(
         routing_contracts=tuple(
             RoutingContractComparison(contract, left, right)
             for contract, left, right in zip(
-                contracts,
-                _routing_outcomes(before, contracts, cluster_id),
-                _routing_outcomes(after, contracts, cluster_id),
+                routing_contracts,
+                _routing_outcomes(before, routing_contracts, cluster_id),
+                _routing_outcomes(after, routing_contracts, cluster_id),
                 strict=True,
             )
         ),
         effective_queue_settings=_compare_effective_queue_settings(
             before, after, cluster_id, scope, evidence("queues")
+        ),
+        policy_contracts=tuple(
+            PolicyContractComparison(contract, left, right)
+            for contract, left, right in zip(
+                policy_contracts,
+                _policy_outcomes(before, policy_contracts),
+                _policy_outcomes(after, policy_contracts),
+                strict=True,
+            )
         ),
     )

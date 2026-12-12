@@ -40,6 +40,8 @@ from rabbitmq_management_sdk.topology import (
     EdgeKind,
     NodeId,
     NodeKind,
+    PolicyCondition,
+    PolicyContract,
     PolicyExchangeReferenceStatus,
     PrincipalPermissions,
     RoutingCondition,
@@ -698,6 +700,52 @@ def test_compare_saved_captures_after_binding_change(
     assert (routing.before.gaps, routing.after.gaps) == ((), gaps)
 
     assert after.to_auditor().evaluate_routing_contracts([contract])[0].verdict == after_verdict
+
+
+def test_compare_policy_contract_between_a_saved_bundle_and_an_auditor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cluster_id = "broker"
+    vhost = "orders"
+    queue = _observed_queue(
+        "worker", vhost, type="classic", arguments={"x-queue-type": "classic"}, policy="budget", operator_policy=None
+    )
+
+    def definitions(cap: int) -> dict[str, object]:
+        return {
+            "rabbitmq_version": "4.3.8",
+            "global_parameters": [{"name": "internal_cluster_id", "value": cluster_id}],
+            "vhosts": [_vhost(vhost)],
+            "queues": [_queue("worker", vhost)],
+            "policies": [
+                _policy("budget", "^worker$", "queues", 10, vhost=vhost, definition={"max-length-bytes": cap})
+            ],
+            "parameters": [],
+        }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions(2_048))
+        if request.url.path == "/api/queues":
+            observed = queue.model_dump(mode="json", by_alias=True, exclude_unset=True)
+            return httpx2.Response(200, json=_page(request, [observed]))
+        assert request.url.path == "/api/exchanges"
+        return httpx2.Response(200, json=_page(request, []))
+
+    path = tmp_path / "before.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    saved = AuditCapture.load(path)
+    later = ClusterAuditor(ClusterDefinitionsResponse.model_validate(definitions(8_192)), queues=[queue], exchanges=[])
+    contract = PolicyContract(
+        "Byte ceiling", NodeId(vhost, "worker", NodeKind.QUEUE), (PolicyCondition.byte_limit_at_most(4_096),)
+    )
+    (change,) = compare_captures(saved, later, policy_contracts=[contract]).policy_contracts
+    (reverse,) = later.compare(saved, policy_contracts=[contract]).policy_contracts
+    assert change.before.verdict is RoutingVerdict.SATISFIED
+    assert change.after.verdict is RoutingVerdict.VIOLATED
+    assert change.before == reverse.after
+    assert change.after == reverse.before
 
 
 @pytest.mark.parametrize("reject", ["status", "schema", "changed_counts", "repeated_page", "duplicate"])
