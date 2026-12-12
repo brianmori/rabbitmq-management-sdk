@@ -4,12 +4,25 @@ import pickle
 from dataclasses import replace
 
 import pytest
-from tests.shared.parser_fixtures import _exchange, _observed_queue, _policy, _queue, _response, _vhost
+from tests.shared.parser_fixtures import (
+    _exchange,
+    _observed_queue,
+    _operator_parameter,
+    _policy,
+    _queue,
+    _response,
+    _vhost,
+)
 
 from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError, TopologyParseError
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterExportParameter
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
 from rabbitmq_management_sdk.topology import (
     ClusterTopology,
+    ConfigurationEvidence,
+    ConfigurationSource,
+    ConfigurationStatus,
+    ConfigurationUncertainty,
     NodeId,
     NodeKind,
     PolicyDeclaration,
@@ -175,6 +188,99 @@ def test_unselected_duplicate_declarations_cannot_resolve_a_lookup() -> None:
     auditor = ClusterAuditor(_response(policies=[_policy("shared", pattern, "queues", 0) for pattern in ("z", "a")]))
     assert [row.declaration.pattern for row in auditor.policy_inventory().policies] == ["a", "z"]
     assert auditor.policy_lookup(PolicyId("t", "shared", PolicyKind.REGULAR)) is None
+
+
+def test_operator_policy_projection_preserves_evidence_through_capture_comparison_and_pickle() -> None:
+    sentinel = "OPERATOR_POLICY_PAYLOAD_MUST_NOT_BE_RETAINED"
+
+    def limit(max_length: int) -> dict[str, object]:
+        return _operator_parameter(
+            "shared", definition={"max-length": max_length, "message-ttl": None, "plugin-key": [sentinel]}
+        )
+
+    definitions = _response(
+        rabbitmq_version="4.3.8",
+        global_parameters=[{"name": "internal_cluster_id", "value": "broker"}],
+        vhosts=[_vhost("t"), _vhost("other")],
+        queues=[
+            _queue("unselected", "t"),
+            _queue("selected", "t"),
+            _queue("none", "t"),
+            _queue("outside-scope", "other"),
+        ],
+        policies=[_policy("shared", ".*", "queues", 0, definition={"max-length": 150})],
+        parameters=[
+            limit(100),
+            _operator_parameter("duplicate", apply_to="streams", definition={"max-length": 5}),
+            dict(_operator_parameter("malformed"), value=[]),
+            _operator_parameter("duplicate", apply_to="classic_queues", definition={"max-length": 10}),
+            _operator_parameter("shared", "other", apply_to="exchanges", definition={"max-length": 20}),
+        ],
+    )
+    observed = [
+        _observed_queue(
+            "selected",
+            "t",
+            type="classic",
+            arguments={"x-queue-type": "classic"},
+            policy="shared",
+            operator_policy="shared",
+        ),
+        _observed_queue(
+            "none", "t", type="classic", arguments={"x-queue-type": "classic"}, policy=None, operator_policy=None
+        ),
+    ]
+    before = ClusterAuditor(definitions, queues=observed, exchanges=[])
+    inventory = before.policy_inventory()
+    configs = {row.queue.name: row.configuration for row in before.queue_limits()}
+    assert configs["outside-scope"].max_length.status is ConfigurationStatus.UNSET
+    assert configs["unselected"].queue_expiry_ms.uncertainties == (ConfigurationUncertainty.INVALID_VALUE,)
+    assert configs["none"].max_length.status is ConfigurationStatus.UNSET
+    none_id = NodeId("t", "none", NodeKind.QUEUE, "broker")
+    assert PolicySelection(none_id, PolicyKind.OPERATOR, PolicySelectionStatus.NO_SELECTION) in inventory.selections
+    selected = configs["selected"]
+    assert selected.max_length.value == 100
+    assert selected.max_length.evidence == (
+        ConfigurationEvidence(ConfigurationSource.OPERATOR_POLICY, "max-length", 100, "shared"),
+        ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "max-length", 150, "shared"),
+    )
+    assert selected.message_ttl_ms.uncertainties == (ConfigurationUncertainty.CAPTURED_NULL,)
+    assert selected.message_ttl_ms.evidence == (
+        ConfigurationEvidence(ConfigurationSource.OPERATOR_POLICY, "message-ttl", None, "shared"),
+    )
+    duplicate_id = PolicyId("t", "duplicate", PolicyKind.OPERATOR, "broker")
+    assert [(row.declaration.id.name, row.declaration.apply_to) for row in inventory.policies] == [
+        ("shared", "exchanges"),
+        ("duplicate", "classic_queues"),
+        ("duplicate", "streams"),
+        ("shared", "queues"),
+        ("shared", "queues"),
+    ]
+    assert before.policy_lookup(duplicate_id) is None
+    for kind in PolicyKind:
+        coverage = before.policy_lookup(PolicyId("t", "shared", kind, "broker"))
+        assert coverage is not None
+        assert coverage.selected_resources == (NodeId("t", "selected", NodeKind.QUEUE, "broker"),)
+
+    serialized = pickle.dumps(before.topology)
+    assert sentinel.encode() not in serialized
+    transferred = ClusterAuditor.from_topology(pickle.loads(serialized))
+    assert transferred.topology == before.topology
+    assert transferred.policy_inventory() == inventory
+    assert transferred.queue_limits() == before.queue_limits()
+
+    definitions.parameters[0] = ClusterExportParameter.model_validate(limit(80))
+    definitions.parameters.reverse()
+    after = ClusterAuditor(definitions, queues=observed, exchanges=[])
+    comparison = before.compare(after)
+    (declaration_change,) = comparison.operator_policies.attributes
+    assert declaration_change.identity == PolicyId("t", "shared", PolicyKind.OPERATOR, "broker")
+    assert declaration_change.changed_fields == ("value",)
+    (change,) = comparison.effective_queue_settings.changed
+    assert (change.setting, change.before.value, change.after.value) == ("max_length", 100, 80)
+    assert transferred.compare(after).effective_queue_settings.changed == (change,)
+    assert after.policy_inventory().policies == inventory.policies
+    assert after.policy_inventory().selections == inventory.selections
 
 
 def test_inventory_preserves_routing_selection_requirements_and_validation() -> None:

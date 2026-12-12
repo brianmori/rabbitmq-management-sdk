@@ -7,8 +7,6 @@ from dataclasses import dataclass
 from itertools import combinations
 from typing import TYPE_CHECKING, Literal
 
-from pydantic import ValidationError
-
 from rabbitmq_management_sdk._capture_text import _is_opaque_capture_text, _is_redaction_placeholder
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import QueueType
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import PolicyApplyTo
@@ -39,6 +37,7 @@ if TYPE_CHECKING:
     )
     from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
     from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
+    from rabbitmq_management_sdk.topology._operator_policies import _OperatorPolicyIndex
     from rabbitmq_management_sdk.topology.models import (
         ClusterTopology,
         ExchangeNode,
@@ -182,7 +181,7 @@ def _selections(
 
 
 def _declarations(
-    definitions: ClusterDefinitionsResponse, cluster_id: str | None
+    definitions: ClusterDefinitionsResponse, operator_policies: _OperatorPolicyIndex, cluster_id: str | None
 ) -> tuple[list[tuple[PolicyDeclaration, ExportPolicySettings]], set[PolicyId]]:
     declarations = [
         (
@@ -197,16 +196,12 @@ def _declarations(
         for policy in definitions.policies
     ]
     unreadable: set[PolicyId] = set()
-    for parameter in definitions.parameters:
-        if parameter.component != "operator_policy":
-            continue
-        policy_id = PolicyId(parameter.vhost, parameter.name, PolicyKind.OPERATOR, cluster_id)
-        try:
-            operator = parameter.as_operator_policy()
-        except ValidationError:
+    for row in operator_policies.rows:
+        policy_id = PolicyId(row.vhost, row.name, PolicyKind.OPERATOR, cluster_id)
+        operator = row.value
+        if operator is None:
             unreadable.add(policy_id)
-            continue
-        if operator is not None:
+        else:
             declarations.append(
                 (
                     PolicyDeclaration(policy_id, operator.pattern, operator.apply_to, operator.priority),
@@ -318,6 +313,7 @@ def _excluded_queue_types(settings: Collection[str]) -> tuple[str, ...]:
 def capture_policy_inventory(
     definitions: ClusterDefinitionsResponse,
     *,
+    operator_policies: _OperatorPolicyIndex,
     cluster_id: str | None,
     queues: frozenset[QueueNode],
     exchanges: frozenset[ExchangeNode],
@@ -339,7 +335,7 @@ def capture_policy_inventory(
             resource_types.setdefault(resource, observation.type if kind == NodeKind.QUEUE else None)
     selections = _selections(resource_types.keys(), observations)
 
-    declarations_with_settings, unreadable = _declarations(definitions, cluster_id)
+    declarations_with_settings, unreadable = _declarations(definitions, operator_policies, cluster_id)
     declarations = [declaration for declaration, _ in declarations_with_settings]
     counts = Counter(declaration.id for declaration in declarations)
     compatible_scopes = {

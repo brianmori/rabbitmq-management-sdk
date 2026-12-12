@@ -1,10 +1,15 @@
-"""Tests for policy-derived topology routes."""
+"""Tests for policy evidence and policy-derived topology routes."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
 
 import pytest
 from tests.shared.parser_fixtures import (
     _binding,
     _exchange,
     _observed_queue,
+    _operator_parameter,
     _policy,
     _policy_selections,
     _queue,
@@ -14,13 +19,107 @@ from tests.shared.parser_fixtures import (
 )
 
 from rabbitmq_management_sdk import ClusterAuditor, TopologyParseError
-from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
+    ClusterDefinitionsResponse,
+    ClusterExportParameter,
+)
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
-from rabbitmq_management_sdk.topology import DeadLetterCoverageStatus
+from rabbitmq_management_sdk.topology import ConfigurationStatus, ConfigurationUncertainty, DeadLetterCoverageStatus
 from rabbitmq_management_sdk.topology.models import EdgeKind, NodeId, NodeKind
 from rabbitmq_management_sdk.topology.parser import parse_cluster_topology
 
+if TYPE_CHECKING:
+    from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import OperatorPolicyParameterValue
+
 pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize("queue_count", [0, 1, 8])
+def test_operator_parameters_are_validated_once_per_parse(queue_count: int, monkeypatch: pytest.MonkeyPatch) -> None:
+    definitions = _response(
+        rabbitmq_version="4.3.8",
+        vhosts=[_vhost("t"), _vhost("other")],
+        queues=[_queue(str(index), "t") for index in range(queue_count)],
+        parameters=[
+            _operator_parameter("duplicate", definition={"max-length": 100}),
+            _operator_parameter("duplicate", definition={"max-length": 100}),
+            dict(_operator_parameter("malformed"), value=[]),
+            _operator_parameter("exchange-only", apply_to="exchanges"),
+            _operator_parameter("other-vhost", "other"),
+            {"component": "federation-upstream-set", "vhost": "t", "name": "unrelated", "value": []},
+        ],
+    )
+    original = ClusterExportParameter.as_operator_policy
+    calls: list[int] = []
+
+    def spy(parameter: ClusterExportParameter) -> OperatorPolicyParameterValue | None:
+        calls.append(id(parameter))
+        return original(parameter)
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(ClusterExportParameter, "as_operator_policy", spy)
+        for _ in range(2):
+            calls.clear()
+            parse_cluster_topology(definitions)
+            assert sorted(calls) == sorted(id(row) for row in definitions.parameters[:-1])
+
+
+@pytest.mark.parametrize(
+    "parameters",
+    [
+        [_operator_parameter("limit"), _operator_parameter("limit")],
+        [_operator_parameter("limit"), dict(_operator_parameter("limit"), value=None)],
+        [_operator_parameter("limit", apply_to="quorum_queues")],
+        [_operator_parameter("limit", "other")],
+        [],
+    ],
+    ids=["duplicate", "malformed-duplicate", "incompatible-scope", "other-vhost", "regular-only"],
+)
+def test_selected_operator_policy_requires_one_compatible_readable_row(parameters: list[dict[str, object]]) -> None:
+    definitions = _response(
+        rabbitmq_version="4.3.8",
+        vhosts=[_vhost("t"), _vhost("other")],
+        queues=[_queue("q", "t")],
+        policies=[_policy("limit", ".*", "queues", 0)],
+        parameters=parameters,
+    )
+    observed = _observed_queue(
+        "q", "t", type="classic", arguments={"x-queue-type": "classic"}, policy="limit", operator_policy="limit"
+    )
+    with pytest.raises(TopologyParseError, match=r"Selected operator_policy 'limit'.*exactly one compatible"):
+        parse_cluster_topology(definitions, observed_queues=[observed])
+
+
+def test_operator_policy_candidates_respect_scope_and_vhost_before_counting_matches() -> None:
+    definitions = _response(
+        rabbitmq_version="4.3.8",
+        vhosts=[_vhost("t"), _vhost("other")],
+        queues=[_queue("classic", "t"), _queue("quorum", "t", **{"x-queue-type": "quorum"})],
+        parameters=[
+            _operator_parameter("limit", apply_to="quorum_queues", definition={"max-length": 10}),
+            _operator_parameter("limit", apply_to="classic_queues", definition={"max-length": 100}),
+            dict(_operator_parameter("limit", "other"), value=[]),
+        ],
+    )
+    observed = [
+        _observed_queue("classic", "t", type="classic", arguments={"x-queue-type": "classic"}, operator_policy="limit"),
+        _observed_queue("quorum", "t", operator_policy="limit"),
+    ]
+    classic, quorum = ClusterAuditor(definitions, queues=observed, exchanges=[]).queue_limits()
+    assert classic.configuration.max_length.value == 100
+    assert quorum.configuration.max_length.value == 10
+
+
+def test_empty_and_omitted_parameters_provide_different_operator_evidence() -> None:
+    capture = {"rabbitmq_version": "4.3.8", "vhosts": [_vhost("t")], "queues": [_queue("q", "t")], "policies": []}
+    omitted = ClusterDefinitionsResponse.model_validate(capture)
+    empty = ClusterDefinitionsResponse.model_validate({**capture, "parameters": []})
+    (missing_row,) = ClusterAuditor(omitted).queue_limits()
+    (empty_row,) = ClusterAuditor(empty).queue_limits()
+    assert missing_row.configuration.max_length.uncertainties == (
+        ConfigurationUncertainty.OPERATOR_POLICY_DEFINITIONS_NOT_CAPTURED,
+    )
+    assert empty_row.configuration.max_length.status is ConfigurationStatus.UNSET
 
 
 def _scoped_policy_response(

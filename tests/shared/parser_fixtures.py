@@ -92,6 +92,18 @@ def _policy(
     }
 
 
+def _operator_parameter(
+    name: str, vhost: str = "t", *, apply_to: str = "queues", definition: dict[str, object] | None = None
+) -> dict[str, object]:
+    """Build an operator-policy parameter with a broker-style pattern."""
+    return {
+        "component": "operator_policy",
+        "vhost": vhost,
+        "name": name,
+        "value": {"pattern": "(?<broker_only>ignored)", "apply-to": apply_to, "definition": definition or {}},
+    }
+
+
 def _binding(
     source: str,
     destination: str,

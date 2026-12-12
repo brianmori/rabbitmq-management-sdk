@@ -1021,6 +1021,14 @@ Read the construction path in this order:
    resolves queue limits and stream retention. The stream audit classifies the
    retained age and byte settings and includes the segment size evidence.
 
+The [operator-policy index](../src/rabbitmq_management_sdk/topology/_operator_policies.py)
+validates each operator-policy parameter row once per graph construction.
+Queue configuration and policy inventory use the same captured rows, including
+duplicates and evidence of malformed values. Queue configuration reuses
+scope filtering for queues of the same type in a vhost. The index lives only
+during construction. The graph retains the immutable configuration and
+inventory projections.
+
 Focused coverage lives in:
 
 - `tests/unit/test_models.py`;

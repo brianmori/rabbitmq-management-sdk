@@ -30,6 +30,7 @@ from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import (
     QueueResponse,
     QuorumQueueResponse,
 )
+from rabbitmq_management_sdk.topology._operator_policies import _OperatorPolicyIndex
 from rabbitmq_management_sdk.topology.dead_letter import (
     _dead_letter_exchange_argument_is_null,
     _dead_letter_exchange_conflicts,
@@ -128,6 +129,7 @@ class _TopologyBuilder:
     cluster_id: str | None = field(init=False)
     default_queue_types: Mapping[str, str | None] = field(init=False, repr=False)
     queues_by_id: Mapping[NodeId, QueueResponse] = field(init=False, repr=False)
+    operator_policies: _OperatorPolicyIndex = field(init=False, repr=False)
 
     def __post_init__(self) -> None:
         """Derive values shared by multiple construction phases."""
@@ -149,6 +151,7 @@ class _TopologyBuilder:
                 }
             ),
         )
+        object.__setattr__(self, "operator_policies", _OperatorPolicyIndex(self.response.parameters))
 
     def build(self) -> ClusterTopology:
         """Run the graph-construction phases in dependency order."""
@@ -188,6 +191,7 @@ class _TopologyBuilder:
             ),
             policy_inventory=capture_policy_inventory(
                 self.response,
+                operator_policies=self.operator_policies,
                 cluster_id=self.cluster_id,
                 queues=queues,
                 exchanges=exchanges,
@@ -235,6 +239,7 @@ class _TopologyBuilder:
             selected_policy=self.user_policy_selections.get(queue_id),
             selection_captured=queue_id in self.user_policy_selections,
             queue_type=queue_type,
+            operator_policies=self.operator_policies,
         )
         quorum_delivery = resolve_quorum_delivery(resolver) if queue_type == "quorum" else None
         classic_dlx = (
