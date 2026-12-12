@@ -73,7 +73,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from rabbitmq_management_sdk.client.audit_capture import AuditCapture
-    from rabbitmq_management_sdk.topology.comparison import CaptureComparison
+    from rabbitmq_management_sdk.topology.comparison import CaptureComparison, QuorumResilienceComparisonRequest
     from rabbitmq_management_sdk.topology.cycles import StronglyConnectedComponent
     from rabbitmq_management_sdk.topology.dead_letter import DeadLetterCoverage
     from rabbitmq_management_sdk.topology.declaration_compatibility import (
@@ -461,11 +461,12 @@ class ClusterAuditor:
         after_vhosts: Collection[str] | None = None,
         routing_contracts: Sequence[RoutingContract] = (),
         policy_contracts: Sequence[PolicyContract] = (),
+        quorum_resilience: QuorumResilienceComparisonRequest | None = None,
     ) -> CaptureComparison:
         """Compare this baseline with another same-cluster capture.
 
         See :func:`rabbitmq_management_sdk.compare_captures` for the identity
-        mapping, capture scope, grant, tag, and capacity comparisons, and contract inputs.
+        mapping, capture scope, and optional contract and quorum resilience inputs.
         """
         from rabbitmq_management_sdk.client.capture_comparison import compare_captures  # noqa: PLC0415
 
@@ -477,6 +478,7 @@ class ClusterAuditor:
             after_vhosts=after_vhosts,
             routing_contracts=routing_contracts,
             policy_contracts=policy_contracts,
+            quorum_resilience=quorum_resilience,
         )
 
     def unreachable_internal_exchanges(self) -> tuple[ExchangeNode, ...]:

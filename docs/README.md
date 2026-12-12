@@ -25,6 +25,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 - [Read captured quorum delivery settings](quorum-queue-auditing.md), including
   retry, timeout, and delivery limits.
 - [Evaluate quorum placement and failure scenarios](quorum-resilience.md).
+- [Compare quorum placement and modeled failures across captures](capture-comparison.md#compare-quorum-resilience-across-captures).
 
 ## Configuration and inventory
 

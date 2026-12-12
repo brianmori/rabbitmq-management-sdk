@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from rabbitmq_management_sdk import ClusterAuditor
-from rabbitmq_management_sdk.topology import QuorumFailureScenario, QuorumPlacement
+from rabbitmq_management_sdk.topology import QuorumFailureScenario, QuorumPlacement, QuorumResilienceComparisonRequest
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent
@@ -46,3 +46,15 @@ def test_quorum_placement_and_single_node_loss_from_captures(
         assert impact.leader_failed is True
         assert impact.member_majority_after_failure is impact.observed_online_majority_after_failure is False
         assert impact.observed_failure_margin_after_failure == -1
+
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[scenario],
+        before_failure_domains={broker: "other-zone"},
+        after_failure_domains={broker: "demo-zone"},
+    )
+    changes = auditor.compare(
+        auditor, cluster_id=auditor.cluster_id or "fixture", quorum_resilience=request
+    ).quorum_resilience
+    assert changes is not None and changes.queues == ()
+    assert len(changes.scenarios[0].queues) == queue_count
+    assert all(row.member_majority_lost and row.observed_online_majority_lost for row in changes.scenarios[0].queues)

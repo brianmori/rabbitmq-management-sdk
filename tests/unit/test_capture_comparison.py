@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _policy, _queue, _response, _vhost
 
-from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError, compare_captures
+from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError, TopologyValidationError, compare_captures
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
     BindingComparison,
@@ -37,6 +37,11 @@ from rabbitmq_management_sdk.topology import (
     PolicyKind,
     PolicySelection,
     PolicySelectionStatus,
+    QuorumFailureDomainChange,
+    QuorumFailureScenario,
+    QuorumQueueDeclarationChange,
+    QuorumResilienceComparison,
+    QuorumResilienceComparisonRequest,
     RoutingCondition,
     RoutingContract,
     RoutingIssue,
@@ -58,6 +63,8 @@ pytestmark = pytest.mark.unit
 
 _CLUSTER = "rabbitmq-cluster-id-example"
 _VHOST = "orders"
+_ZONES = {"a": "zone-1", "b": "zone-2", "c": "zone-3", "d": "zone-1"}
+_ZONE_LOSS = QuorumFailureScenario(failed_domains=("zone-1",))
 
 
 def _capture(cluster_id: str | None = _CLUSTER, **sections: object) -> ClusterDefinitionsResponse:
@@ -85,6 +92,347 @@ def _contract(cluster_id: str | None = None) -> RoutingContract:
 
 def _worker_observation(**fields: object) -> QueueResponse:
     return _observed_queue("worker", _VHOST, type="classic", arguments={"x-queue-type": "classic"}, **fields)
+
+
+def _quorum_capture(*observations: QueueResponse, cluster_id: str | None = _CLUSTER) -> ClusterAuditor:
+    return ClusterAuditor(
+        _capture(
+            cluster_id,
+            queues=[_queue(row.name, row.vhost, **{"x-queue-type": "quorum"}) for row in observations],
+            exchanges=[],
+            bindings=[],
+        ),
+        queues=observations,
+        exchanges=[],
+    )
+
+
+def test_compare_quorum_member_move_with_unchanged_declarations() -> None:
+    before, after = (
+        _quorum_capture(_observed_queue("worker", _VHOST, members=members, online=members, leader="a"))
+        for members in (("a", "b", "c"), ("a", "b", "d"))
+    )
+
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[_ZONE_LOSS], before_failure_domains=_ZONES, after_failure_domains=_ZONES
+    )
+    result = compare_captures(before, after, quorum_resilience=request)
+    unchanged = before.compare(before, quorum_resilience=request)
+
+    assert result.queues == unchanged.queues
+    assert result != unchanged
+    assert result == before.compare(after, quorum_resilience=request)
+    report = result.quorum_resilience
+    assert report is not None and unchanged.quorum_resilience is not None
+    assert not report.indeterminate
+    assert not unchanged.quorum_resilience.queues
+    assert not unchanged.quorum_resilience.scenarios[0].queues
+    assert report.failure_domains == ()
+    (queue,) = report.queues
+    assert queue.queue == NodeId(_VHOST, "worker", NodeKind.QUEUE, _CLUSTER)
+    assert queue.fields.changed == ("members", "online_members")
+    assert queue.members_joined == ("d",)
+    assert queue.members_left == ("c",)
+    assert queue.before is not None and queue.after is not None
+    assert queue.before.required_majority == queue.after.required_majority == 2
+    assert queue.before.observed_failure_margin == queue.after.observed_failure_margin == 1
+    (scenario,) = report.scenarios
+    assert scenario.scenario == _ZONE_LOSS
+    (impact,) = scenario.queues
+    assert impact.queue == queue.queue
+    assert impact.before is not None and impact.after is not None
+    assert impact.before.leader_failed is impact.after.leader_failed is True
+    assert impact.before.failed_members == ("a",)
+    assert impact.after.failed_members == ("a", "d")
+    assert impact.before.unmapped_members == impact.after.unmapped_members == ()
+    assert impact.before.member_majority_after_failure is True
+    assert impact.after.member_majority_after_failure is False
+    assert impact.before.observed_failure_margin_after_failure == 0
+    assert impact.after.observed_failure_margin_after_failure == -1
+    assert impact.member_majority_lost and impact.observed_online_majority_lost
+
+    reverse = after.compare(before, quorum_resilience=request).quorum_resilience
+    assert reverse is not None
+    assert reverse.queues[0].members_joined == queue.members_left
+    assert reverse.queues[0].members_left == queue.members_joined
+    (reversed_impact,) = reverse.scenarios[0].queues
+    assert (reversed_impact.before, reversed_impact.after) == (impact.after, impact.before)
+    assert not reversed_impact.member_majority_lost and not reversed_impact.observed_online_majority_lost
+
+
+def test_compare_quorum_failure_domain_edit_independently_of_placement() -> None:
+    members = ("a", "b", "c")
+    auditor = _quorum_capture(_observed_queue("worker", _VHOST, members=members, online=members, leader="a"))
+    after_zones = {**_ZONES, "b": "zone-1", "d": "unused-zone"}
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[_ZONE_LOSS], before_failure_domains=_ZONES, after_failure_domains=after_zones
+    )
+    after_zones.clear()
+
+    result = auditor.compare(auditor, quorum_resilience=request).quorum_resilience
+
+    assert result is not None and result.queues == ()
+    assert result.failure_domains == (QuorumFailureDomainChange("b", "zone-2", "zone-1"),)
+    (impact,) = result.scenarios[0].queues
+    assert impact.before is not None and impact.after is not None
+    assert impact.before.failed_members == ("a",)
+    assert impact.after.failed_members == ("a", "b")
+    assert impact.member_majority_lost and impact.observed_online_majority_lost
+
+
+def test_quorum_resilience_comparison_only_evaluates_an_explicit_request() -> None:
+    before = ClusterAuditor(_capture(queues=[]))
+    after = ClusterAuditor(_capture(queues=[]))
+    with patch.object(
+        ClusterAuditor, "quorum_resilience", autospec=True, side_effect=ClusterAuditor.quorum_resilience
+    ) as evaluate:
+        assert before.compare(after).quorum_resilience is None
+        assert compare_captures(before, after).quorum_resilience is None
+        evaluate.assert_not_called()
+
+        request = QuorumResilienceComparisonRequest()
+        assert before.compare(after, quorum_resilience=request).quorum_resilience == QuorumResilienceComparison()
+        assert [call.args for call in evaluate.call_args_list] == [(before,), (after,)]
+        assert all(call.kwargs["scenarios"] == () for call in evaluate.call_args_list)
+
+
+def test_compare_quorum_leader_only_with_placement_request() -> None:
+    members = ("a", "b", "c")
+    before, after = (
+        _quorum_capture(_observed_queue("worker", _VHOST, members=members, online=members, leader=leader))
+        for leader in ("a", "b")
+    )
+
+    result = before.compare(after, quorum_resilience=QuorumResilienceComparisonRequest()).quorum_resilience
+
+    assert result is not None
+    assert result.scenarios == ()
+    (queue,) = result.queues
+    assert queue.members_left == queue.members_joined == ()
+    assert queue.fields.changed == ("leader",)
+    assert queue.before is not None and queue.after is not None
+    assert (queue.before.placement.leader, queue.after.placement.leader) == ("a", "b")
+
+
+def test_quorum_comparison_keeps_empty_online_evidence_separate_from_omission() -> None:
+    members = ("a", "b", "c")
+    before = _quorum_capture(_observed_queue("worker", _VHOST, members=members, online=[], leader="a"))
+    after = _quorum_capture(_observed_queue("worker", _VHOST, members=members))
+    request = QuorumResilienceComparisonRequest(scenarios=[QuorumFailureScenario(failed_nodes=("a",))])
+
+    result = before.compare(after, quorum_resilience=request).quorum_resilience
+    reverse = after.compare(before, quorum_resilience=request).quorum_resilience
+
+    assert result is not None and reverse is not None
+    assert result.indeterminate and reverse.indeterminate
+    (queue,) = result.queues
+    assert queue.fields.lost == ("online_members", "leader", "observed_failure_margin")
+    assert queue.fields.changed == queue.fields.gained == ()
+    assert reverse.queues[0].fields.gained == queue.fields.lost
+    assert queue.before is not None and queue.after is not None
+    assert queue.before.placement.online_members == ()
+    assert queue.after.placement.online_members is None
+    assert queue.before.observed_failure_margin == -2
+    assert queue.after.observed_failure_margin is None
+
+    (impact,) = result.scenarios[0].queues
+    assert impact.before is not None and impact.after is not None
+    assert impact.before.leader_failed is True and impact.after.leader_failed is None
+    assert impact.before.failed_members == impact.after.failed_members == ("a",)
+    assert impact.before.member_majority_after_failure is impact.after.member_majority_after_failure is True
+    assert impact.fields.lost == (
+        "leader_failed",
+        "observed_online_majority_after_failure",
+        "observed_failure_margin_after_failure",
+    )
+    assert not impact.member_majority_lost and not impact.observed_online_majority_lost
+
+
+def test_quorum_comparison_uses_unresolved_scenario_rows() -> None:
+    members = ("a", "b", "c")
+    auditor = _quorum_capture(_observed_queue("worker", _VHOST, members=members, online=members, leader="a"))
+    request = QuorumResilienceComparisonRequest(scenarios=[_ZONE_LOSS], after_failure_domains={"b": "zone-2"})
+    result = auditor.compare(auditor, quorum_resilience=request).quorum_resilience
+
+    assert result is not None and result.queues == ()
+    (impact,) = result.scenarios[0].queues
+    assert impact.before is not None and impact.after is not None
+    assert impact.before.affected is impact.after.affected is None
+    assert impact.before.unmapped_members == ("a", "b", "c")
+    assert impact.after.unmapped_members == ("a", "c")
+    assert impact.fields.changed == ("unmapped_members",)
+    assert "member_majority_after_failure" in impact.fields.unavailable
+    assert not impact.member_majority_lost
+
+
+def test_quorum_comparison_preserves_leader_loss_when_membership_evidence_is_lost() -> None:
+    old = _quorum_capture(
+        _observed_queue("worker", _VHOST, members=["a", "b", "c"], leader="a", online=["a", "b", "c"])
+    )
+    new = _quorum_capture(_observed_queue("worker", _VHOST, members=[], leader="a", online=["a", "b"]))
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[_ZONE_LOSS], before_failure_domains=_ZONES, after_failure_domains={"a": "zone-1"}
+    )
+
+    result = old.compare(new, quorum_resilience=request).quorum_resilience
+
+    assert result is not None
+    (queue,) = result.queues
+    assert queue.members_left is queue.members_joined is None
+    assert queue.fields.changed == ("online_members",)
+    assert queue.fields.lost == ("members", "required_majority", "observed_failure_margin")
+    assert queue.after is not None and queue.after.placement.members == ()
+    (impact,) = result.scenarios[0].queues
+    assert impact.after is not None
+    assert impact.after.leader_failed is impact.after.affected is True
+    assert impact.after.failed_members is impact.after.unmapped_members is None
+    assert impact.after.member_majority_after_failure is impact.after.observed_failure_margin_after_failure is None
+    assert "member_majority_after_failure" in impact.fields.lost
+    assert not impact.member_majority_lost and not impact.observed_online_majority_lost
+
+
+def test_quorum_comparison_matches_full_queue_ids_and_deduplicates_overlapping_scenarios() -> None:
+    def observations(moved: str, other_leader: str) -> tuple[QueueResponse, QueueResponse]:
+        return (
+            _observed_queue("worker", "z", members=["c", "b", "a"], leader=other_leader, online=["a", "b", "c"]),
+            _observed_queue("worker", "a", members=["a", "b", moved], leader="a", online=["a", "b", moved]),
+        )
+
+    before_rows, after_rows = observations("c", "a"), observations("d", "b")
+    before, after = _quorum_capture(*before_rows), _quorum_capture(*after_rows)
+    overlapping = QuorumFailureScenario(failed_nodes=("a", "a"), failed_domains=("zone-1",))
+    scenarios = [overlapping, _ZONE_LOSS, overlapping, _ZONE_LOSS]
+    request = QuorumResilienceComparisonRequest(
+        scenarios=scenarios, before_failure_domains=_ZONES, after_failure_domains=_ZONES
+    )
+    reordered_request = QuorumResilienceComparisonRequest(
+        scenarios=scenarios[::-1], before_failure_domains=dict(reversed(_ZONES.items())), after_failure_domains=_ZONES
+    )
+
+    result = before.compare(after, quorum_resilience=request).quorum_resilience
+    reordered = (
+        _quorum_capture(*before_rows[::-1])
+        .compare(_quorum_capture(*after_rows[::-1]), quorum_resilience=reordered_request)
+        .quorum_resilience
+    )
+
+    assert result is not None and result == reordered
+    assert [row.queue.vhost for row in result.queues] == ["a", "z"]
+    assert [row.fields.changed for row in result.queues] == [("members", "online_members"), ("leader",)]
+    assert [row.scenario for row in result.scenarios] == [_ZONE_LOSS, overlapping]
+    for scenario in result.scenarios:
+        moved, leader_moved = scenario.queues
+        assert moved.queue.vhost == "a" and leader_moved.queue.vhost == "z"
+        assert moved.before is not None and moved.after is not None
+        assert moved.before.failed_members == ("a",)
+        assert moved.after.failed_members == ("a", "d")
+        assert moved.member_majority_lost
+        assert leader_moved.fields.changed == ("leader_failed",)
+        assert not leader_moved.member_majority_lost
+
+
+def test_quorum_comparison_uses_declarations_for_presence_and_type_changes() -> None:
+    def capture(types: dict[str, str]) -> ClusterAuditor:
+        return ClusterAuditor(
+            _capture(
+                queues=[_queue(name, _VHOST, **{"x-queue-type": kind}) for name, kind in types.items()], bindings=[]
+            ),
+            queues=[
+                _observed_queue(name, _VHOST, members=["a"], leader="a", online=["a"])
+                for name, kind in types.items()
+                if kind == "quorum"
+            ],
+            exchanges=[],
+        )
+
+    before = capture({"converted": "quorum", "removed": "quorum", "upgraded": "classic"})
+    after = capture({"converted": "classic", "added": "quorum", "upgraded": "quorum"})
+    request = QuorumResilienceComparisonRequest(scenarios=[QuorumFailureScenario(failed_nodes=("a",))])
+    result = before.compare(after, quorum_resilience=request)
+
+    assert result.quorum_resilience is not None
+    added, converted, removed, upgraded = result.quorum_resilience.queues
+    assert result.queues.added == (added.queue,) and result.queues.removed == (removed.queue,)
+    assert added.declaration == QuorumQueueDeclarationChange(None, "quorum")
+    assert removed.declaration == QuorumQueueDeclarationChange("quorum", None)
+    assert converted.declaration == QuorumQueueDeclarationChange("quorum", "classic")
+    assert upgraded.declaration == QuorumQueueDeclarationChange("classic", "quorum")
+    assert added.declaration.kind == "added" and removed.declaration.kind == "removed"
+    assert converted.declaration.kind == upgraded.declaration.kind == "type_changed"
+    assert added.before is converted.after is removed.after is upgraded.before is None
+    assert all(not row.member_majority_lost for row in result.quorum_resilience.scenarios[0].queues)
+
+    replayed = ClusterAuditor.from_topology(after.topology)
+    topology_only = before.compare(replayed, quorum_resilience=request).quorum_resilience
+    assert topology_only is not None
+    assert topology_only.evidence.after == (ComparisonGap.DEFINITIONS_NOT_CAPTURED,)
+    assert all(row.declaration is None for row in topology_only.queues)
+
+
+def test_quorum_comparison_does_not_infer_removal_from_omitted_queues() -> None:
+    before = _quorum_capture(_observed_queue("worker", _VHOST, members=["a"], leader="a", online=["a"]))
+    explicit = _capture(queues=[], bindings=[])
+    omitted = explicit.model_dump(by_alias=True, exclude_unset=True, exclude={"queues"})
+    request = QuorumResilienceComparisonRequest()
+    omitted_report = before.compare(
+        ClusterAuditor(ClusterDefinitionsResponse.model_validate(omitted)), quorum_resilience=request
+    ).quorum_resilience
+    explicit_report = before.compare(ClusterAuditor(explicit), quorum_resilience=request).quorum_resilience
+
+    assert omitted_report is not None and explicit_report is not None
+    assert omitted_report.evidence.after == (ComparisonGap.QUEUES_NOT_CAPTURED,)
+    (unknown,) = omitted_report.queues
+    (removed,) = explicit_report.queues
+    assert unknown.after is removed.after is None
+    assert unknown.before == removed.before
+    assert unknown.declaration is None
+    assert removed.declaration == QuorumQueueDeclarationChange("quorum", None)
+
+
+def test_quorum_comparison_uses_mapped_identity_and_shared_vhost_scope() -> None:
+    def capture(last: str, cluster_id: str | None) -> ClusterAuditor:
+        members = ("a", "b", last)
+        return _quorum_capture(
+            *(_observed_queue("worker", vhost, members=members, online=members, leader="a") for vhost in ("a", "z")),
+            cluster_id=cluster_id,
+        )
+
+    before, after = capture("c", None), capture("d", _CLUSTER)
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[_ZONE_LOSS], before_failure_domains=_ZONES, after_failure_domains=_ZONES
+    )
+    result = compare_captures(
+        before, after, before_vhosts=["z", "a"], after_vhosts=["a"], cluster_id=_CLUSTER, quorum_resilience=request
+    ).quorum_resilience
+    empty = before.compare(
+        after, before_vhosts=["z"], after_vhosts=["a"], cluster_id=_CLUSTER, quorum_resilience=request
+    ).quorum_resilience
+
+    assert result is not None and empty is not None
+    (queue,) = result.queues
+    (impact,) = result.scenarios[0].queues
+    assert queue.queue == impact.queue == NodeId("a", "worker", NodeKind.QUEUE, _CLUSTER)
+    assert impact.before is not None and impact.before.queue == queue.queue
+    assert impact.after is not None and impact.after.queue == queue.queue
+    gap = (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
+    assert result.evidence == empty.evidence == ComparisonEvidence(gap, gap)
+    assert not (empty.queues or empty.failure_domains or empty.scenarios[0].queues)
+    with pytest.raises(TopologyAnalysisError, match="conflicting cluster IDs"):
+        after.compare(capture("d", "other"), cluster_id=_CLUSTER, quorum_resilience=request)
+
+
+def test_quorum_comparison_request_validates_and_survives_pickle() -> None:
+    request = QuorumResilienceComparisonRequest(scenarios=[_ZONE_LOSS], before_failure_domains=_ZONES)
+    assert pickle.loads(pickle.dumps(request)) == request
+    with pytest.raises(FrozenInstanceError):
+        request.scenarios = ()  # type: ignore[misc]
+    with pytest.raises(TopologyValidationError, match="nonempty broker names"):
+        QuorumResilienceComparisonRequest(after_failure_domains={"": "zone-1"})
+    with pytest.raises(TopologyValidationError, match="collection of QuorumFailureScenario"):
+        QuorumResilienceComparisonRequest(scenarios=[None])  # type: ignore[list-item]
+    auditor = _quorum_capture()
+    with pytest.raises(TopologyAnalysisError, match="must be a QuorumResilienceComparisonRequest"):
+        auditor.compare(auditor, quorum_resilience=[])  # type: ignore[arg-type]
 
 
 def _vhost_limits(vhost: str, value: object) -> dict[str, object]:

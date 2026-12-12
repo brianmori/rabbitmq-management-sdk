@@ -318,6 +318,100 @@ declarations. It is available for `capped` and `blocked` limits with a
 known count and can be negative. Live capacity and connection usage require
 separate evidence. [Limit statuses and precedence](vhost-permissions.md#interpret-the-capture-evidence).
 
+## Compare quorum resilience across captures
+
+The three-member quorum queue `ledger` loses its modeled majority under a
+zone failure after member `d` replaces `c`. In both captures the majority
+threshold is two and all three configured members are reported online. In the
+later capture, `a` and `d` share `zone-1`, so its loss leaves one member.
+
+Run this example with the SDK installed. It builds synthetic definitions and
+observations in memory and runs without a broker.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
+from rabbitmq_management_sdk.topology import QuorumFailureScenario, QuorumResilienceComparisonRequest
+
+
+declaration = {
+    "name": "ledger", "vhost": "/pay", "durable": True, "auto_delete": False,
+    "arguments": {"x-queue-type": "quorum"},
+}
+definitions = ClusterDefinitionsResponse.model_validate({
+    "global_parameters": [{"name": "internal_cluster_id", "value": "payments-broker"}],
+    "vhosts": [{"name": "/pay"}],
+    "queues": [declaration],
+})
+
+
+def capture(last_member: str) -> ClusterAuditor:
+    members = ["a", "b", last_member]
+    observation = QueueResponse.model_validate({
+        **declaration, "type": "quorum", "node": "a", "state": "running",
+        "members": members, "leader": "a", "online": members,
+    })
+    return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+
+domains = {"a": "zone-1", "b": "zone-2", "c": "zone-3", "d": "zone-1"}
+request = QuorumResilienceComparisonRequest(
+    scenarios=[QuorumFailureScenario(failed_domains=("zone-1",))],
+    before_failure_domains=domains,
+    after_failure_domains=domains,
+)
+result = capture("c").compare(capture("d"), quorum_resilience=request).quorum_resilience
+assert result is not None
+(placement,) = result.queues
+(impact,) = result.scenarios[0].queues
+assert placement.before is not None and placement.after is not None
+assert impact.before is not None and impact.after is not None
+print("Left", placement.members_left, "Joined", placement.members_joined)
+print("Required majority", placement.before.required_majority, "->", placement.after.required_majority)
+print("Member majority after scenario", impact.before.member_majority_after_failure,
+      "->", impact.after.member_majority_after_failure)
+print("Reported online margin after scenario", impact.before.observed_failure_margin_after_failure,
+      "->", impact.after.observed_failure_margin_after_failure)
+```
+
+```text
+Left ('c',) Joined ('d',)
+Required majority 2 -> 2
+Member majority after scenario True -> False
+Reported online margin after scenario 0 -> -1
+```
+
+Pass `quorum_resilience=request` to either entry point. Omitting the request
+leaves `CaptureComparison.quorum_resilience` as `None` and skips evaluation.
+An explicit request with no scenarios compares placement and any supplied
+broker domain assignments. It returns a comparison even when there are no rows.
+
+`queues` reports changed or unresolved placement in mapped queue identity
+order within the shared vhost scope. Its side values include the retained
+members, online members, leader, required majority, and observed online
+margin. `members_joined` and `members_left` need known member lists on both
+sides. For shared quorum queues, `fields.changed` lists edits between known
+values. `gained` and `lost` mark evidence appearing or disappearing and
+`unavailable` lists fields unknown on both sides. An explicit `online: []`
+is a known empty list. An empty member list leaves membership unknown.
+
+`failure_domains` reports changes in the caller's assignments for brokers
+named by the in-scope placement evidence. A missing assignment is `None`.
+`scenarios` groups queue changes and gaps by distinct normalized scenario.
+The side values retain confirmed failed members, unmapped members, reported
+leader loss, and surviving majority evidence independently. The
+`member_majority_lost` and `observed_online_majority_lost` flags require
+a known `True` to `False` transition. Leader election and live availability
+require separate evidence. [Scenario semantics](quorum-resilience.md#evaluate-explicit-failure-scenarios).
+
+A missing side in a queue or scenario row means no quorum result for that
+identity on that side. Queue rows report `declaration.kind` as `added`,
+`removed`, or `type_changed` when captured definitions establish the change.
+An omitted queues section keeps absence unresolved. A topology-only replay
+can still compare shared retained placement and scenario evidence and reports
+`definitions_not_captured` for declaration evidence.
+
 ## Compare policy contract outcomes
 
 A queue can keep selecting the same policy when a deployment increases its
@@ -500,6 +594,7 @@ and removals remain in the `queues` declaration comparison.
 | `permissions`, `topic_permissions` | Separate added, removed, changed, and ambiguous grant declarations in the shared vhost scope. Topic identity includes the exchange. Each section has independent presence evidence. |
 | `permission_exposure` | Scoped grant identities, literal field transitions, counts, and conflicts by principal, plus cluster-level management tag evidence. |
 | `vhost_capacity` | Vhost queue and connection limits, distinct captured queue counts, and the signed queue limit minus count. Rows retain independent changes and gaps within the shared scope. |
+| `quorum_resilience` | Opt-in comparison of retained quorum placement, caller domain assignments, and modeled failure scenarios within the shared vhost scope. An omitted request gives `None`. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
 | `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, with before-and-after values and resolution evidence. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |

@@ -6,7 +6,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import TYPE_CHECKING, Literal
 
+from rabbitmq_management_sdk.exceptions import TopologyAnalysisError, TopologyValidationError
 from rabbitmq_management_sdk.topology.models import NodeId, PolicyId
+from rabbitmq_management_sdk.topology.quorum_resilience import _failure_domain_map, _failure_scenarios
 from rabbitmq_management_sdk.topology.routing_contracts import RoutingVerdict
 from rabbitmq_management_sdk.topology.vhost_permissions import (
     VhostLimit,
@@ -15,8 +17,16 @@ from rabbitmq_management_sdk.topology.vhost_permissions import (
 )
 
 if TYPE_CHECKING:
-    from rabbitmq_management_sdk.topology.models import ConfigurationValue, PolicySelection, TopologyEdge
+    from collections.abc import Collection, Mapping
+
+    from rabbitmq_management_sdk.topology.models import (
+        ConfigurationValue,
+        PolicySelection,
+        QuorumPlacement,
+        TopologyEdge,
+    )
     from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
+    from rabbitmq_management_sdk.topology.quorum_resilience import QuorumFailureScenario, QuorumQueueFailureImpact
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
 
 
@@ -336,6 +346,170 @@ class VhostCapacityComparison:
         return self.evidence.indeterminate or any(row.indeterminate_fields for row in self.vhosts)
 
 
+@dataclass(frozen=True, slots=True, init=False)
+class QuorumResilienceComparisonRequest:
+    """Shared scenarios and independent caller-supplied failure domains.
+
+    The constructor accepts mappings. Their entries and the distinct scenarios
+    are copied into immutable tuples in canonical order.
+    """
+
+    scenarios: tuple[QuorumFailureScenario, ...]
+    before_failure_domains: tuple[tuple[str, str], ...]
+    after_failure_domains: tuple[tuple[str, str], ...]
+
+    def __init__(
+        self,
+        *,
+        scenarios: Collection[QuorumFailureScenario] = (),
+        before_failure_domains: Mapping[str, str] | None = None,
+        after_failure_domains: Mapping[str, str] | None = None,
+    ) -> None:
+        try:
+            before = _failure_domain_map(before_failure_domains)
+            after = _failure_domain_map(after_failure_domains)
+            normalized_scenarios = _failure_scenarios(scenarios)
+        except TopologyAnalysisError as exc:
+            raise TopologyValidationError(str(exc)) from exc
+        object.__setattr__(self, "scenarios", normalized_scenarios)
+        object.__setattr__(self, "before_failure_domains", tuple(sorted(before.items())))
+        object.__setattr__(self, "after_failure_domains", tuple(sorted(after.items())))
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumEvidenceChanges:
+    """Field names grouped by confirmed edits and changes in evidence availability."""
+
+    changed: tuple[str, ...] = ()
+    gained: tuple[str, ...] = ()
+    lost: tuple[str, ...] = ()
+    unavailable: tuple[str, ...] = ()
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether any field is unknown on one or both sides."""
+        return bool(self.gained or self.lost or self.unavailable)
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumPlacementEvidence:
+    """Captured placement and the single-capture evaluator's baseline values."""
+
+    placement: QuorumPlacement
+    required_majority: int | None
+    observed_failure_margin: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumQueueDeclarationChange:
+    """Resolved types for a confirmed declaration change involving a quorum queue."""
+
+    before_type: str | None
+    after_type: str | None
+
+    @property
+    def kind(self) -> Literal["added", "removed", "type_changed"]:
+        """Distinguish a type change from the appearance or removal of a declaration."""
+        if self.before_type is None:
+            return "added"
+        if self.after_type is None:
+            return "removed"
+        return "type_changed"
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumQueueResilienceChange:
+    """Placement facts for a queue and any confirmed change to its declaration."""
+
+    queue: NodeId
+    before: QuorumPlacementEvidence | None
+    after: QuorumPlacementEvidence | None
+    fields: QuorumEvidenceChanges = field(default_factory=QuorumEvidenceChanges)
+    declaration: QuorumQueueDeclarationChange | None = None
+
+    @property
+    def members_joined(self) -> tuple[str, ...] | None:
+        """Return new configured members when both member lists are known."""
+        if self.before is None or self.after is None:
+            return None
+        before, after = self.before.placement.members, self.after.placement.members
+        return tuple(sorted(set(after).difference(before))) if before and after else None
+
+    @property
+    def members_left(self) -> tuple[str, ...] | None:
+        """Return departed configured members when both member lists are known."""
+        if self.before is None or self.after is None:
+            return None
+        before, after = self.before.placement.members, self.after.placement.members
+        return tuple(sorted(set(before).difference(after))) if before and after else None
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumFailureDomainChange:
+    """Change to a caller's domain assignment for an in-scope broker."""
+
+    broker: str
+    before: str | None
+    after: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumQueueFailureChange:
+    """Before and after evaluator evidence for a queue under one scenario."""
+
+    queue: NodeId
+    before: QuorumQueueFailureImpact | None
+    after: QuorumQueueFailureImpact | None
+    fields: QuorumEvidenceChanges = field(default_factory=QuorumEvidenceChanges)
+
+    @property
+    def member_majority_lost(self) -> bool:
+        """Whether a known surviving member majority changed to a known minority."""
+        return (
+            self.before is not None
+            and self.after is not None
+            and self.before.member_majority_after_failure is True
+            and self.after.member_majority_after_failure is False
+        )
+
+    @property
+    def observed_online_majority_lost(self) -> bool:
+        """Whether a known surviving online majority changed to a known minority."""
+        return (
+            self.before is not None
+            and self.after is not None
+            and self.before.observed_online_majority_after_failure is True
+            and self.after.observed_online_majority_after_failure is False
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumFailureScenarioComparison:
+    """Queue changes or gaps under one normalized failure scenario."""
+
+    scenario: QuorumFailureScenario
+    queues: tuple[QuorumQueueFailureChange, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumResilienceComparison:
+    """Scoped placement changes, caller domain edits, and modeled outcomes."""
+
+    queues: tuple[QuorumQueueResilienceChange, ...] = ()
+    failure_domains: tuple[QuorumFailureDomainChange, ...] = ()
+    scenarios: tuple[QuorumFailureScenarioComparison, ...] = ()
+    evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether scope, declarations, placement, or scenarios have evidence gaps."""
+        return (
+            self.evidence.indeterminate
+            or any(row.fields.indeterminate for row in self.queues)
+            or any(row.fields.indeterminate for scenario in self.scenarios for row in scenario.queues)
+        )
+
+
 @dataclass(frozen=True, slots=True)
 class RoutingContractOutcome:
     """One side's evaluated result or the gaps that prevented evaluation."""
@@ -417,3 +591,4 @@ class CaptureComparison:
     topic_permissions: PermissionComparison[VhostTopicPermission] = field(default_factory=PermissionComparison)
     permission_exposure: PermissionExposureComparison = field(default_factory=PermissionExposureComparison)
     vhost_capacity: VhostCapacityComparison = field(default_factory=VhostCapacityComparison)
+    quorum_resilience: QuorumResilienceComparison | None = None
