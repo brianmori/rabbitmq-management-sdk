@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Declare quorum queue byte limits, message TTL, and queue expiry through
+  `QuorumQueueRequest` on RabbitMQ 4.2 and 4.3. Quorum request dictionaries now
+  validate and send `x-max-length-bytes`, `x-message-ttl`, and `x-expires`,
+  which earlier SDK releases ignored.
+
 ## [0.8.0] - 2026-12-06
 
 ### Added

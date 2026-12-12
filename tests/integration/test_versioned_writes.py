@@ -9,6 +9,7 @@ from unittest.mock import patch
 
 import httpx2
 import pytest
+from pydantic import ValidationError
 
 from rabbitmq_management_sdk import (
     Amqp091ShovelDestination,
@@ -101,6 +102,52 @@ def test_queue_manager_rejects_43_arguments_on_42(strict: bool, feature: str, va
         if strict:
             arguments.update({"x-delivery-limit": 20, "x-overflow": "drop-head"})
         assert json.loads(calls[1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
+
+
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize(
+    "limits",
+    [
+        {"x-max-length-bytes": 8192, "x-message-ttl": 80_000, "x-expires": 600_000},
+        {"x-max-length-bytes": 0, "x-message-ttl": 0, "x-expires": None},
+    ],
+    ids=["configured", "zero-and-omitted"],
+)
+def test_supported_brokers_receive_quorum_limits_in_exact_put_json(
+    version: str, strict: bool, limits: dict[str, int | None]
+) -> None:
+    request = QueueRequest.model_validate({"arguments": {"x-queue-type": "quorum", "unknown-setting": 1, **limits}})
+    with _client(version, strict) as (client, calls):
+        client.queues.create("limited", request)
+
+    assert [call.method for call in calls] == ["GET", "PUT"]
+    assert calls[1].url.raw_path == b"/api/queues/%2F/limited"
+    arguments: dict[str, object] = {key: value for key, value in limits.items() if value is not None}
+    arguments["x-queue-type"] = "quorum"
+    if strict:
+        arguments.update({"x-delivery-limit": 20, "x-overflow": "drop-head"})
+    assert json.loads(calls[1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+def test_invalid_quorum_limits_fail_before_a_write(strict: bool) -> None:
+    with _client("4.3.8", strict) as (client, calls), pytest.raises(ValidationError):
+        client.queues.create(
+            "limited",
+            QueueRequest.model_validate(
+                {
+                    "arguments": {
+                        "x-queue-type": "quorum",
+                        "x-max-length-bytes": False,
+                        "x-message-ttl": -1,
+                        "x-expires": 0,
+                    }
+                }
+            ),
+        )
+
+    assert [call.method for call in calls] == ["GET"]
 
 
 def _write_policy(client: RabbitMQClient, definition: PolicyDefinition, *, operator: bool) -> None:

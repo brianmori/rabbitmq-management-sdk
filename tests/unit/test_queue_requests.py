@@ -10,10 +10,13 @@ from rabbitmq_management_sdk import (
     DelayedRetryType,
     OverflowBehaviour,
     PolicyDefinition,
+    QueueRequest,
     QuorumQueueOverflow,
     QuorumQueueRequest,
     StreamQueueRequest,
 )
+
+_MAX_DURATION_MS = 315_360_000_000
 
 
 @pytest.mark.unit
@@ -46,6 +49,57 @@ def test_quorum_queue_keeps_its_narrower_overflow_domain() -> None:
 
     with pytest.raises(ValidationError):
         QuorumQueueRequest.model_validate({"x-overflow": "reject-publish-dlx"})
+
+
+@pytest.mark.unit
+def test_quorum_limits_accept_python_names_and_nested_wire_aliases() -> None:
+    arguments = QuorumQueueRequest(max_length_bytes=8192, message_ttl=80_000, expires=600_000)
+    wire = {
+        "x-queue-type": "quorum",
+        "x-max-length-bytes": 8192,
+        "x-message-ttl": 80_000,
+        "x-expires": 600_000,
+    }
+
+    assert QueueRequest.model_validate({"arguments": wire}) == QueueRequest(arguments=arguments)
+    assert arguments.model_dump(by_alias=True, exclude_none=True, exclude_defaults=True) == {
+        key: value for key, value in wire.items() if key != "x-queue-type"
+    }
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("byte_limit", "ttl", "expiry"),
+    [(0, 0, 1), (2**40, _MAX_DURATION_MS, _MAX_DURATION_MS)],
+    ids=["minimums", "large-byte-limit-and-max-durations"],
+)
+def test_quorum_limits_accept_boundary_values(byte_limit: int, ttl: int, expiry: int) -> None:
+    fields = {"queue_type": "quorum", "max_length_bytes": byte_limit, "message_ttl": ttl, "expires": expiry}
+    arguments = QueueRequest.model_validate({"arguments": fields}).arguments
+    assert isinstance(arguments, QuorumQueueRequest)
+    assert (arguments.max_length_bytes, arguments.message_ttl, arguments.expires) == (byte_limit, ttl, expiry)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["x-max-length-bytes", "x-message-ttl", "x-expires"])
+@pytest.mark.parametrize("value", [-1, True, False, 1.0, "1000"])
+def test_nested_quorum_limits_require_nonnegative_integer_values(field: str, value: object) -> None:
+    with pytest.raises(ValidationError) as raised:
+        QueueRequest.model_validate({"arguments": {"x-queue-type": "quorum", field: value}})
+
+    assert raised.value.errors()[0]["loc"] == ("arguments", "quorum", field)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [("x-message-ttl", _MAX_DURATION_MS + 1), ("x-expires", 0), ("x-expires", _MAX_DURATION_MS + 1)],
+)
+def test_nested_quorum_durations_enforce_broker_range(field: str, value: int) -> None:
+    with pytest.raises(ValidationError) as raised:
+        QueueRequest.model_validate({"arguments": {"x-queue-type": "quorum", field: value}})
+
+    assert raised.value.errors()[0]["loc"] == ("arguments", "quorum", field)
 
 
 @pytest.mark.unit

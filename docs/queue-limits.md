@@ -25,6 +25,10 @@ Each row exposes `queue`, `queue_type`, `configuration`, and
 | `stream_max_length_bytes` | Bytes | Size threshold for the stream log. |
 | `stream_max_segment_size_bytes` | Bytes | Evidence for the segment size setting at stream creation. |
 
+On RabbitMQ 4.2 and 4.3, declare a quorum queue's byte limit, message TTL, and
+unused-queue expiry through `QuorumQueueRequest`. The audit exposes the
+effective values and their evidence. [Quorum declaration example](quorum-queue-configuration.md#declare-byte-limits-message-ttl-and-queue-expiry)
+
 Classic length limits count ready messages. Quorum length limits also count
 messages pending at-least-once dead lettering. RabbitMQ 4.3 additionally
 includes delayed messages in its quorum count. Unacknowledged consumer

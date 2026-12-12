@@ -17,6 +17,9 @@ from rabbitmq_management_sdk.resources.v4.common import (
 # Arguments — per queue type (request side)
 # ---------------------------------------------------------------------------
 
+# RabbitMQ applies this ten-year ceiling to declaration TTL and expiry.
+_MAX_QUEUE_EXPIRY_MS = 315_360_000_000
+
 
 class QuorumQueueOverflow(StrEnum):
     """Overflow behaviours supported by quorum queue declarations."""
@@ -63,6 +66,9 @@ class QuorumQueueRequest(RabbitMQRequest):
         overflow: Strategy ("drop-head", "reject-publish") when limits hit.
         single_active_consumer: If True, restricts consumption to one node at a time.
         max_length: Limit on total message count before overflow logic triggers.
+        max_length_bytes: Limit on total message body bytes.
+        message_ttl: Message expiration in milliseconds.
+        expires: Expiry in milliseconds for the unused queue.
         initial_cluster_size: Number of nodes the queue should be hosted on.
         delayed_retry_type: RabbitMQ 4.3 retry selector; omitted by default.
         delayed_retry_min: Positive retry delay in milliseconds (4.3+).
@@ -80,6 +86,9 @@ class QuorumQueueRequest(RabbitMQRequest):
     overflow: QuorumQueueOverflow | None = Field(QuorumQueueOverflow.DROP_HEAD, alias="x-overflow")
     single_active_consumer: bool | None = Field(None, alias="x-single-active-consumer")
     max_length: int | None = Field(None, alias="x-max-length")
+    max_length_bytes: int | None = Field(None, alias="x-max-length-bytes", ge=0, strict=True)
+    message_ttl: int | None = Field(None, alias="x-message-ttl", ge=0, le=_MAX_QUEUE_EXPIRY_MS, strict=True)
+    expires: int | None = Field(None, alias="x-expires", gt=0, le=_MAX_QUEUE_EXPIRY_MS, strict=True)
     initial_cluster_size: int | None = Field(None, alias="x-quorum-initial-group-size")
     delayed_retry_type: DelayedRetryType | None = Field(None, alias="x-delayed-retry-type")
     delayed_retry_min: int | None = Field(None, alias="x-delayed-retry-min", gt=0, strict=True)
@@ -167,7 +176,7 @@ class QueueRequest(RabbitMQRequest):
     Example — quorum queue::
 
         QueueRequest(
-            arguments=QuorumQueueRequest(delivery_limit=5),
+            arguments=QuorumQueueRequest(delivery_limit=5, max_length_bytes=8192, message_ttl=80_000, expires=600_000),
         )
     """
 

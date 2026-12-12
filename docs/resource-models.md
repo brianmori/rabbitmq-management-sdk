@@ -21,6 +21,12 @@ assert body["arguments"]["x-dead-letter-exchange"] == "failures"
 
 The manager may further apply its documented strict/compatibility behavior.
 
+`QuorumQueueRequest` accepts `max_length_bytes`, `message_ttl`, and `expires`.
+Quorum request dictionaries that supply these fields or their `x-` aliases
+now validate and send values that earlier SDK releases ignored. Both
+serialization modes send configured values, including zero where allowed.
+[Quorum declaration example](quorum-queue-configuration.md#declare-byte-limits-message-ttl-and-queue-expiry)
+
 Pass a finite `int` or `float` as the priority for a regular or operator
 policy. For example, `priority=1.5` is sent to RabbitMQ as `1.5` and preserved
 in the response. This also applies to the stream retention helper.
