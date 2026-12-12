@@ -560,10 +560,12 @@ def test_principal_lookup_orders_grants_and_survives_replay_and_graph_transfer(
     serialized = pickle.dumps(direct.topology)
     restored = ClusterAuditor.from_topology(pickle.loads(serialized))
     replay = AuditCapture.load(path).to_auditor()
+    exposure = direct.permission_exposure()
     for auditor in (direct, replay, restored):
         report = auditor.audit()
         assert auditor.topology == direct.topology
         assert auditor.principal_permissions_inventory() == report.principal_permissions_inventory == inventory
+        assert auditor.permission_exposure() == report.permission_exposure == exposure
         assert auditor.principal_lookup("writer") == writer
         assert auditor.principal_lookup("topic-only") == topic_only
         assert auditor.principal_lookup("idle") == idle
@@ -612,6 +614,23 @@ def test_principal_empty_and_omitted_grant_sections_survive_replay_and_graph_tra
         assert inventory.principals == (expected,)
         assert auditor.audit().principal_permissions_inventory == inventory
         assert auditor.principal_lookup("idle") == expected
+        exposure = auditor.permission_exposure()
+        assert exposure == auditor.audit().permission_exposure
+        assert exposure.users_captured
+        assert exposure.permissions_captured == permissions_captured
+        assert exposure.topic_permissions_captured == topic_permissions_captured
+        row = exposure.by_principal["idle"]
+        assert row.tags == ()
+        assert (
+            row.captured_ordinary_grant_count
+            == row.captured_ordinary_wildcard_count
+            == (0 if permissions_captured else None)
+        )
+        assert (
+            row.captured_topic_grant_count
+            == row.captured_topic_wildcard_count
+            == (0 if topic_permissions_captured else None)
+        )
 
 
 @pytest.mark.parametrize("later", ["failed-page", "omitted-bindings", "empty-bindings"])

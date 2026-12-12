@@ -158,6 +158,7 @@ def test_audit_returns_all_findings_from_the_public_facade() -> None:
     assert report.binding_durability == auditor.binding_durability()
     assert report.queue_declaration_compatibility == auditor.queue_declaration_compatibility()
     assert report.vhost_permissions_inventory == auditor.vhost_permissions_inventory()
+    assert report.permission_exposure == auditor.permission_exposure()
     assert report.policy_inventory == auditor.policy_inventory()
     assert report.catch_all_policy_scopes == auditor.catch_all_policy_scopes()
     assert report.potential_policy_priority_ties == auditor.potential_policy_priority_ties()
@@ -184,6 +185,7 @@ def test_topology_finding_types_are_exported_and_old_report_arguments_still_work
     assert report.binding_durability == ()
     assert report.queue_declaration_compatibility == ()
     assert report.vhost_permissions_inventory == topology.VhostPermissionsInventory()
+    assert report.permission_exposure == topology.PermissionExposureReport()
     assert report.policy_inventory == topology.PolicyInventory()
     assert report.catch_all_policy_scopes == ()
     assert report.potential_policy_priority_ties == ()
@@ -191,6 +193,11 @@ def test_topology_finding_types_are_exported_and_old_report_arguments_still_work
     assert report.policy_exchange_references == ()
     assert report.policy_contracts == ()
     assert {
+        "CapturedPermissionId",
+        "PermissionExposureReport",
+        "PermissionGrantConflict",
+        "PermissionWildcardField",
+        "PrincipalPermissionExposure",
         "DirectDependencyInventory",
         "DirectReference",
         "DirectReferenceRole",

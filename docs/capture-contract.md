@@ -187,7 +187,7 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | A definitions section is omitted | Some schema collections default to empty; successful parsing does not prove that section was captured or empty on the broker. |
 | A section is explicitly `[]` | The capture contains an empty list; completeness still depends on acquisition scope. |
 | The `bindings` section is omitted | Ordinary exchange routing has an open branch because matching bindings may be missing. An explicit `bindings: []` records zero captured bindings. A contained default exchange still routes implicitly by queue name. |
-| `permissions` or `topic_permissions` is omitted | That declaration section is unavailable. An explicit empty list instead supplies a section with no entries. This says nothing about effective authorization. |
+| `permissions` or `topic_permissions` is omitted | That declaration section and its exposure counts are unavailable. An explicit empty list instead supplies a section with no captured grants and zero counts. |
 | A matching vhost limit runtime parameter has `value: []` | Both caps are explicitly empty in that parameter. A missing `parameters` section does not establish this. A supplied embedded vhost limit object can provide fallback evidence. |
 | A recognized argument-map key is omitted | No value for that key was captured. Policy/default resolution may still be needed. |
 | An exchange's entire argument map is omitted | A matching observation can supply the map. If both maps are unavailable, the capture cannot rule out a direct alternate. An explicit `arguments: {}` captures a map with no direct alternate. |
@@ -230,7 +230,9 @@ See the [vhost permissions and limits inventory](vhost-permissions.md) for
 cluster definitions evidence for vhost-level queue and connection caps.
 The [principal lookup](vhost-permissions.md#look-up-a-principal-across-vhosts)
 uses tags and grants from the existing bundle and tracks presence for each
-of the three sections independently.
+of the three sections independently. The
+[permission exposure summary](vhost-permissions.md#summarize-captured-permission-exposure)
+uses the same retained evidence. Counts reflect the scope of the capture.
 The [grant comparison](capture-comparison.md#compare-ordinary-and-topic-permission-declarations)
 uses those same independent grant flags to establish additions and removals
 within the shared scope.

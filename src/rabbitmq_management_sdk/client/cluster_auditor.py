@@ -37,6 +37,7 @@ from rabbitmq_management_sdk.topology.fanout import fanout_exchange_bindings
 from rabbitmq_management_sdk.topology.models import ClusterTopology, NodeId, PolicyId, PolicyInventory
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key
 from rabbitmq_management_sdk.topology.parser import parse_cluster_topology
+from rabbitmq_management_sdk.topology.permission_exposure import PermissionExposureReport, build_permission_exposure
 from rabbitmq_management_sdk.topology.policy_contracts import evaluate_policy_contracts
 from rabbitmq_management_sdk.topology.policy_inventory import (
     catch_all_policy_scopes,
@@ -152,6 +153,7 @@ class TopologyAuditReport:
     policy_exchange_references: tuple[PolicyExchangeReference, ...] = ()
     policy_contracts: tuple[PolicyContractResult, ...] = ()
     policy_priority_tie_consequences: tuple[PolicyPriorityTieConsequence, ...] = ()
+    permission_exposure: PermissionExposureReport = field(default_factory=PermissionExposureReport)
 
 
 class ClusterAuditor:
@@ -576,6 +578,14 @@ class ClusterAuditor:
             raise TopologyAnalysisError(f"principal must be a string, got {type(principal).__name__}")
         return self.principal_permissions_inventory().by_principal.get(principal)
 
+    @cached_property
+    def _permission_exposure(self) -> PermissionExposureReport:
+        return build_permission_exposure(self.principal_permissions_inventory(), self.cluster_id)
+
+    def permission_exposure(self) -> PermissionExposureReport:
+        """Summarize captured grant scope, literal wildcard fields, and conflicts by principal."""
+        return self._permission_exposure
+
     def policy_inventory(self) -> PolicyInventory:
         """Return declared policies and separate resource-level selection evidence."""
         return policy_inventory(self._topology)
@@ -757,4 +767,5 @@ class ClusterAuditor:
             policy_exchange_references=self.policy_exchange_references(),
             policy_contracts=self.evaluate_policy_contracts(policy_contracts),
             policy_priority_tie_consequences=policy_priority_tie_consequences(self._topology, policy_ties),
+            permission_exposure=self.permission_exposure(),
         )

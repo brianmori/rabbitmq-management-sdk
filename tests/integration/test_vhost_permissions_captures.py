@@ -62,3 +62,36 @@ def test_vhost_permissions_and_empty_limit_mirror_from_rabbitmq_43_capture() -> 
     assert auditor.principal_lookup("operator") == PrincipalPermissions(
         "operator", permissions=(("/control", VhostPermission("operator", ".*", ".*", ".*")),), topic_permissions=()
     )
+
+
+def test_observer_exposure_preserves_the_empty_exchange_in_the_rabbitmq_42_capture() -> None:
+    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.8.json")
+    report = auditor.permission_exposure()
+    observer = report.by_principal["observer"]
+
+    assert report == auditor.audit().permission_exposure
+    assert report.cluster_id is None
+    assert not report.users_captured
+    assert report.permissions_captured and report.topic_permissions_captured
+    assert observer.tags is None
+    assert observer.ordinary_vhosts == ("/topic",)
+    assert observer.topic_exchanges == (("/topic", ""),)
+    assert observer.captured_ordinary_grant_count == observer.captured_topic_grant_count == 1
+    assert observer.captured_ordinary_wildcard_count == 3
+    assert observer.captured_topic_wildcard_count == 2
+    assert observer.conflicts == ()
+    assert observer.ordinary_wildcard_fields is not None and observer.topic_wildcard_fields is not None
+    assert [field.field for field in observer.ordinary_wildcard_fields] == ["configure", "write", "read"]
+    assert [field.field for field in observer.topic_wildcard_fields] == ["write", "read"]
+    for field in observer.ordinary_wildcard_fields:
+        assert field.identity.exchange is None
+        assert field.identity.kind == "ordinary"
+        assert field.declaration == VhostPermission("observer", ".*", ".*", ".*")
+    for field in observer.topic_wildcard_fields:
+        assert field.identity.exchange == ""
+        assert field.identity.kind == "topic"
+        assert field.declaration == VhostTopicPermission("observer", "", ".*", ".*")
+    for field in (*observer.ordinary_wildcard_fields, *observer.topic_wildcard_fields):
+        assert field.identity.cluster_id is None
+        assert field.identity.vhost == "/topic"
+        assert field.identity.principal == "observer"
