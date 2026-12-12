@@ -13,6 +13,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   observed policy selections, effective queue settings, and routing and
   policy contract outcomes.
 - [Compare permission exposure fields and management tags](capture-comparison.md#compare-exposure-fields-and-management-tags).
+- [Compare vhost limits and captured queue counts](capture-comparison.md#compare-vhost-limits-and-captured-queue-counts).
 - [Trace configured paths](topology-tracing.md) upstream or downstream from a
   queue, exchange, or shovel.
 - [Check exchange routing and publication contracts](exchange-routing-coverage.md)

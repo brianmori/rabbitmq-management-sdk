@@ -42,6 +42,10 @@ from rabbitmq_management_sdk.topology import (
     RoutingIssue,
     RoutingUncertainty,
     RoutingVerdict,
+    VhostCapacity,
+    VhostCapacityComparison,
+    VhostLimit,
+    VhostLimitStatus,
     VhostPermission,
     VhostTopicPermission,
     edge_sort_key,
@@ -81,6 +85,225 @@ def _contract(cluster_id: str | None = None) -> RoutingContract:
 
 def _worker_observation(**fields: object) -> QueueResponse:
     return _observed_queue("worker", _VHOST, type="classic", arguments={"x-queue-type": "classic"}, **fields)
+
+
+def _vhost_limits(vhost: str, value: object) -> dict[str, object]:
+    return {"vhost": vhost, "component": "vhost-limits", "name": "limits", "value": value}
+
+
+def test_compare_vhost_queue_limit_with_unchanged_declarations() -> None:
+    def capture(cap: int) -> ClusterAuditor:
+        return ClusterAuditor(
+            _capture(
+                vhosts=[_vhost("/pay")],
+                queues=[_queue(f"worker-{index}", "/pay") for index in range(18)],
+                exchanges=[],
+                bindings=[],
+                parameters=[_vhost_limits("/pay", {"max-queues": cap})],
+            )
+        )
+
+    before, after = capture(30), capture(20)
+    result = compare_captures(before, after)
+    unchanged = before.compare(before)
+
+    assert result != unchanged
+    assert result == before.compare(after)
+    assert result.vhosts == unchanged.vhosts
+    assert result.queues == unchanged.queues
+    assert not (result.vhosts.added or result.vhosts.removed or result.vhosts.attributes)
+    assert not (result.queues.added or result.queues.removed or result.queues.attributes)
+    assert unchanged.vhost_capacity.vhosts == ()
+    (row,) = result.vhost_capacity.vhosts
+    assert (row.cluster_id, row.vhost) == (_CLUSTER, "/pay")
+    assert row.changed_fields == ("max_queues",)
+    assert row.indeterminate_fields == ()
+    assert row.before is not None and row.after is not None
+    assert row.before.max_queues == VhostLimit(VhostLimitStatus.CAPPED, 30)
+    assert row.after.max_queues == VhostLimit(VhostLimitStatus.CAPPED, 20)
+    assert row.before.captured_queue_count == row.after.captured_queue_count == 18
+    assert row.before.queue_limit_minus_captured_count == 12
+    assert row.after.queue_limit_minus_captured_count == 2
+    (reverse,) = after.compare(before).vhost_capacity.vhosts
+    assert (reverse.before, reverse.after) == (row.after, row.before)
+    with pytest.raises(FrozenInstanceError):
+        row.before.captured_queue_count = 99  # type: ignore[misc]
+
+
+@pytest.mark.parametrize("after_cap, difference", [(3, 1), (4, 2)])
+def test_compare_vhost_queue_counts_even_when_the_difference_is_unchanged(after_cap: int, difference: int) -> None:
+    classic = _queue("work", _VHOST)
+    stream = _queue("events", _VHOST, **{"x-queue-type": "stream"})
+    before = ClusterAuditor(_capture(queues=[classic, classic], parameters=[_vhost_limits(_VHOST, {"max-queues": 3})]))
+    after = ClusterAuditor(
+        _capture(queues=[stream, classic], parameters=[_vhost_limits(_VHOST, {"max-queues": after_cap})])
+    )
+
+    (row,) = before.compare(after).vhost_capacity.vhosts
+
+    assert row.before is not None and row.after is not None
+    assert (row.before.captured_queue_count, row.after.captured_queue_count) == (1, 2)
+    assert row.before.queue_limit_minus_captured_count == 2
+    assert row.after.queue_limit_minus_captured_count == difference
+    expected_fields = ("captured_queue_count",) if after_cap == 3 else ("max_queues", "captured_queue_count")
+    assert row.changed_fields == expected_fields
+
+
+def test_compare_connection_cap_only() -> None:
+    before, after = (
+        ClusterAuditor(_capture(parameters=[_vhost_limits(_VHOST, {"max-queues": 2, "max-connections": connections})]))
+        for connections in (30, 0)
+    )
+    report = before.compare(after).vhost_capacity
+    (row,) = report.vhosts
+    assert not report.indeterminate
+    assert row.changed_fields == ("max_connections",)
+    assert row.before is not None and row.after is not None
+    assert row.before.max_connections == VhostLimit(VhostLimitStatus.CAPPED, 30)
+    assert row.after.max_connections == VhostLimit(VhostLimitStatus.BLOCKED, 0)
+    assert row.before.captured_queue_count == row.after.captured_queue_count == 2
+    assert row.before.queue_limit_minus_captured_count == row.after.queue_limit_minus_captured_count == 0
+
+
+def test_compare_blocked_and_unlimited_queue_caps() -> None:
+    before, after = (
+        ClusterAuditor(_capture(parameters=[_vhost_limits(_VHOST, {"max-queues": cap})])) for cap in (0, -2)
+    )
+    (row,) = before.compare(after).vhost_capacity.vhosts
+    assert row.before is not None and row.after is not None
+    assert row.before.max_queues == VhostLimit(VhostLimitStatus.BLOCKED, 0)
+    assert row.after.max_queues == VhostLimit(VhostLimitStatus.UNLIMITED, -2)
+    assert row.before.queue_limit_minus_captured_count == -2
+    assert row.after.queue_limit_minus_captured_count is None
+    assert row.indeterminate_fields == ()
+
+
+@pytest.mark.parametrize("empty_limit", [[], {}])
+def test_compare_vhost_capacity_uses_limit_resolution_per_key(empty_limit: object) -> None:
+    embedded = {**_vhost(_VHOST), "limits": {"max-queues": 4, "max-connections": 8}}
+    clear = "/clear"
+    before = ClusterAuditor(_capture(vhosts=[embedded, _vhost(clear)]))
+    parameters = [
+        _vhost_limits(_VHOST, {"max-queues": 4, "max-connections": 6}),
+        _vhost_limits(_VHOST, {"max-queues": 5, "max-connections": 6}),
+        _vhost_limits(clear, empty_limit),
+    ]
+    after = ClusterAuditor(_capture(vhosts=[embedded, _vhost(clear)], parameters=parameters))
+
+    result = before.compare(after).vhost_capacity
+    cleared, conflict = result.vhosts
+
+    assert result.indeterminate
+    assert cleared.vhost == clear
+    unset = VhostLimit(VhostLimitStatus.UNSET)
+    cleared_limit = VhostLimit(VhostLimitStatus.CLEARED)
+    assert cleared.before == VhostCapacity(unset, unset, 0)
+    assert cleared.after == VhostCapacity(cleared_limit, cleared_limit, 0)
+    assert cleared.changed_fields == ("max_queues", "max_connections")
+    assert cleared.indeterminate_fields == ()
+    assert conflict.vhost == _VHOST
+    assert conflict.changed_fields == ("max_connections",)
+    assert conflict.indeterminate_fields == ("max_queues",)
+    assert conflict.before is not None and conflict.after is not None
+    assert conflict.before == VhostCapacity(
+        VhostLimit(VhostLimitStatus.CAPPED, 4), VhostLimit(VhostLimitStatus.CAPPED, 8), 2
+    )
+    assert conflict.after == VhostCapacity(VhostLimit(), VhostLimit(VhostLimitStatus.CAPPED, 6), 2)
+    assert conflict.before.queue_limit_minus_captured_count == 2
+    assert conflict.after.queue_limit_minus_captured_count is None
+
+    reordered = ClusterAuditor(_capture(vhosts=[_vhost(clear), embedded], parameters=parameters[::-1]))
+    assert before.compare(reordered).vhost_capacity == result
+
+
+def test_vhost_capacity_distinguishes_an_omitted_queue_section_from_an_empty_one() -> None:
+    def capture(cap: int, *, queues_captured: bool) -> ClusterAuditor:
+        payload: dict[str, object] = {
+            "vhosts": [_vhost(_VHOST)],
+            "global_parameters": [{"name": "internal_cluster_id", "value": _CLUSTER}],
+            "parameters": [_vhost_limits(_VHOST, {"max-queues": cap})],
+        }
+        if queues_captured:
+            payload["queues"] = []
+        return ClusterAuditor(ClusterDefinitionsResponse.model_validate(payload))
+
+    before, after = capture(4, queues_captured=False), capture(2, queues_captured=True)
+    assert (
+        before.queue_type_inventory().vhosts[0].queue_count == after.queue_type_inventory().vhosts[0].queue_count == 0
+    )
+
+    result = before.compare(after).vhost_capacity
+    (row,) = result.vhosts
+    assert result.evidence == ComparisonEvidence((ComparisonGap.QUEUES_NOT_CAPTURED,), ())
+    assert row.changed_fields == ("max_queues",)
+    assert row.indeterminate_fields == ("captured_queue_count",)
+    assert row.before is not None and row.after is not None
+    assert row.before.captured_queue_count is row.before.queue_limit_minus_captured_count is None
+    assert row.after.captured_queue_count == 0
+    assert row.after.queue_limit_minus_captured_count == 2
+
+    empty = before.compare(after, before_vhosts=[], after_vhosts=[]).vhost_capacity
+    assert empty == VhostCapacityComparison(evidence=result.evidence)
+
+
+def test_vhost_capacity_uses_declaration_evidence_for_added_and_removed_vhosts() -> None:
+    before = ClusterAuditor(_capture(vhosts=[_vhost("/removed")], queues=[], exchanges=[], bindings=[]))
+    after = ClusterAuditor(
+        _capture(
+            vhosts=[_vhost("/added")],
+            queues=[],
+            exchanges=[],
+            bindings=[],
+            parameters=[_vhost_limits("/limit-only", {"max-queues": 8})],
+            permissions=[_permission("/grant-only", "^$")],
+        )
+    )
+
+    report = before.compare(after)
+    added, grant_only, limit_only, removed = report.vhost_capacity.vhosts
+
+    assert report.vhosts.added == (added.vhost,) == ("/added",)
+    assert report.vhosts.removed == (removed.vhost,) == ("/removed",)
+    assert added.declaration_change == "added"
+    assert removed.declaration_change == "removed"
+    assert added.before is removed.after is None
+    assert added.after is not None and added.after.captured_queue_count == 0
+    assert removed.before is not None and removed.before.captured_queue_count == 0
+    assert grant_only.vhost == "/grant-only"
+    assert limit_only.vhost == "/limit-only"
+    assert grant_only.declaration_change is limit_only.declaration_change is None
+    assert grant_only.before is limit_only.before is None
+    assert limit_only.after is not None and limit_only.after.queue_limit_minus_captured_count == 8
+
+
+def test_vhost_capacity_respects_shared_projection_and_explicit_cluster_mapping() -> None:
+    def capture(cluster_id: str | None, cap: int) -> ClusterAuditor:
+        names = ["/hidden", "/pay"]
+        return ClusterAuditor(
+            _capture(
+                cluster_id,
+                vhosts=[_vhost(name) for name in names],
+                queues=[],
+                exchanges=[],
+                bindings=[],
+                parameters=[_vhost_limits(name, {"max-queues": cap}) for name in names],
+            )
+        )
+
+    before, after = capture(None, 5), capture(_CLUSTER, 7)
+    scoped = compare_captures(
+        before, after, cluster_id=_CLUSTER, before_vhosts=["/pay", "/hidden"], after_vhosts=["/pay"]
+    ).vhost_capacity
+    empty = before.compare(after, cluster_id=_CLUSTER, before_vhosts=["/pay"], after_vhosts=[]).vhost_capacity
+    (row,) = scoped.vhosts
+    assert (row.cluster_id, row.vhost) == (_CLUSTER, "/pay")
+    assert row.changed_fields == ("max_queues",)
+    assert scoped.evidence == ComparisonEvidence(
+        (ComparisonGap.OUTSIDE_SHARED_SCOPE,), (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
+    )
+    assert empty == VhostCapacityComparison(evidence=scoped.evidence)
+    with pytest.raises(TopologyAnalysisError, match="conflicting cluster IDs"):
+        after.compare(capture("other", 7), cluster_id=_CLUSTER)
 
 
 def _policy_snapshot(

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.client._capture_sanitization import _SHOVEL_SETTING_TYPES, CaptureSanitizer
 from rabbitmq_management_sdk.client._permission_exposure_comparison import compare_permission_exposure
+from rabbitmq_management_sdk.client._vhost_capacity_comparison import compare_vhost_capacity
 from rabbitmq_management_sdk.client.audit_capture import AuditCapture, _captured_cluster_ids
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
 from rabbitmq_management_sdk.exceptions import TopologyAnalysisError
@@ -559,7 +560,7 @@ def compare_captures(
     routing_contracts: Sequence[RoutingContract] = (),
     policy_contracts: Sequence[PolicyContract] = (),
 ) -> CaptureComparison:
-    """Compare declarations, grants, bindings, settings, and contract outcomes offline.
+    """Compare declarations, grants, vhost capacity, settings, and contract outcomes offline.
 
     Args:
         before: Baseline audit input.
@@ -660,11 +661,12 @@ def _compare(
                     yield PolicyId(parameter.vhost, parameter.name, kind, cluster_id), attributes
 
     permissions, topic_permissions = _compare_permission_sections(before, after, cluster_id, scope, scope_gaps)
+    vhost_declarations = _compare_declarations(vhosts(before), vhosts(after), str, evidence("vhosts"))
     return CaptureComparison(
         cluster_id=cluster_id,
         before_vhosts=tuple(sorted(before.vhosts)) if before.vhosts is not None else None,
         after_vhosts=tuple(sorted(after.vhosts)) if after.vhosts is not None else None,
-        vhosts=_compare_declarations(vhosts(before), vhosts(after), str, evidence("vhosts")),
+        vhosts=vhost_declarations,
         queues=_compare_declarations(
             nodes(before, NodeKind.QUEUE), nodes(after, NodeKind.QUEUE), node_sort_key, evidence("queues")
         ),
@@ -714,4 +716,5 @@ def _compare(
         permission_exposure=compare_permission_exposure(
             before.auditor, after.auditor, permissions, topic_permissions, scope
         ),
+        vhost_capacity=compare_vhost_capacity(before, after, cluster_id, scope, scope_gaps, vhost_declarations),
     )

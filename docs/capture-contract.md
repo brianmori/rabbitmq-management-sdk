@@ -187,6 +187,7 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | A definitions section is omitted | Some schema collections default to empty; successful parsing does not prove that section was captured or empty on the broker. |
 | A section is explicitly `[]` | The capture contains an empty list; completeness still depends on acquisition scope. |
 | The `bindings` section is omitted | Ordinary exchange routing has an open branch because matching bindings may be missing. An explicit `bindings: []` records zero captured bindings. A contained default exchange still routes implicitly by queue name. |
+| The `queues` section is omitted | The vhost capacity comparison leaves the declaration count and queue-limit difference unavailable. An explicit `queues: []` can establish zero captured declarations for a represented vhost in scope. |
 | `permissions` or `topic_permissions` is omitted | That declaration section and its exposure counts are unavailable. An explicit empty list instead supplies a section with no captured grants and zero counts. |
 | A matching vhost limit runtime parameter has `value: []` | Both caps are explicitly empty in that parameter. A missing `parameters` section does not establish this. A supplied embedded vhost limit object can provide fallback evidence. |
 | A recognized argument-map key is omitted | No value for that key was captured. Policy/default resolution may still be needed. |
@@ -228,6 +229,10 @@ See [queue limits and retention](queue-limits.md#read-capture-evidence) for
 the field presence and effective policy evidence used by the limits audit.
 See the [vhost permissions and limits inventory](vhost-permissions.md) for
 cluster definitions evidence for vhost-level queue and connection caps.
+The [vhost capacity comparison](capture-comparison.md#compare-vhost-limits-and-captured-queue-counts)
+uses the existing bundle's queue section presence and retains limit evidence
+even when the declaration count is unavailable. Topology-only replay without
+definitions preserves limits and leaves the count unavailable.
 The [principal lookup](vhost-permissions.md#look-up-a-principal-across-vhosts)
 uses tags and grants from the existing bundle and tracks presence for each
 of the three sections independently. The

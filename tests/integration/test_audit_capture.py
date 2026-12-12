@@ -48,6 +48,8 @@ from rabbitmq_management_sdk.topology import (
     RoutingContract,
     RoutingVerdict,
     TopologyEdge,
+    VhostLimit,
+    VhostLimitStatus,
     VhostPermission,
     VhostTopicPermission,
 )
@@ -765,6 +767,74 @@ def test_compare_policy_contract_between_a_saved_bundle_and_an_auditor(
     assert change.after.verdict is RoutingVerdict.VIOLATED
     assert change.before == reverse.after
     assert change.after == reverse.before
+
+
+@pytest.mark.parametrize("queues_captured", [True, False])
+def test_compare_vhost_capacity_after_saved_bundle_and_trusted_graph_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, queues_captured: bool
+) -> None:
+    vhost = "/pay"
+
+    def definitions(cap: int, *, include_queues: bool) -> dict[str, object]:
+        payload: dict[str, object] = {
+            "vhosts": [_vhost(vhost)],
+            "global_parameters": [{"name": "internal_cluster_id", "value": "broker"}],
+            "parameters": [
+                {"component": "vhost-limits", "name": "limits", "vhost": vhost, "value": {"max-queues": cap}}
+            ],
+        }
+        if include_queues:
+            payload["queues"] = [_queue("declared", vhost)]
+        return payload
+
+    baseline = definitions(2, include_queues=queues_captured)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=baseline)
+        if request.url.path == "/api/queues":
+            observation = _observed_queue("observation-only", vhost).model_dump(mode="json", by_alias=True)
+            return httpx2.Response(200, json=_page(request, [observation]))
+        assert request.url.path == "/api/exchanges"
+        return httpx2.Response(200, json=_page(request, []))
+
+    path = tmp_path / "before.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    saved = AuditCapture.load(path)
+    direct = ClusterAuditor(ClusterDefinitionsResponse.model_validate(baseline))
+    later = ClusterAuditor(ClusterDefinitionsResponse.model_validate(definitions(1, include_queues=True)))
+
+    report = compare_captures(saved, later).vhost_capacity
+    assert report == direct.compare(later).vhost_capacity
+    (forward,) = report.vhosts
+    (reverse,) = later.compare(saved).vhost_capacity.vhosts
+    assert (forward.before, forward.after) == (reverse.after, reverse.before)
+    assert forward.changed_fields == ("max_queues",)
+    assert forward.before is not None and forward.after is not None
+    assert forward.before.captured_queue_count == (1 if queues_captured else None)
+    assert forward.before.queue_limit_minus_captured_count == (1 if queues_captured else None)
+    assert forward.after.captured_queue_count == 1
+    assert forward.after.queue_limit_minus_captured_count == 0
+    assert report.evidence.before == (() if queues_captured else (ComparisonGap.QUEUES_NOT_CAPTURED,))
+    assert pickle.loads(pickle.dumps(report)) == report
+
+    transferred_before, transferred_after = (
+        ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+        for auditor in (saved.to_auditor(), later)
+    )
+    topology_only = transferred_before.compare(transferred_after).vhost_capacity
+    (row,) = topology_only.vhosts
+    gap = (ComparisonGap.DEFINITIONS_NOT_CAPTURED,)
+    assert topology_only.evidence == ComparisonEvidence(gap, gap)
+    assert row.before is not None and row.after is not None
+    assert row.before.max_queues == VhostLimit(VhostLimitStatus.CAPPED, 2)
+    assert row.after.max_queues == VhostLimit(VhostLimitStatus.CAPPED, 1)
+    assert row.changed_fields == ("max_queues",)
+    assert row.indeterminate_fields == ("captured_queue_count",)
+    for side in (row.before, row.after):
+        assert side.captured_queue_count is side.queue_limit_minus_captured_count is None
 
 
 def test_compare_captured_grants_after_sanitized_replay_and_trusted_graph_transfer(
