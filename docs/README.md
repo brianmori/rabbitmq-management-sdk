@@ -13,6 +13,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   observed policy selections, effective queue settings, and routing and
   policy contract outcomes.
 - [Compare permission exposure fields and management tags](capture-comparison.md#compare-exposure-fields-and-management-tags).
+- [Explain concrete AMQP permission checks](vhost-permissions.md#explain-concrete-amqp-permission-checks) and [compare the same examples across captures](capture-comparison.md#compare-concrete-amqp-permission-checks).
 - [Compare vhost limits and captured queue counts](capture-comparison.md#compare-vhost-limits-and-captured-queue-counts).
 - [Trace configured paths](topology-tracing.md) upstream or downstream from a
   queue, exchange, or shovel.

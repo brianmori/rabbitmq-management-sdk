@@ -193,7 +193,7 @@ hosts are namespaces, so retaining them does not add routing nodes or edges.
 | --- | --- |
 | `ClusterDefinitionsResponse` | Declared queues and exchanges, binding-section presence and binding rows with their argument-map evidence, regular and operator policy declarations, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
 | `QueueResponse` records | Selected regular/operator policy names and effective policy definitions, direct dead-letter arguments when the definition argument map is omitted, queue-type consistency, observed exclusivity, and available quorum members, leader, and online members for declared queues |
-| `ExchangeResponse` records | Selected policy names when supplied, omitted alternate-exchange arguments, and attributes for referenced broker-created exchanges omitted by definitions exports |
+| `ExchangeResponse` records | Selected policy names when supplied, omitted alternate-exchange arguments, attributes for referenced broker-created exchanges, and exact type and internal flags for concrete permission checks |
 | `in_cluster_amqp_hosts` | Evidence that hosted AMQP shovel endpoints belong to this cluster |
 | `cluster_label` | Optional presentation label, independent of the captured broker name; it never changes graph identity or topology equality |
 
@@ -213,6 +213,13 @@ users section. Its value is `None` if the section was omitted. Together with
 the existing vhost grant records, it supports the
 [principal lookup](vhost-permissions.md#look-up-a-principal-across-vhosts)
 after direct construction, capture replay, and trusted graph transfer.
+
+The [concrete permission checks](vhost-permissions.md#explain-concrete-amqp-permission-checks)
+also use captured broker version evidence, the presence of a declared
+exchange's internal flag, and type and flag observations by exact
+exchange identity. These observations can answer a permission question
+about an exchange omitted from the definitions export while leaving the
+routing graph's node selection unchanged.
 
 `ClusterTopology.policy_inventory` retains declaration headers and explicit
 selection evidence, including the distinction between omitted and null

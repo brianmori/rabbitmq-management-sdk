@@ -50,6 +50,11 @@ from rabbitmq_management_sdk.topology.models import (
 )
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key, node_sort_key
 from rabbitmq_management_sdk.topology.parser import _binding_edge
+from rabbitmq_management_sdk.topology.permission_operations import (
+    PermissionOperationComparison,
+    explain_permission_operations,
+    validate_permission_batch,
+)
 from rabbitmq_management_sdk.topology.policy_contracts import _validate_policy_contracts
 from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
 from rabbitmq_management_sdk.topology.queue_limits import _retained_queue_limits
@@ -64,6 +69,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
     from rabbitmq_management_sdk.topology.models import QueueNode, TopologyEdge
     from rabbitmq_management_sdk.topology.ordering import NodeSortKey
+    from rabbitmq_management_sdk.topology.permission_operations import PermissionOperationBatch
     from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
     from rabbitmq_management_sdk.topology.principal_permissions import PrincipalPermissionsInventory
     from rabbitmq_management_sdk.topology.queue_configuration import _ResolvedSetting
@@ -552,7 +558,7 @@ def _policy_outcomes(capture: _Input, contracts: tuple[PolicyContract, ...]) -> 
     )
 
 
-def compare_captures(
+def compare_captures(  # noqa: PLR0913
     before: ClusterAuditor | AuditCapture,
     after: ClusterAuditor | AuditCapture,
     *,
@@ -562,6 +568,7 @@ def compare_captures(
     routing_contracts: Sequence[RoutingContract] = (),
     policy_contracts: Sequence[PolicyContract] = (),
     quorum_resilience: QuorumResilienceComparisonRequest | None = None,
+    permission_operations: PermissionOperationBatch | None = None,
 ) -> CaptureComparison:
     """Compare declarations, grants, vhost capacity, settings, and contract outcomes offline.
 
@@ -576,6 +583,8 @@ def compare_captures(
         policy_contracts: Queue policy conditions to evaluate against both inputs.
         quorum_resilience: Optional quorum placement and failure scenarios with
             separate failure-domain mappings for the two captures.
+        permission_operations: Optional batch of concrete permission questions
+            to evaluate independently on both captures.
 
     Returns:
         Confirmed deltas within the shared scope and any evidence gaps.
@@ -588,6 +597,8 @@ def compare_captures(
     identity = _cluster_id(baseline, later, cluster_id)
     if quorum_resilience is not None and not isinstance(quorum_resilience, QuorumResilienceComparisonRequest):
         raise TopologyAnalysisError("quorum_resilience must be a QuorumResilienceComparisonRequest or None")
+    if permission_operations is not None:
+        validate_permission_batch(permission_operations)
     _validate_contracts(routing_contracts)
     if any(contract.origin.cluster_id not in {None, "", identity} for contract in routing_contracts):
         raise TopologyAnalysisError("Routing contract origins must belong to the compared cluster")
@@ -603,7 +614,25 @@ def compare_captures(
     else:
         scope = baseline.vhosts & later.vhosts
     scope_gaps = () if baseline.vhosts == later.vhosts else (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
-    return _compare(baseline, later, identity, scope, scope_gaps, routing, policy, quorum_resilience)
+    comparison = _compare(baseline, later, identity, scope, scope_gaps, routing, policy, quorum_resilience)
+    if permission_operations is None or not permission_operations.questions:
+        return comparison
+    left, right = (
+        explain_permission_operations(
+            side.auditor.topology,
+            side.auditor.principal_permissions_inventory(),
+            permission_operations,
+            cluster_id=identity,
+            vhosts=side.vhosts,
+        )
+        for side in (baseline, later)
+    )
+    return replace(
+        comparison,
+        permission_operations=tuple(
+            PermissionOperationComparison(old, new) for old, new in zip(left, right, strict=True)
+        ),
+    )
 
 
 def _compare(

@@ -1148,6 +1148,14 @@ class ClusterTopology:
     treating their binding edges as supplied evidence. Section and binding
     argument capture evidence participate in graph equality and hashing.
 
+    ``captured_broker_versions`` retains the version evidence for concrete
+    permission checks. ``exchange_internal_not_captured`` identifies nodes
+    whose export omitted that flag. ``observed_exchange_attributes`` retains
+    exact exchange identities, types, and internal flags from observations.
+    ``supplemented_exchange_ids`` identifies exchanges added to the
+    routing graph through references. Permission checks use separate
+    declaration and observation evidence for those identities.
+
     The typed node collections retain resource attributes. ``nodes``,
     ``all_node_ids``, and ``nodes_by_id`` provide cached unified graph views.
     """
@@ -1164,6 +1172,10 @@ class ClusterTopology:
     policy_inventory: PolicyInventory = field(default_factory=PolicyInventory)
     captured_users: tuple[CapturedUser, ...] | None = None
     bindings_captured: bool = True
+    captured_broker_versions: tuple[str, ...] = ()
+    exchange_internal_not_captured: frozenset[NodeId] = frozenset()
+    observed_exchange_attributes: frozenset[tuple[NodeId, str, bool]] = frozenset()
+    supplemented_exchange_ids: frozenset[NodeId] = frozenset()
     _bindings_without_captured_arguments: frozenset[TopologyEdge] = field(init=False, repr=False)
     _nodes: frozenset[TopologyNode] = field(init=False, repr=False, compare=False, hash=False)
     _all_node_ids: frozenset[NodeId] = field(init=False, repr=False, compare=False, hash=False)
@@ -1204,6 +1216,7 @@ class ClusterTopology:
 
         if len({vhost.name for vhost in self.vhosts}) != len(self.vhosts):
             raise TopologyValidationError("conflicting virtual host metadata for the same name")
+        self._validate_permission_evidence()
 
         seen: dict[NodeId, ExchangeNode | QueueNode | ShovelNode] = {}
         all_nodes: tuple[TopologyNode, ...] = (*self.exchanges, *self.queues, *self.shovels)
@@ -1234,6 +1247,35 @@ class ClusterTopology:
         object.__setattr__(self, "_all_node_ids", frozenset(seen))
         object.__setattr__(self, "_nodes_by_id", MappingProxyType(dict(seen)))
 
+    def _validate_permission_evidence(self) -> None:
+        versions = self.captured_broker_versions
+        if not isinstance(versions, tuple) or any(not isinstance(version, str) or not version for version in versions):
+            raise TopologyValidationError("ClusterTopology.captured_broker_versions must contain nonempty strings")
+        object.__setattr__(self, "captured_broker_versions", tuple(sorted(set(versions))))
+        if not isinstance(self.supplemented_exchange_ids, frozenset) or any(
+            not isinstance(identity, NodeId)
+            or identity.kind != NodeKind.EXCHANGE
+            or identity.cluster_id != self.cluster_id
+            for identity in self.supplemented_exchange_ids
+        ):
+            raise TopologyValidationError("Supplemented exchange IDs must identify exchanges in the topology cluster")
+        if not isinstance(self.exchange_internal_not_captured, frozenset) or (
+            self.exchange_internal_not_captured
+            and not self.exchange_internal_not_captured <= {exchange.id for exchange in self.exchanges}
+        ):
+            raise TopologyValidationError("Missing exchange internal flags must refer to contained exchanges")
+        if not isinstance(self.observed_exchange_attributes, frozenset):
+            raise TopologyValidationError("Observed exchange attributes must be a frozenset")
+        for observation in self.observed_exchange_attributes:
+            if not isinstance(observation, tuple):
+                raise TopologyValidationError("Observed exchange attributes must be tuples")
+            match observation:
+                case (NodeId(kind=NodeKind.EXCHANGE, cluster_id=cluster_id), str(), bool()) if (
+                    cluster_id == self.cluster_id
+                ):
+                    continue
+            raise TopologyValidationError("Observed exchange attributes require an exchange identity, type, and flag")
+
     def __reduce__(
         self,
     ) -> tuple[
@@ -1251,6 +1293,10 @@ class ClusterTopology:
             PolicyInventory,
             tuple[CapturedUser, ...] | None,
             bool,
+            tuple[str, ...],
+            frozenset[NodeId],
+            frozenset[tuple[NodeId, str, bool]],
+            frozenset[NodeId],
         ],
     ]:
         """Serialize canonical graph data and rebuild derived caches on load."""
@@ -1269,6 +1315,10 @@ class ClusterTopology:
                 self.policy_inventory,
                 self.captured_users,
                 self.bindings_captured,
+                self.captured_broker_versions,
+                self.exchange_internal_not_captured,
+                self.observed_exchange_attributes,
+                self.supplemented_exchange_ids,
             ),
         )
 

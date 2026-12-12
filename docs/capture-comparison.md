@@ -246,6 +246,34 @@ cluster evidence independently of that intersection. The comparison uses
 the same retained evidence from file-loaded auditors, saved bundles, and
 trusted topology transfer. [Single-capture exposure report](vhost-permissions.md#summarize-captured-permission-exposure).
 
+## Compare concrete AMQP permission checks
+
+Pass a `PermissionOperationBatch` as `permission_operations` to
+`before.compare(after, ...)` or `compare_captures(before, after, ...)`.
+Each `PermissionOperationComparison` row contains `before` and `after`
+explanations for the same question, in caller order. Each side uses its
+own capture version, grant patterns, resources, and vhost scope. An
+out-of-scope side reports `outside_vhost_scope`. Source and resource
+identities use the comparison's cluster ID, including any explicit
+mapping.
+
+`changed` is `True` for a transition between `pass` and `fail`, and
+`False` when both determined outcomes agree. It is `None` if either
+side is `undetermined`. For example, removing an exact topic grant from
+a complete section can change a publish question from `fail` to
+`pass`. Omitting the section leaves the later result undetermined.
+Each side retains gaps even if another check settles the conjunction.
+For example, one capture can fail a topic-key check on a UTF-8 named
+exchange while the other matches the key and retains an unsupported
+ordinary name check. The later result is undetermined and `changed`
+is `None`.
+An unrelated binding can affect the routing graph without supplying
+permission evidence for its predeclared exchange. Candidate patterns in
+these explanations use field-level redaction. The separate
+`permissions` and `topic_permissions` changes retain raw grant patterns.
+With no batch, the `permission_operations` field is empty.
+[Runnable offline example and assumptions](vhost-permissions.md#explain-concrete-amqp-permission-checks).
+
 ## Compare vhost limits and captured queue counts
 
 Both captures contain the same 18 queue declarations in `/pay`. The later
@@ -593,6 +621,7 @@ and removals remain in the `queues` declaration comparison.
 | `bindings` | Added and removed binding edges in canonical edge order. Endpoints, destination kind, routing key, and the complete argument map form the identity. Parallel bindings stay distinct. An argument change removes one binding identity and adds another. |
 | `permissions`, `topic_permissions` | Separate added, removed, changed, and ambiguous grant declarations in the shared vhost scope. Topic identity includes the exchange. Each section has independent presence evidence. |
 | `permission_exposure` | Scoped grant identities, literal field transitions, counts, and conflicts by principal, plus cluster-level management tag evidence. |
+| `permission_operations` | Opt-in before and after explanations for the same concrete AMQP examples, with per-side evidence and outcomes in caller order. |
 | `vhost_capacity` | Vhost queue and connection limits, distinct captured queue counts, and the signed queue limit minus count. Rows retain independent changes and gaps within the shared scope. |
 | `quorum_resilience` | Opt-in comparison of retained quorum placement, caller domain assignments, and modeled failure scenarios within the shared vhost scope. An omitted request gives `None`. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |

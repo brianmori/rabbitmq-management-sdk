@@ -78,11 +78,11 @@ The JSON file contains `manifest`, `definitions`, `queues`, and
 `manifest.schema_version`. The manifest records the cluster-wide request paths,
 the UTC start and finish of each endpoint read, the broker's cluster ID and
 name when available, and the broker version and its source. The manifest
-prefers the version in definitions and can fall back to the client's earlier
-overview request.
-A version override supplies neither overview evidence nor a captured broker
-version. Offline audit semantics continue to use the version present in the
-definitions.
+uses a version established by the definitions when available and can fall
+back to the client's earlier overview request. Concrete permission checks
+use the resolved definitions version or captured overview in replay. Queue
+and quorum configuration analysis continues to use the definitions. A
+client version override only selects client behavior.
 
 Each listing's manifest records the requested page size and the broker's
 reported page number, page count, page size, total count, filtered count,
@@ -101,16 +101,41 @@ with `AuditCaptureError` before returning a capture for replay.
 - Definitions can supply one distinct nonempty `internal_cluster_id`. Repeated
   copies of the same ID are permitted. A nonempty manifest ID must match the
   definitions ID. Empty or absent IDs supply no identity evidence.
-- When `broker_version_source` is `definitions`, `broker_version` must match
-  the version resolved from `rabbitmq_version`, `rabbit_version`, or
-  `product_version` in that order. Overview fallback is available when
-  definitions supply no version and the client captured an overview version.
+- `rabbitmq_version` and `rabbit_version` are direct broker version claims.
+  If both have values, they must agree. When neither has a value, legacy
+  `product_version` is used for `product_name: "RabbitMQ"` or an omitted
+  product name. A different product name leaves `product_version` as
+  branding metadata. RabbitMQ can override the displayed product version
+  independently of the broker version.
+  [4.2.9 version metadata](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit.erl#L1395-L1457),
+  [4.3.8 version metadata](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit.erl#L1394-L1456).
+- A manifest version attributed to the definitions must match their resolved
+  version. [Legacy branded manifests](#replay-legacy-branded-product-versions)
+  can retain a matching product claim when definitions supply no broker
+  version. Collection checks the captured overview against the resolved
+  version when both exist. Loading also checks any overview claim in the
+  manifest against the definitions. Disagreement raises `AuditCaptureError`.
 
 These checks establish internal consistency. Authenticity requires independent
 evidence.
 
 Capture failures raise `AuditCaptureError`. Failed HTTP reads identify the path
 and, when applicable, page and status without including broker response bodies.
+
+#### Replay legacy branded product versions
+
+The schema-1 collector in `48986b9` could copy a branded
+`product_version` into the manifest's `broker_version` with source
+`definitions`. When the definitions supply no broker version, loading
+accepts that legacy claim only if it exactly matches the nonempty
+`product_version` retained in the definitions. Saving the loaded bundle
+preserves the recorded manifest and branding metadata.
+
+The retained claim is product provenance. Concrete permission checks
+report `broker_version_not_captured` when that is the only version claim,
+even if the product version resembles a supported release such as
+`4.3.8`. Newly collected branded captures use the broker version rules
+above.
 
 ### Sanitization in the supported collector
 
@@ -248,6 +273,20 @@ membership at cluster scope when both captures supply known tags.
 The [grant comparison](capture-comparison.md#compare-ordinary-and-topic-permission-declarations)
 uses those same independent grant flags to establish additions and removals
 within the shared scope.
+The [concrete permission checks](vhost-permissions.md#explain-concrete-amqp-permission-checks)
+retain the resolved broker version or a saved bundle's captured overview for
+trusted topology transfer. Standalone definitions with conflicting broker
+version fields leave operation results undetermined. The topology also
+retains exchange declarations and exact exchange type and internal flags
+from positive observations. The broker's
+definitions export omits the exchange `internal` field and excludes most
+internal exchanges. Supply matching exchange observations for direct publish
+questions that need this evidence. Absent resource declarations or
+observations leave existence unresolved for a named exchange, even when
+a binding makes that exchange appear in the routing graph.
+[4.2.9 exchange export](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_definitions.erl#L1091-L1114),
+[4.3.8 exchange export](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_definitions.erl#L1122-L1145).
+
 See [reverse policy lookup](policy-inventory.md) for resource-level selection
 evidence and the limits of standard exchange observations.
 

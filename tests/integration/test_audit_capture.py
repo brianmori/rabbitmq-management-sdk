@@ -40,6 +40,10 @@ from rabbitmq_management_sdk.topology import (
     EdgeKind,
     NodeId,
     NodeKind,
+    PermissionOperationBatch,
+    PermissionOperationGap,
+    PermissionOperationQuestion,
+    PermissionOperationStatus,
     PolicyCondition,
     PolicyContract,
     PolicyExchangeReferenceStatus,
@@ -64,6 +68,8 @@ if TYPE_CHECKING:
 
 pytestmark = pytest.mark.integration
 _FIXTURES = Path(__file__).parent / "rmq-4.2"
+# Saved directly by the 48986b9 collector against synthetic Management API responses.
+_LEGACY_CAPTURES = Path(__file__).parent / "audit-capture"
 
 
 def _client(
@@ -1263,6 +1269,7 @@ def test_empty_resources_and_version_provenance(
     (page,) = capture.manifest.queues.pages
     assert (page.page, page.page_count, page.item_count) == (1, 0, 0)
     assert not capture.to_auditor().topology.nodes
+    assert capture.to_auditor().topology.captured_broker_versions == (("4.3.8",) if detect_version else ())
     data = json.loads(path.read_text())
     assert data["definitions"]["rabbitmq_version"] is None
     assert data["queues"] == data["exchanges"] == []
@@ -1271,6 +1278,314 @@ def test_empty_resources_and_version_provenance(
     path.write_text(json.dumps(data), encoding="utf-8")
     with pytest.raises(AuditCaptureError, match="broker version"):
         AuditCapture.load(path)
+
+
+@pytest.mark.parametrize("product_version", ["10.0.0", "4.3.8"])
+def test_replay_preserves_legacy_branded_version_claim_without_using_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, product_version: str
+) -> None:
+    fixture = _LEGACY_CAPTURES / f"48986b9-branded-{product_version}.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    legacy = AuditCapture.load(fixture)
+    assert legacy.manifest.schema_version == 1
+    assert (legacy.manifest.broker_version, legacy.manifest.broker_version_source) == (product_version, "definitions")
+
+    path = tmp_path / "resaved.json"
+    legacy.save(path)
+    assert json.loads(path.read_text(encoding="utf-8")) == payload
+    resaved = AuditCapture.load(path)
+    replay = resaved.to_auditor()
+    transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(replay.topology)))
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=payload["definitions"])
+        assert request.url.path in {"/api/queues", "/api/exchanges"}
+        return httpx2.Response(200, json=_page(request, payload[request.url.path.removeprefix("/api/")]))
+
+    with _client(monkeypatch, handler) as client:
+        fresh = client.collect_audit_capture()
+    assert fresh.manifest.broker_version is fresh.manifest.broker_version_source is None
+    assert replay.audit() == transferred.audit() == fresh.to_auditor().audit()
+    (vhost,) = replay.queue_type_inventory().vhosts
+    assert (vhost.vhost, vhost.queue_count) == ("/payments", 1)
+    (policy,) = replay.policy_inventory().policies
+    assert policy.declaration.id.name == "queue-ttl"
+    (quorum,) = replay.quorum_delivery_configuration()
+    assert quorum.configuration.broker_version is None
+
+    batch = PermissionOperationBatch(
+        "amqp091",
+        "rabbit_auth_backend_internal",
+        (PermissionOperationQuestion("writer", "/payments", "basic.publish", "", routing_key="sink"),),
+    )
+    (operation,) = replay.explain_permission_operations(batch)
+    assert operation.broker_versions == ()
+    assert operation.status == PermissionOperationStatus.UNDETERMINED
+    assert operation.gaps == (PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED,)
+    assert transferred.explain_permission_operations(batch) == (operation,)
+
+    supported = ClusterAuditor(
+        ClusterDefinitionsResponse.model_validate({**payload["definitions"], "rabbitmq_version": "4.3.8"})
+    )
+    (passing,) = supported.explain_permission_operations(batch)
+    assert passing.status == PermissionOperationStatus.PASS
+    comparison = compare_captures(resaved, supported, permission_operations=batch)
+    assert comparison == replay.compare(supported, permission_operations=batch)
+    assert (
+        comparison.permission_operations
+        == transferred.compare(supported, permission_operations=batch).permission_operations
+    )
+    (change,) = comparison.permission_operations
+    assert change.before == operation and change.after == passing
+    assert change.changed is None
+
+
+@pytest.mark.parametrize(
+    ("manifest_fields", "definition_fields", "diagnostic"),
+    [
+        pytest.param({"broker_version": "10.0.1"}, {}, "broker version", id="mismatched-product-version"),
+        pytest.param({"broker_version": None}, {}, "broker version", id="missing-legacy-claim"),
+        pytest.param({"broker_version_source": None}, {}, "broker version source", id="missing-source"),
+        pytest.param({"broker_version_source": "product_version"}, {}, "version 1 bundle", id="invalid-source"),
+        pytest.param(
+            {},
+            {"rabbitmq_version": "4.2.9", "rabbit_version": "4.3.8"},
+            "conflicting broker versions",
+            id="conflicting-direct-fields",
+        ),
+        pytest.param(
+            {},
+            {"rabbitmq_version": "4.3.8"},
+            "broker version",
+            id="branding-cannot-override-direct-version",
+        ),
+        pytest.param(
+            {"broker_version_source": "overview"},
+            {"rabbitmq_version": "4.3.8"},
+            "overview and definitions disagree",
+            id="conflicting-overview",
+        ),
+    ],
+)
+def test_legacy_branded_bundle_still_rejects_inconsistent_version_claims(
+    tmp_path: Path, manifest_fields: dict[str, object], definition_fields: dict[str, str], diagnostic: str
+) -> None:
+    fixture = _LEGACY_CAPTURES / "48986b9-branded-10.0.0.json"
+    payload = json.loads(fixture.read_text(encoding="utf-8"))
+    payload["manifest"].update(manifest_fields)
+    payload["definitions"].update(definition_fields)
+    path = tmp_path / "inconsistent.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    with pytest.raises(AuditCaptureError, match=diagnostic):
+        AuditCapture.load(path)
+
+
+@pytest.mark.parametrize(
+    ("metadata", "overview", "version", "source", "gap"),
+    [
+        ({"product_name": "RabbitMQ", "product_version": "4.2.9"}, None, "4.2.9", "definitions", None),
+        ({"product_version": "4.3.8"}, None, "4.3.8", "definitions", None),
+        (
+            {"product_name": "Example Platform", "product_version": "4.2.9"},
+            None,
+            None,
+            None,
+            PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED,
+        ),
+        (
+            {"product_name": "Example Platform", "product_version": "4.2.9"},
+            "4.3.8",
+            "4.3.8",
+            "overview",
+            None,
+        ),
+        (
+            {"product_name": "Example Platform", "product_version": "10", "rabbit_version": "4.2.9"},
+            None,
+            "4.2.9",
+            "definitions",
+            None,
+        ),
+        (
+            {
+                "product_name": "Example Platform",
+                "product_version": "10.0.0",
+                "rabbitmq_version": "4.3.8",
+                "rabbit_version": "4.3.8",
+            },
+            None,
+            "4.3.8",
+            "definitions",
+            None,
+        ),
+        (
+            {"product_name": "RabbitMQ", "product_version": "4.3.7"},
+            None,
+            "4.3.7",
+            "definitions",
+            PermissionOperationGap.UNSUPPORTED_BROKER_VERSION,
+        ),
+        ({}, None, None, None, PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED),
+    ],
+)
+def test_operation_version_provenance_from_definitions_or_overview(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    metadata: dict[str, str],
+    overview: str | None,
+    version: str | None,
+    source: str | None,
+    gap: PermissionOperationGap | None,
+) -> None:
+    payload: dict[str, object] = {
+        **metadata,
+        "vhosts": [_vhost("/payments")],
+        "permissions": [{"vhost": "/payments", "user": "writer", "configure": "", "write": ".*", "read": ""}],
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/overview":
+            return httpx2.Response(200, json={"rabbitmq_version": overview, "cluster_name": "broker"})
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=payload)
+        return httpx2.Response(200, json=_page(request, []))
+
+    path = tmp_path / "capture.json"
+    with _client(monkeypatch, handler, detect_version=overview is not None) as client:
+        client.collect_audit_capture().save(path)
+    capture = AuditCapture.load(path)
+    assert (capture.manifest.broker_version, capture.manifest.broker_version_source) == (version, source)
+    batch = PermissionOperationBatch(
+        "amqp091",
+        "rabbit_auth_backend_internal",
+        (PermissionOperationQuestion("writer", "/payments", "basic.publish", "", routing_key="events"),),
+    )
+    replay = capture.to_auditor()
+    (result,) = replay.explain_permission_operations(batch)
+    assert result.broker_versions == ((version,) if version else ())
+    assert result.gaps == ((gap,) if gap else ())
+    assert result.status == (PermissionOperationStatus.UNDETERMINED if gap else PermissionOperationStatus.PASS)
+    transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(replay.topology)))
+    assert transferred.explain_permission_operations(batch) == (result,)
+    if source != "overview":
+        direct = ClusterAuditor(ClusterDefinitionsResponse.model_validate(payload))
+        assert direct.explain_permission_operations(batch) == (result,)
+    comparison = compare_captures(capture, transferred, cluster_id="mapped", permission_operations=batch)
+    assert (
+        comparison.permission_operations
+        == replay.compare(
+            transferred,
+            cluster_id="mapped",
+            permission_operations=batch,
+        ).permission_operations
+    )
+    (change,) = comparison.permission_operations
+    assert change.before == change.after
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [
+        {"rabbitmq_version": "4.2.9"},
+        {"product_name": "RabbitMQ", "product_version": "4.2.9"},
+    ],
+)
+def test_capture_rejects_conflicting_overview_and_definitions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, metadata: dict[str, str]
+) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/overview":
+            return httpx2.Response(200, json={"rabbitmq_version": "4.3.8", "cluster_name": "broker"})
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json={"vhosts": [], **metadata})
+        return httpx2.Response(200, json=_page(request, []))
+
+    with (
+        _client(monkeypatch, handler, detect_version=True) as client,
+        pytest.raises(AuditCaptureError, match="broker version"),
+    ):
+        client.collect_audit_capture()
+
+    path = tmp_path / "capture.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    data = json.loads(path.read_text())
+    data["manifest"].update(broker_version="4.3.8", broker_version_source="overview")
+    path.write_text(json.dumps(data), encoding="utf-8")
+    with pytest.raises(AuditCaptureError, match="broker version"):
+        AuditCapture.load(path)
+
+
+def test_permission_operations_replay_saved_version_and_trusted_topology(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hidden_hash = "synthetic-operation-user-hash"
+    exchange = _exchange("events", "/payments", "topic")
+    definitions: dict[str, object] = {
+        "vhosts": [_vhost("/payments")],
+        "users": [{"name": "payments-api", "tags": [], "password_hash": hidden_hash, "hashing_algorithm": "sha256"}],
+        "exchanges": [{key: value for key, value in exchange.items() if key != "internal"}],
+        "permissions": [
+            {"vhost": "/payments", "user": "payments-api", "configure": "", "write": "^events$", "read": ""}
+        ],
+        "topic_permissions": [
+            {
+                "vhost": "/payments",
+                "user": "payments-api",
+                "exchange": "events",
+                "write": r"^payments\.created$",
+                "read": "",
+            }
+        ],
+    }
+
+    def save(name: str, *, detect_version: bool) -> AuditCapture:
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/api/overview":
+                return httpx2.Response(200, json={"rabbitmq_version": "4.2.9", "cluster_name": "broker"})
+            if request.url.path == "/api/definitions":
+                return httpx2.Response(200, json=definitions)
+            if request.url.path == "/api/exchanges":
+                return httpx2.Response(200, json=_page(request, [exchange]))
+            return httpx2.Response(200, json=_page(request, []))
+
+        path = tmp_path / f"{name}.json"
+        with _client(monkeypatch, handler, detect_version=detect_version) as client:
+            client.collect_audit_capture().save(path)
+        assert hidden_hash not in path.read_text()
+        return AuditCapture.load(path)
+
+    batch = PermissionOperationBatch(
+        "amqp091",
+        "rabbit_auth_backend_internal",
+        (
+            PermissionOperationQuestion(
+                "payments-api", "/payments", "basic.publish", "events", routing_key="payments.refunded"
+            ),
+        ),
+    )
+    before = save("before", detect_version=True)
+    definitions["topic_permissions"] = []
+    after = save("after", detect_version=True)
+    unversioned = save("unversioned", detect_version=False)
+    baseline = before.to_auditor()
+    transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(baseline.topology)))
+    (result,) = baseline.explain_permission_operations(batch)
+    assert result.status == PermissionOperationStatus.FAIL
+    assert result.resources[0].internal is False
+    assert transferred.explain_permission_operations(batch) == (result,)
+    assert hidden_hash.encode() not in pickle.dumps(result)
+    comparison = compare_captures(before, after, cluster_id="mapped", permission_operations=batch)
+    baseline_vs_after = transferred.compare(after, cluster_id="mapped", permission_operations=batch)
+    assert comparison.permission_operations == baseline_vs_after.permission_operations
+    (change,) = comparison.permission_operations
+    assert change.after.status == PermissionOperationStatus.PASS and change.changed is True
+    (unknown,) = compare_captures(
+        before, unversioned, cluster_id="mapped", permission_operations=batch
+    ).permission_operations
+    assert unknown.after.gaps == (PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED,)
+    assert unknown.changed is None
 
 
 def test_interrupted_save_and_refusal_to_overwrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
