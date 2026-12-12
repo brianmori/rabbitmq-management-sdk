@@ -7,8 +7,6 @@ from dataclasses import dataclass, replace
 from functools import cached_property
 from typing import TYPE_CHECKING, Literal, cast
 
-from pydantic import ValidationError
-
 from rabbitmq_management_sdk._capture_text import _is_opaque_capture_text, _is_redaction_placeholder
 from rabbitmq_management_sdk.exceptions import TopologyParseError
 from rabbitmq_management_sdk.resources.v4.common import DeadLetterStrategy, OverflowBehaviour
@@ -36,11 +34,11 @@ if TYPE_CHECKING:
         ClusterExportQueue,
     )
     from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
+    from rabbitmq_management_sdk.topology._operator_policies import _NamedPolicySettings, _OperatorPolicyIndex
 
 type _Value = ConfigurationValue[str | int]
 type _ResolvedSetting = ConfigurationValue[int] | ConfigurationValue[str]
 type _Merge = Literal["left", "right", "min", "max", "limit"]
-type _Policy = tuple[str, Mapping[str, object]]
 
 _POLICY_MERGES: dict[str, _Merge] = {
     "delayed-retry-type": "right",
@@ -175,29 +173,15 @@ class _Resolver:
     selected_policy: str | None
     selection_captured: bool
     queue_type: str
+    operator_policies: _OperatorPolicyIndex
 
     @cached_property
-    def _regular(self) -> tuple[_Policy, ...]:
+    def _regular(self) -> tuple[_NamedPolicySettings, ...]:
         return tuple(
             (policy.name, policy.definition.root)
             for policy in self.definitions.policies
             if policy.vhost == self.queue.vhost and _apply_to_matches(policy.apply_to, NodeKind.QUEUE, self.queue_type)
         )
-
-    @cached_property
-    def _operator(self) -> tuple[tuple[_Policy, ...], frozenset[str]]:
-        candidates: list[_Policy] = []
-        malformed: set[str] = set()
-        for parameter in self.definitions.parameters:
-            if parameter.component == "operator_policy" and parameter.vhost == self.queue.vhost:
-                try:
-                    policy = parameter.as_operator_policy()
-                except ValidationError:
-                    malformed.add(parameter.name)
-                    continue
-                if policy is not None and _apply_to_matches(policy.apply_to, NodeKind.QUEUE, self.queue_type):
-                    candidates.append((parameter.name, policy.definition.root))
-        return tuple(candidates), frozenset(malformed)
 
     def _selected(self, key: str, *, operator: bool, minimum: int | None) -> _Value:
         if operator and key not in _POLICY_MERGES:
@@ -218,7 +202,11 @@ class _Resolver:
                 if operator
                 else ConfigurationUncertainty.POLICY_DEFINITIONS_NOT_CAPTURED
             )
-        candidates, malformed = self._operator if operator else (self._regular, frozenset())
+        candidates, malformed = (
+            self.operator_policies.for_queue_type(self.queue.vhost, self.queue_type)
+            if operator
+            else (self._regular, frozenset())
+        )
         if captured:
             matches = [values for policy_name, values in candidates if policy_name == name]
             if len(matches) != 1 or name in malformed:
