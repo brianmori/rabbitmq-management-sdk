@@ -52,6 +52,74 @@ validated in-memory responses. `before_auditor.compare(after_auditor, ...)`
 is the same operation with the auditor as the baseline. Auditors and bundles
 can be mixed. The comparison reads the evidence already held by the inputs.
 
+## Compare ordinary and topic permission declarations
+
+A deployment changes the ordinary write pattern for `payments-api` in
+`/payments` and removes that principal's topic grant on `events` in
+`/staging`. Ordinary grants carry configure, write, and read patterns for a
+vhost. Topic grants carry write and read patterns for an exchange in that
+vhost. This example uses synthetic definitions and runs with the SDK
+installed, without a broker.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+
+
+def capture(write: str, topics: list[dict[str, str]]) -> ClusterAuditor:
+    definitions = ClusterDefinitionsResponse.model_validate({
+        "global_parameters": [{"name": "internal_cluster_id", "value": "payments-broker"}],
+        "vhosts": [{"name": "/payments"}, {"name": "/staging"}],
+        "permissions": [{
+            "user": "payments-api", "vhost": "/payments",
+            "configure": "^$", "write": write, "read": "",
+        }],
+        "topic_permissions": topics,
+    })
+    return ClusterAuditor(definitions)
+
+
+before = capture(r"^payments\.in$", [{
+    "user": "payments-api", "vhost": "/staging", "exchange": "events",
+    "write": r"^payments\.created$", "read": "^$",
+}])
+after = capture(r"^payments\.out$", [])
+comparison = before.compare(after)
+
+(edit,) = comparison.permissions.changed
+assert edit.before and edit.after
+print(edit.identity.vhost, edit.identity.principal, edit.before[0].write_pattern, "->", edit.after[0].write_pattern)
+
+(removed,) = comparison.topic_permissions.removed
+print(removed.identity.vhost, removed.identity.principal, removed.identity.exchange, "removed")
+```
+
+```text
+/payments payments-api ^payments\.in$ -> ^payments\.out$
+/staging payments-api events removed
+```
+
+Each `PermissionComparison` has `added`, `removed`, `changed`, and `ambiguous`
+rows in vhost, principal, and (for topic grants) exchange order. Each
+`PermissionChange` holds a `PermissionId` with the shared cluster ID and
+the exact names. Its `before` and `after` tuples contain the distinct
+`VhostPermission` or `VhostTopicPermission` values in pattern order.
+The SDK compares literal pattern strings, including escapes and empty
+strings. The results describe captured declarations. Effective access
+requires separate evidence.
+
+An empty tuple establishes absence for the identity within the shared scope.
+An omitted section produces `permissions_not_captured` or
+`topic_permissions_not_captured` on the affected side and prevents definitive
+deltas for that category. Identical duplicate rows collapse to one declaration.
+Conflicting rows appear in `ambiguous` with an `ambiguous_declaration` gap
+on the affected side. If the opposite section is omitted, its values are
+`None`. If the opposite section establishes absence, `added` or `removed`
+also reports the identity. A pattern edit requires one distinct declaration
+on each side. Auditors reconstructed from a trusted topology use the retained
+grants and section flags, as do auditors replayed from sanitized bundles.
+[Permissions inventory](vhost-permissions.md).
+
 ## Compare policy contract outcomes
 
 A queue can keep selecting the same policy when a deployment increases its
@@ -231,6 +299,7 @@ and removals remain in the `queues` declaration comparison.
 | --- | --- |
 | `vhosts`, `queues`, `exchanges`, `shovels`, `regular_policies`, `operator_policies` | Added and removed identities from captured definitions. The `attributes` rows name changed or unavailable fields for identities present on both sides. Queue and exchange shapes use captured declaration arguments and flags. Vhosts compare their default queue type, regular policies compare their selector and definition fields, and operator policies compare their captured configuration. Shovels report endpoint and acknowledgement changes under `value` and name the supported transfer settings that changed. A shovel URI comparison uses its credential-free capture form. |
 | `bindings` | Added and removed binding edges in canonical edge order. Endpoints, destination kind, routing key, and the complete argument map form the identity. Parallel bindings stay distinct. An argument change removes one binding identity and adds another. |
+| `permissions`, `topic_permissions` | Separate added, removed, changed, and ambiguous grant declarations in the shared vhost scope. Topic identity includes the exchange. Each section has independent presence evidence. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
 | `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, with before-and-after values and resolution evidence. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |
@@ -247,7 +316,7 @@ cluster. Use the captured ID as the mapping when one side already has it.
 Conflicting captured IDs raise `TopologyAnalysisError`, even with a mapping.
 Contract resource IDs with an omitted cluster ID use the comparison's
 cluster ID, including the queue and expected policy or exchange in a policy
-contract. Reported declarations, bindings, policy selections, and routing
+contract. Reported declarations, grants, bindings, policy selections, and routing
 destinations also use that identity.
 
 Pass `before_vhosts` and `after_vhosts` for manually assembled projections
@@ -273,9 +342,9 @@ explicit null differs from a missing field, and capture-local redaction
 tokens cannot establish equality across captures. A redacted shovel transfer
 setting is indeterminate. Supplemented exchanges and runtime statistics provide
 other audit evidence and do not count as declarations. A topology-only auditor
-can still supply retained policy observations and effective queue settings. The
+can supply retained grants, policy observations, and effective queue settings. The
 effective comparison reports the available queue setting changes alongside the
-missing definitions gap. Definition-based categories and capture-backed routing
+missing definitions gap. Categories that read wire definitions and capture-backed routing
 outcomes are indeterminate without the original section presence.
 
 The comparison cannot establish cluster visibility or atomicity for

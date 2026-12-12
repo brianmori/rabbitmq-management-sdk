@@ -9,8 +9,9 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 - [Read an audit report](topology-auditing.md) and interpret structural cycles,
   possible message loops, and missing routes.
 - [Compare before and after captures](capture-comparison.md), including changes
-  to declarations, bindings, observed policy selections, effective queue
-  settings, and routing and policy contract outcomes.
+  to declarations, bindings, [ordinary and topic grants](capture-comparison.md#compare-ordinary-and-topic-permission-declarations),
+  observed policy selections, effective queue settings, and routing and
+  policy contract outcomes.
 - [Trace configured paths](topology-tracing.md) upstream or downstream from a
   queue, exchange, or shovel.
 - [Check exchange routing and publication contracts](exchange-routing-coverage.md)

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.topology.models import NodeId, PolicyId
 from rabbitmq_management_sdk.topology.routing_contracts import RoutingVerdict
+from rabbitmq_management_sdk.topology.vhost_permissions import VhostPermission, VhostTopicPermission
 
 if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.models import ConfigurationValue, PolicySelection, TopologyEdge
@@ -25,6 +26,8 @@ class ComparisonGap(StrEnum):
     EXCHANGES_NOT_CAPTURED = "exchanges_not_captured"
     PARAMETERS_NOT_CAPTURED = "parameters_not_captured"
     POLICIES_NOT_CAPTURED = "policies_not_captured"
+    PERMISSIONS_NOT_CAPTURED = "permissions_not_captured"
+    TOPIC_PERMISSIONS_NOT_CAPTURED = "topic_permissions_not_captured"
     BINDINGS_NOT_CAPTURED = "bindings_not_captured"
     BINDING_ARGUMENTS_UNAVAILABLE = "binding_arguments_unavailable"
     AMBIGUOUS_DECLARATION = "ambiguous_declaration"
@@ -81,6 +84,49 @@ class BindingComparison:
     def indeterminate(self) -> bool:
         """Whether some binding identities could not be compared."""
         return self.evidence.indeterminate
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionId:
+    """Same-cluster grant identity, with an exchange on topic grants."""
+
+    cluster_id: str
+    vhost: str
+    principal: str
+    exchange: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionChange[T: (VhostPermission, VhostTopicPermission)]:
+    """Distinct grant declarations for one identity on each side.
+
+    An empty tuple establishes absence within scope. None marks an omitted
+    section. Multiple values on a side preserve conflicting declarations.
+    """
+
+    identity: PermissionId
+    before: tuple[T, ...] | None
+    after: tuple[T, ...] | None
+
+
+@dataclass(frozen=True, slots=True)
+class PermissionComparison[T: (VhostPermission, VhostTopicPermission)]:
+    """Declaration changes and conflicts for one permission category.
+
+    A conflict can accompany a confirmed addition or removal of the identity.
+    Rows use vhost, principal and, for topic grants, exchange order.
+    """
+
+    added: tuple[PermissionChange[T], ...] = ()
+    removed: tuple[PermissionChange[T], ...] = ()
+    changed: tuple[PermissionChange[T], ...] = ()
+    ambiguous: tuple[PermissionChange[T], ...] = ()
+    evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether scope, section presence, or conflicts limit the comparison."""
+        return self.evidence.indeterminate or bool(self.ambiguous)
 
 
 @dataclass(frozen=True, slots=True)
@@ -206,3 +252,5 @@ class CaptureComparison:
     routing_contracts: tuple[RoutingContractComparison, ...] = ()
     effective_queue_settings: QueueSettingsComparison = field(default_factory=QueueSettingsComparison)
     policy_contracts: tuple[PolicyContractComparison, ...] = ()
+    permissions: PermissionComparison[VhostPermission] = field(default_factory=PermissionComparison)
+    topic_permissions: PermissionComparison[VhostTopicPermission] = field(default_factory=PermissionComparison)

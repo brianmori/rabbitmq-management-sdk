@@ -231,6 +231,9 @@ cluster definitions evidence for vhost-level queue and connection caps.
 The [principal lookup](vhost-permissions.md#look-up-a-principal-across-vhosts)
 uses tags and grants from the existing bundle and tracks presence for each
 of the three sections independently.
+The [grant comparison](capture-comparison.md#compare-ordinary-and-topic-permission-declarations)
+uses those same independent grant flags to establish additions and removals
+within the shared scope.
 See [reverse policy lookup](policy-inventory.md) for resource-level selection
 evidence and the limits of standard exchange observations.
 
@@ -304,5 +307,5 @@ establish its origin or completeness. Pickles are for trusted compatible-version
 process transfer, not untrusted input or a durable capture format.
 
 When you have two saved inputs from the same broker, use
-[`compare_captures()`](capture-comparison.md) to review declaration and binding
-changes, observed policy selections, and routing contract outcomes.
+[`compare_captures()`](capture-comparison.md) to review declaration, binding,
+and grant changes, observed policy selections, and contract outcomes.
