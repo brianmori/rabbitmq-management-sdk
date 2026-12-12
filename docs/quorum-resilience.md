@@ -103,6 +103,15 @@ for impact in report.scenarios[0].queues:
     print(impact.queue.name, impact.member_majority_after_failure)
 ```
 
+## Compare placement over time
+
+An optional `QuorumResilienceComparisonRequest` applies the same scenarios to
+both captures, using separate caller-supplied broker domain mappings. The
+comparison uses the same majority calculation and reports placement edits,
+domain-assignment changes, and scenario evidence independently. An explicit
+empty scenario list compares placement without modeling a failure.
+[Runnable offline comparison](capture-comparison.md#compare-quorum-resilience-across-captures).
+
 ## Verification
 
 Capture tests replay the RabbitMQ 4.2.8 queue listings with and without

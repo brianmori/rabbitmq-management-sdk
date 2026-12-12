@@ -44,6 +44,8 @@ from rabbitmq_management_sdk.topology import (
     PolicyContract,
     PolicyExchangeReferenceStatus,
     PrincipalPermissions,
+    QuorumFailureScenario,
+    QuorumResilienceComparisonRequest,
     RoutingCondition,
     RoutingContract,
     RoutingVerdict,
@@ -57,6 +59,8 @@ from rabbitmq_management_sdk.topology import (
 if TYPE_CHECKING:
     from collections.abc import Callable
     from ssl import SSLContext
+
+    from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
 
 pytestmark = pytest.mark.integration
 _FIXTURES = Path(__file__).parent / "rmq-4.2"
@@ -835,6 +839,66 @@ def test_compare_vhost_capacity_after_saved_bundle_and_trusted_graph_transfer(
     assert row.indeterminate_fields == ("captured_queue_count",)
     for side in (row.before, row.after):
         assert side.captured_queue_count is side.queue_limit_minus_captured_count is None
+
+
+def test_compare_quorum_resilience_after_saved_bundle_and_trusted_graph_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vhost, name = "/pay", "ledger"
+    definitions = {
+        "global_parameters": [{"name": "internal_cluster_id", "value": "broker"}],
+        "vhosts": [_vhost(vhost)],
+        "queues": [_queue(name, vhost, **{"x-queue-type": "quorum"})],
+    }
+
+    def observed(last: str) -> QueueResponse:
+        members = ("a", "b", last)
+        return _observed_queue(name, vhost, members=members, leader="a", online=members)
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        if request.url.path == "/api/queues":
+            return httpx2.Response(200, json=_page(request, [observed("c").model_dump(mode="json", by_alias=True)]))
+        assert request.url.path == "/api/exchanges"
+        return httpx2.Response(200, json=_page(request, []))
+
+    path = tmp_path / "before.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    saved = AuditCapture.load(path)
+    parsed = ClusterDefinitionsResponse.model_validate(definitions)
+    direct = ClusterAuditor(parsed, queues=[observed("c")], exchanges=[])
+    later = ClusterAuditor(parsed, queues=[observed("d")], exchanges=[])
+    domains = {"a": "zone-1", "b": "zone-2", "c": "zone-3", "d": "zone-1"}
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[QuorumFailureScenario(failed_domains=("zone-1",))],
+        before_failure_domains=domains,
+        after_failure_domains=domains,
+    )
+
+    report = compare_captures(saved, later, quorum_resilience=request).quorum_resilience
+    assert report is not None and report == direct.compare(later, quorum_resilience=request).quorum_resilience
+    assert pickle.loads(pickle.dumps(report)) == report
+    assert report.queues[0].members_left == ("c",)
+    assert report.queues[0].members_joined == ("d",)
+    assert report.scenarios[0].queues[0].member_majority_lost
+    reverse = later.compare(saved, quorum_resilience=request).quorum_resilience
+    assert reverse is not None
+    assert reverse.queues[0].members_left == ("d",)
+    assert reverse.scenarios[0].queues[0].after == report.scenarios[0].queues[0].before
+
+    transferred_before, transferred_after = (
+        ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+        for auditor in (saved.to_auditor(), later)
+    )
+    topology_only = transferred_before.compare(transferred_after, quorum_resilience=request).quorum_resilience
+    assert topology_only is not None
+    gap = (ComparisonGap.DEFINITIONS_NOT_CAPTURED,)
+    assert topology_only.evidence == ComparisonEvidence(gap, gap)
+    assert topology_only.queues == report.queues
+    assert topology_only.scenarios == report.scenarios
 
 
 def test_compare_captured_grants_after_sanitized_replay_and_trusted_graph_transfer(

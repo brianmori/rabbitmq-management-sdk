@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.client._capture_sanitization import _SHOVEL_SETTING_TYPES, CaptureSanitizer
 from rabbitmq_management_sdk.client._permission_exposure_comparison import compare_permission_exposure
+from rabbitmq_management_sdk.client._quorum_resilience_comparison import compare_quorum_resilience
 from rabbitmq_management_sdk.client._vhost_capacity_comparison import compare_vhost_capacity
 from rabbitmq_management_sdk.client.audit_capture import AuditCapture, _captured_cluster_ids
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
@@ -29,6 +30,7 @@ from rabbitmq_management_sdk.topology.comparison import (
     PolicySelectionComparison,
     QueueSettingChange,
     QueueSettingsComparison,
+    QuorumResilienceComparisonRequest,
     RoutingContractComparison,
     RoutingContractOutcome,
 )
@@ -559,6 +561,7 @@ def compare_captures(
     after_vhosts: Collection[str] | None = None,
     routing_contracts: Sequence[RoutingContract] = (),
     policy_contracts: Sequence[PolicyContract] = (),
+    quorum_resilience: QuorumResilienceComparisonRequest | None = None,
 ) -> CaptureComparison:
     """Compare declarations, grants, vhost capacity, settings, and contract outcomes offline.
 
@@ -571,6 +574,8 @@ def compare_captures(
         after_vhosts: Complete vhost scope of the later input if it is a projection.
         routing_contracts: Publication conditions to evaluate against both inputs.
         policy_contracts: Queue policy conditions to evaluate against both inputs.
+        quorum_resilience: Optional quorum placement and failure scenarios with
+            separate failure-domain mappings for the two captures.
 
     Returns:
         Confirmed deltas within the shared scope and any evidence gaps.
@@ -581,6 +586,8 @@ def compare_captures(
     """
     baseline, later = _input(before, before_vhosts), _input(after, after_vhosts)
     identity = _cluster_id(baseline, later, cluster_id)
+    if quorum_resilience is not None and not isinstance(quorum_resilience, QuorumResilienceComparisonRequest):
+        raise TopologyAnalysisError("quorum_resilience must be a QuorumResilienceComparisonRequest or None")
     _validate_contracts(routing_contracts)
     if any(contract.origin.cluster_id not in {None, "", identity} for contract in routing_contracts):
         raise TopologyAnalysisError("Routing contract origins must belong to the compared cluster")
@@ -596,7 +603,7 @@ def compare_captures(
     else:
         scope = baseline.vhosts & later.vhosts
     scope_gaps = () if baseline.vhosts == later.vhosts else (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
-    return _compare(baseline, later, identity, scope, scope_gaps, routing, policy)
+    return _compare(baseline, later, identity, scope, scope_gaps, routing, policy, quorum_resilience)
 
 
 def _compare(
@@ -607,6 +614,7 @@ def _compare(
     scope_gaps: tuple[ComparisonGap, ...],
     routing_contracts: tuple[RoutingContract, ...],
     policy_contracts: tuple[PolicyContract, ...],
+    quorum_resilience: QuorumResilienceComparisonRequest | None,
 ) -> CaptureComparison:
     def evidence(section: str) -> ComparisonEvidence:
         return ComparisonEvidence(scope_gaps + before.gaps(section), scope_gaps + after.gaps(section))
@@ -662,14 +670,15 @@ def _compare(
 
     permissions, topic_permissions = _compare_permission_sections(before, after, cluster_id, scope, scope_gaps)
     vhost_declarations = _compare_declarations(vhosts(before), vhosts(after), str, evidence("vhosts"))
+    queue_declarations = _compare_declarations(
+        nodes(before, NodeKind.QUEUE), nodes(after, NodeKind.QUEUE), node_sort_key, evidence("queues")
+    )
     return CaptureComparison(
         cluster_id=cluster_id,
         before_vhosts=tuple(sorted(before.vhosts)) if before.vhosts is not None else None,
         after_vhosts=tuple(sorted(after.vhosts)) if after.vhosts is not None else None,
         vhosts=vhost_declarations,
-        queues=_compare_declarations(
-            nodes(before, NodeKind.QUEUE), nodes(after, NodeKind.QUEUE), node_sort_key, evidence("queues")
-        ),
+        queues=queue_declarations,
         exchanges=_compare_declarations(
             nodes(before, NodeKind.EXCHANGE), nodes(after, NodeKind.EXCHANGE), node_sort_key, evidence("exchanges")
         ),
@@ -717,4 +726,9 @@ def _compare(
             before.auditor, after.auditor, permissions, topic_permissions, scope
         ),
         vhost_capacity=compare_vhost_capacity(before, after, cluster_id, scope, scope_gaps, vhost_declarations),
+        quorum_resilience=(
+            compare_quorum_resilience(before, after, quorum_resilience, cluster_id, scope, queue_declarations)
+            if quorum_resilience is not None
+            else None
+        ),
     )

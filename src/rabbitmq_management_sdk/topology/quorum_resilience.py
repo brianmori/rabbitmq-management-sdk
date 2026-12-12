@@ -195,13 +195,7 @@ def _queue_failure_impact(
     )
 
 
-def quorum_resilience(
-    topology: ClusterTopology,
-    *,
-    failure_domains: Mapping[str, str] | None = None,
-    scenarios: Collection[QuorumFailureScenario] = (),
-) -> QuorumResilienceReport:
-    """Summarize captured placement and evaluate the explicitly supplied losses."""
+def _failure_domain_map(failure_domains: Mapping[str, str] | None) -> dict[str, str]:
     domains: dict[str, str] = {}
     if failure_domains is not None:
         if not isinstance(failure_domains, Mapping):
@@ -209,12 +203,28 @@ def quorum_resilience(
         domains = dict(failure_domains)
         if any(not isinstance(name, str) or not name for item in domains.items() for name in item):
             raise TopologyAnalysisError("failure_domains must map nonempty broker names to nonempty domain names")
+    return domains
+
+
+def _failure_scenarios(scenarios: Collection[QuorumFailureScenario]) -> tuple[QuorumFailureScenario, ...]:
     if (
         not isinstance(scenarios, Collection)
         or isinstance(scenarios, (str, bytes))
         or any(not isinstance(scenario, QuorumFailureScenario) for scenario in scenarios)
     ):
         raise TopologyAnalysisError("scenarios must be a collection of QuorumFailureScenario values")
+    return tuple(sorted(set(scenarios), key=lambda item: (item.failed_nodes, item.failed_domains)))
+
+
+def quorum_resilience(
+    topology: ClusterTopology,
+    *,
+    failure_domains: Mapping[str, str] | None = None,
+    scenarios: Collection[QuorumFailureScenario] = (),
+) -> QuorumResilienceReport:
+    """Summarize captured placement and evaluate the explicitly supplied losses."""
+    domains = _failure_domain_map(failure_domains)
+    normalized_scenarios = _failure_scenarios(scenarios)
 
     queues = tuple(
         QuorumQueueResilience(queue)
@@ -222,7 +232,7 @@ def quorum_resilience(
         if queue.queue_type == "quorum"
     )
     results = []
-    for scenario in sorted(set(scenarios), key=lambda item: (item.failed_nodes, item.failed_domains)):
+    for scenario in normalized_scenarios:
         failed_domains = frozenset(scenario.failed_domains)
         failed_brokers = set(scenario.failed_nodes)
         failed_brokers.update(broker for broker, domain in domains.items() if domain in failed_domains)

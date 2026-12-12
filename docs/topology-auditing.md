@@ -300,6 +300,7 @@ pagination, publication, sanitization, and audit replay with saved evidence.
 | `compare_captures(before, after, policy_contracts=...).policy_contracts` | Caller-supplied queue contracts and each graph's retained policy selections and effective settings | Each side evaluates its own capture scope. An excluded vhost yields an undetermined outcome with a scope gap. Evaluated outcomes retain condition evidence, including after trusted topology transfer. | [Offline example](capture-comparison.md#compare-policy-contract-outcomes), [unit tests](../tests/unit/test_capture_comparison.py), [bundle replay](../tests/integration/test_audit_capture.py) |
 | `quorum_delivery_configuration` | Declared quorum queues; captured 4.2/4.3 version, arguments, and selected/effective policy evidence | Known/unset/unknown/inapplicable differ; missing global defaults stay unknown; retry/timeouts inapplicable on 4.2 | [Resolver](../src/rabbitmq_management_sdk/topology/quorum_configuration.py), [advisories](../src/rabbitmq_management_sdk/topology/quorum.py), [unit tests](../tests/unit/test_quorum_configuration.py), [captures](../tests/integration/test_quorum_configuration_captures.py), [live audit](../tests/live/test_quorum_audit.py), [live configuration](../tests/live/test_quorum_configuration.py) |
 | `quorum_resilience` | Declared quorum queues, captured member/leader/online identities, and optional caller domain assignments and failure scenarios | Missing placement or domain data can leave conclusions unknown; reported online majority describes the capture | [Resilience analysis](../src/rabbitmq_management_sdk/topology/quorum_resilience.py), [unit tests](../tests/unit/test_quorum_resilience.py), [captures](../tests/integration/test_quorum_resilience_captures.py) |
+| `compare_captures(before, after, quorum_resilience=...).quorum_resilience` | Optional request with shared scenarios, independent domain assignments, and each capture's retained quorum placement | Compares within the shared vhost scope. Queue lifecycle changes require declarations. Only a known majority-to-minority transition establishes modeled loss. | [Offline example](capture-comparison.md#compare-quorum-resilience-across-captures), [implementation](../src/rabbitmq_management_sdk/client/_quorum_resilience_comparison.py), [unit tests](../tests/unit/test_capture_comparison.py), [capture replay](../tests/integration/test_quorum_resilience_captures.py), [saved bundles and trusted transfer](../tests/integration/test_audit_capture.py) |
 
 Shared checks belong in [public model tests](../tests/unit/test_models.py),
 [facade tests](../tests/unit/test_cluster_auditor.py), and
@@ -1014,6 +1015,10 @@ def inspect_graph(auditor: ClusterAuditor) -> None:
 `PermissionExposureComparison`, `PrincipalPermissionExposureChange`,
 `PermissionExposureCounts`, `PermissionFieldChange`, `ManagementTagChange`,
 `VhostCapacityComparison`, `VhostCapacityChange`, `VhostCapacity`,
+`QuorumResilienceComparisonRequest`, `QuorumResilienceComparison`,
+`QuorumQueueResilienceChange`, `QuorumPlacementEvidence`,
+`QuorumQueueDeclarationChange`, `QuorumFailureDomainChange`,
+`QuorumFailureScenarioComparison`, `QuorumQueueFailureChange`, `QuorumEvidenceChanges`,
 `PolicyId`, `PolicyKind`, `PolicyDeclaration`, `PolicyCoverage`,
 `PolicyInventory`, `PolicySelection`, `PolicySelectionStatus`,
 `ShovelSafety`, `ShovelAcknowledgement`, `ShovelAckMode`, `ShovelAckSource`,
