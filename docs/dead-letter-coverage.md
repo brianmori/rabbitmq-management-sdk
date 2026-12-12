@@ -83,7 +83,7 @@ by identity; issues are ordered by resource identity and reason.
 
 When the capture establishes that no override is configured, the result's
 `routing_key` is `None` and the audit has no original message key to evaluate.
-With missing evidence, `None` can also mean the effective override is
+Missing or conflicting evidence can also leave the effective override
 unavailable. An empty string is an explicit override.
 
 One established destination is sufficient for `destination_possible`. Other
@@ -163,6 +163,14 @@ exchange name while leaving the route unresolved, coverage retains that name,
 including the empty name of the default exchange. Conflicting effective DLX
 values leave the graph route unresolved and yield `conflicting_routes`. The
 queue limits audit includes the same coverage result.
+
+If only the policy-derived routing key conflicts, coverage reports
+`conflicting_routes` on the source queue and retains the known DLX and its
+structural edge. For example, a selected policy key of `old` and an observed
+effective key of `new` leave `routing_key` unresolved. Direct exchange
+destinations that depend on that key remain undetermined. Fanout can still
+establish destinations. A policy contract checking the DLX identity can still
+succeed.
 
 Routing follows exchange bindings and conditional alternate exchanges within
 the same cluster and vhost:

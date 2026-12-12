@@ -695,6 +695,12 @@ Disagreement between the selected policy declaration and the observed effective
 DLX value leaves a policy-derived route unresolved. A captured direct DLX value
 retains its precedence over the policy layer.
 
+When the DLX is established and the selected policy and effective policy
+report different routing-key strings, the graph keeps the dead-letter edge
+and leaves its key unresolved. The queue retains the key conflict for coverage
+and graph transfer. An omitted or null effective key leaves the selected policy's
+key available, and a direct key, including `""`, takes precedence.
+
 This precedence applies to those routing keys, not all queue configuration.
 Quorum delivery settings use their own argument/regular/operator-policy rules;
 for example, retry type uses policy precedence. See

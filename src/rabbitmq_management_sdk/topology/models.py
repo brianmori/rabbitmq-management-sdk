@@ -688,6 +688,8 @@ class QueueNode:
             route is unknown, if captured.
         classic_dead_letter_exchange: Retained configured DLX evidence for a
             classic queue, when available. Quorum evidence lives in quorum_delivery.
+        dead_letter_routing_key_conflict: Whether concrete policy values
+            disagree about the routing-key override for an established DLX.
     """
 
     id: NodeId
@@ -701,6 +703,7 @@ class QueueNode:
     dead_letter_route_unknown: bool = False
     unresolved_dead_letter_exchange: str | None = None
     classic_dead_letter_exchange: ConfigurationValue[str] | None = None
+    dead_letter_routing_key_conflict: bool = False
 
     def __post_init__(self) -> None:
         """Validate queue attributes and node kind."""
@@ -739,6 +742,7 @@ class QueueNode:
     def _validate_dead_letter_route(self) -> None:
         """Validate the evidence retained for unresolved dead-letter routes."""
         _require_instance(self.dead_letter_route_unknown, bool, "QueueNode.dead_letter_route_unknown")
+        _require_instance(self.dead_letter_routing_key_conflict, bool, "QueueNode.dead_letter_routing_key_conflict")
         _require_optional_instance(
             self.unresolved_dead_letter_exchange, str, "QueueNode.unresolved_dead_letter_exchange"
         )
