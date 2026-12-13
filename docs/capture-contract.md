@@ -212,7 +212,7 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | A definitions section is omitted | Some schema collections default to empty; successful parsing does not prove that section was captured or empty on the broker. |
 | A section is explicitly `[]` | The capture contains an empty list; completeness still depends on acquisition scope. |
 | The `bindings` section is omitted | Ordinary exchange routing has an open branch because matching bindings may be missing. An explicit `bindings: []` records zero captured bindings. A contained default exchange still routes implicitly by queue name. |
-| The `queues` section is omitted | The vhost capacity comparison leaves the declaration count and queue-limit difference unavailable. The quorum resilience comparison leaves declaration absence unresolved. An explicit `queues: []` can establish zero captured declarations for a represented vhost in scope. |
+| The `queues` section is omitted | The vhost capacity comparison leaves the declaration count and queue-limit difference unavailable. The quorum resilience comparison leaves declaration absence unresolved. An unmatched default-exchange key in a publication reachability result also remains unresolved. An explicit `queues: []` can establish zero captured declarations for a represented vhost in scope. |
 | `permissions` or `topic_permissions` is omitted | That declaration section and its exposure counts are unavailable. An explicit empty list instead supplies a section with no captured grants and zero counts. |
 | A matching vhost limit runtime parameter has `value: []` | Both caps are explicitly empty in that parameter. A missing `parameters` section does not establish this. A supplied embedded vhost limit object can provide fallback evidence. |
 | A recognized argument-map key is omitted | No value for that key was captured. Policy/default resolution may still be needed. |
@@ -286,6 +286,13 @@ observations leave existence unresolved for a named exchange, even when
 a binding makes that exchange appear in the routing graph.
 [4.2.9 exchange export](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_definitions.erl#L1091-L1114),
 [4.3.8 exchange export](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_definitions.erl#L1122-L1145).
+
+For [publication reachability](exchange-routing-coverage.md#explain-which-queues-a-publication-can-reach),
+the topology retains alternate-policy and argument gaps for named
+exchanges found only in observations. Saved bundle replay and trusted
+transfer can therefore evaluate an unreferenced observed origin while
+keeping the graph's node set. Conflicting declaration and observation
+types leave a visited branch unresolved.
 
 See [reverse policy lookup](policy-inventory.md) for resource-level selection
 evidence and the limits of standard exchange observations.

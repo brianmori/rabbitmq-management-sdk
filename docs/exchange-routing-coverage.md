@@ -269,6 +269,63 @@ The finding is an offline configuration advisory. The same evidence is
 available after capture replay and `ClusterAuditor.from_topology()`.
 Hand-built edges qualify only when they carry explicit empty-map evidence.
 
+## Explain which queues a publication can reach
+
+Use `auditor.publication_reachability(batch)` with a bounded
+`PermissionOperationBatch` of `basic.publish` questions. Each result
+contains the permission explanation in `permission`, including the
+direct-publication applicability, and the exchange identity in `origin`.
+Supply `vhosts` for a projected capture. Results are in caller order,
+including repeated examples.
+
+| Result field | Meaning |
+| --- | --- |
+| `established_destinations` | Declared queues reached through established paths in the captured graph. |
+| `conditional_destinations` | Declared queues reached only if an unresolved routing decision resolves in their favor. |
+| `issues`, `open_branch` | Reasons a route is unresolved and whether destinations beyond the listed queues may still be possible. |
+| `reachable_queues` | Established destinations for a publication whose modeled permission checks pass and whose direct publication is applicable. |
+
+The structural evidence is available with denied or uncertain permissions.
+An open branch leaves other destinations unresolved and can coexist with
+an established destination. `status_for(queue_id)` accepts an exact queue
+identity in the same cluster and vhost. It returns `unreachable` for a
+decisive permission failure or known inapplicability. An applicable
+publication with a closed trace can rule out a queue outside its
+established and conditional destinations. Other unsettled cases return
+`undetermined`.
+
+The shared router follows bindings and conditional alternate exchanges,
+and can pass through an internal exchange. A direct publication to an
+internal origin has separate applicability evidence. Each path stops at
+its first queue. Dead-lettering and shovels begin other operations.
+
+Publication reachability checks exchange type evidence at every hop.
+When a declaration and observation disagree, the trace reports
+`conflicting_exchange_types` on that exchange and leaves the branch
+open. Established paths through other exchanges remain available.
+
+An observed named exchange in a declared vhost can be a publication
+origin even when the graph has no node for it. A complete bindings
+section and sufficient evidence about alternate routing can establish
+an empty trace for a supported type. An omitted bindings section,
+unresolved arguments or policy evidence, and unsupported routing
+semantics keep the relevant branch open.
+
+For the default exchange in a declared vhost, use `exchange=""`. The
+permission check uses `amq.default`, and a concrete key such as
+`orders` resolves the queue of that name in the same cluster and vhost.
+This implicit route works with no exchange node or exported binding.
+An omitted queues section or a matching queue found only in observations
+leaves an unmatched key unresolved. A missing key can yield conditional
+queues, while the empty key is a concrete value.
+[RabbitMQ default exchange](https://www.rabbitmq.com/docs/exchanges#default-exchange).
+
+The result concerns declared queues and the modeled AMQP 0-9-1 publication.
+Headers, unknown exchange semantics, and incomplete bindings can leave
+routes conditional or open. Consumer permissions, live delivery, and
+organizational decisions require separate evidence.
+[Runnable before-and-after example](capture-comparison.md#compare-reachable-queues-for-a-publication).
+
 ## Caller-defined routing contracts
 
 A `RoutingContract` names one direct client publication with one exchange

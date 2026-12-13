@@ -1147,6 +1147,8 @@ class ClusterTopology:
     section, including an explicit empty list. Hand-built graphs default to
     treating their binding edges as supplied evidence. Section and binding
     argument capture evidence participate in graph equality and hashing.
+    ``queues_captured`` records queue declaration section presence for
+    implicit default-exchange routes.
 
     ``captured_broker_versions`` retains the version evidence for concrete
     permission checks. ``exchange_internal_not_captured`` identifies nodes
@@ -1155,6 +1157,8 @@ class ClusterTopology:
     ``supplemented_exchange_ids`` identifies exchanges added to the
     routing graph through references. Permission checks use separate
     declaration and observation evidence for those identities.
+    ``observed_only_exchange_alternate_gaps`` retains the identity, policy
+    gap, and argument gap for observed exchanges outside the routing graph.
 
     The typed node collections retain resource attributes. ``nodes``,
     ``all_node_ids``, and ``nodes_by_id`` provide cached unified graph views.
@@ -1176,6 +1180,8 @@ class ClusterTopology:
     exchange_internal_not_captured: frozenset[NodeId] = frozenset()
     observed_exchange_attributes: frozenset[tuple[NodeId, str, bool]] = frozenset()
     supplemented_exchange_ids: frozenset[NodeId] = frozenset()
+    queues_captured: bool = True
+    observed_only_exchange_alternate_gaps: frozenset[tuple[NodeId, bool, bool]] = frozenset()
     _bindings_without_captured_arguments: frozenset[TopologyEdge] = field(init=False, repr=False)
     _nodes: frozenset[TopologyNode] = field(init=False, repr=False, compare=False, hash=False)
     _all_node_ids: frozenset[NodeId] = field(init=False, repr=False, compare=False, hash=False)
@@ -1189,6 +1195,7 @@ class ClusterTopology:
         _require_instance(self.vhost_permissions, VhostPermissionsInventory, "ClusterTopology.vhost_permissions")
         _require_instance(self.policy_inventory, PolicyInventory, "ClusterTopology.policy_inventory")
         _require_instance(self.bindings_captured, bool, "ClusterTopology.bindings_captured")
+        _require_instance(self.queues_captured, bool, "ClusterTopology.queues_captured")
         if self.captured_users is not None:
             if not isinstance(self.captured_users, tuple) or any(
                 not isinstance(user, CapturedUser) for user in self.captured_users
@@ -1275,6 +1282,22 @@ class ClusterTopology:
                 ):
                     continue
             raise TopologyValidationError("Observed exchange attributes require an exchange identity, type, and flag")
+        self._validate_observed_exchange_alternate_gaps()
+
+    def _validate_observed_exchange_alternate_gaps(self) -> None:
+        rows = self.observed_only_exchange_alternate_gaps
+        if not isinstance(rows, frozenset):
+            raise TopologyValidationError("Observed exchange alternate gaps must be a frozenset")
+        if not rows:
+            return
+        observed = {identity for identity, _, _ in self.observed_exchange_attributes}
+        seen: set[NodeId] = set()
+        for row in rows:
+            match row:
+                case (NodeId() as identity, bool(), bool()) if identity in observed and identity not in seen:
+                    seen.add(identity)
+                case _:
+                    raise TopologyValidationError("Alternate gaps require two flags for a distinct observed exchange")
 
     def __reduce__(
         self,
@@ -1297,6 +1320,8 @@ class ClusterTopology:
             frozenset[NodeId],
             frozenset[tuple[NodeId, str, bool]],
             frozenset[NodeId],
+            bool,
+            frozenset[tuple[NodeId, bool, bool]],
         ],
     ]:
         """Serialize canonical graph data and rebuild derived caches on load."""
@@ -1319,6 +1344,8 @@ class ClusterTopology:
                 self.exchange_internal_not_captured,
                 self.observed_exchange_attributes,
                 self.supplemented_exchange_ids,
+                self.queues_captured,
+                self.observed_only_exchange_alternate_gaps,
             ),
         )
 

@@ -274,6 +274,97 @@ these explanations use field-level redaction. The separate
 With no batch, the `permission_operations` field is empty.
 [Runnable offline example and assumptions](vhost-permissions.md#explain-concrete-amqp-permission-checks).
 
+## Compare reachable queues for a publication
+
+In this offline example, an unchanged grant allows publishing
+`order.created` to `events`. Adding a matching binding makes `archive`
+reachable. Omitting the earlier bindings leaves the earlier result for
+`archive` undetermined.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor, compare_captures
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
+    ClusterDefinitionsResponse,
+)
+from rabbitmq_management_sdk.topology import PermissionOperationBatch, PermissionOperationQuestion
+
+vhost = "/orders"
+key = "order.created"
+
+def capture(targets: tuple[str, ...] | None) -> ClusterAuditor:
+    definitions = {
+        "rabbitmq_version": "4.3.8",
+        "vhosts": [{"name": vhost, "metadata": {"default_queue_type": "classic"}}],
+        "queues": [
+            {"name": name, "vhost": vhost, "durable": True, "auto_delete": False}
+            for name in ("orders", "archive")
+        ],
+        "exchanges": [{
+            "name": "events", "vhost": vhost, "type": "topic", "internal": False,
+            "durable": True, "auto_delete": False, "arguments": {},
+        }],
+        "policies": [],
+        "permissions": [{
+            "user": "publisher", "vhost": vhost, "write": "^events$", "read": "", "configure": "",
+        }],
+        "topic_permissions": [],
+    }
+    if targets is not None:
+        definitions["bindings"] = [
+            {
+                "vhost": vhost, "source": "events", "destination": name,
+                "destination_type": "queue", "routing_key": key, "arguments": {},
+            }
+            for name in targets
+        ]
+    return ClusterAuditor(ClusterDefinitionsResponse.model_validate(definitions))
+
+batch = PermissionOperationBatch(
+    protocol="amqp091",
+    authorization_backend="rabbit_auth_backend_internal",
+    questions=(PermissionOperationQuestion("publisher", vhost, "basic.publish", "events", routing_key=key),),
+)
+after = capture(("orders", "archive"))
+known = capture(("orders",)).compare(after, cluster_id="orders-broker", publication_reachability=batch)
+assert not known.permissions.changed and not known.topic_permissions.changed
+(gain,) = known.publication_reachability
+print("Confirmed gain", [queue.name for queue in gain.gained])
+
+partial = compare_captures(capture(None), after, cluster_id="orders-broker", publication_reachability=batch)
+(uncertain,) = partial.publication_reachability
+print("Gain with omitted bindings", [queue.name for queue in uncertain.gained])
+archive = next(change for change in uncertain.undetermined if change.queue.name == "archive")
+print(archive.queue.name, archive.before, archive.after)
+```
+
+```text
+Confirmed gain ['archive']
+Gain with omitted bindings []
+archive undetermined reachable
+```
+
+Both comparison entry points accept the batch as `publication_reachability`
+and return one comparison per supplied question in caller order. Each row
+preserves the full `before` and `after` explanations. Its `queues` rows
+cover identities with established or conditional routes on either side.
+`gained` and `lost` list confirmed transitions between `unreachable` and
+`reachable`. `undetermined` contains queue rows with insufficient evidence
+on either side. A permission failure can establish `unreachable` even
+when the structural route still exists.
+
+Each side uses its own capture scope. An excluded vhost leaves that
+side undetermined, with any queue evidence from the covered side still
+available. A missing cluster identity requires the same mapping as the
+rest of the report. With no batch, this field is empty.
+
+Conflicting exchange types at an intermediate hop leave the affected
+branch open. A confirmed transition can still use an independent route
+or other decisive evidence. For an observed origin with complete binding
+and alternate-route evidence, zero bindings and unrelated bindings can
+both establish that a queue is unreachable before its first matching
+binding is added.
+[Interpret publication evidence](exchange-routing-coverage.md#explain-which-queues-a-publication-can-reach).
+
 ## Compare vhost limits and captured queue counts
 
 Both captures contain the same 18 queue declarations in `/pay`. The later
@@ -622,6 +713,7 @@ and removals remain in the `queues` declaration comparison.
 | `permissions`, `topic_permissions` | Separate added, removed, changed, and ambiguous grant declarations in the shared vhost scope. Topic identity includes the exchange. Each section has independent presence evidence. |
 | `permission_exposure` | Scoped grant identities, literal field transitions, counts, and conflicts by principal, plus cluster-level management tag evidence. |
 | `permission_operations` | Opt-in before and after explanations for the same concrete AMQP examples, with per-side evidence and outcomes in caller order. |
+| `publication_reachability` | Opt-in comparisons of the same publications, with per-side permission and routing evidence, confirmed queue gains and losses, and undetermined queue rows. |
 | `vhost_capacity` | Vhost queue and connection limits, distinct captured queue counts, and the signed queue limit minus count. Rows retain independent changes and gaps within the shared scope. |
 | `quorum_resilience` | Opt-in comparison of retained quorum placement, caller domain assignments, and modeled failure scenarios within the shared vhost scope. An omitted request gives `None`. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |

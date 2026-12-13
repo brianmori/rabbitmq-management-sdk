@@ -48,10 +48,12 @@ from rabbitmq_management_sdk.topology import (
     PolicyContract,
     PolicyExchangeReferenceStatus,
     PrincipalPermissions,
+    PublicationQueueStatus,
     QuorumFailureScenario,
     QuorumResilienceComparisonRequest,
     RoutingCondition,
     RoutingContract,
+    RoutingUncertainty,
     RoutingVerdict,
     TopologyEdge,
     VhostLimit,
@@ -1586,6 +1588,115 @@ def test_permission_operations_replay_saved_version_and_trusted_topology(
     ).permission_operations
     assert unknown.after.gaps == (PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED,)
     assert unknown.changed is None
+
+
+def test_publication_reachability_replays_observations_and_trusted_topology(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vhost = "/orders"
+    exchange = _exchange("events", vhost, "topic")
+    hidden_hash = "synthetic-publication-user-hash"
+    bindings = [_binding("events", "orders", "order.created", vhost=vhost)]
+    definitions = {
+        "rabbitmq_version": "4.2.9",
+        "vhosts": [_vhost(vhost)],
+        "users": [{"name": "writer", "password_hash": hidden_hash, "hashing_algorithm": "sha256", "tags": []}],
+        "permissions": [{"user": "writer", "vhost": vhost, "configure": "", "write": ".*", "read": ""}],
+        "topic_permissions": [],
+        "queues": [_queue("orders", vhost), _queue("archive", vhost)],
+        "exchanges": [{key: value for key, value in exchange.items() if key != "internal"}],
+        "bindings": bindings,
+        "policies": [],
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        rows = [exchange] if request.url.path == "/api/exchanges" else []
+        return httpx2.Response(200, json=_page(request, rows))
+
+    before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(before_path)
+        bindings.append(_binding("events", "archive", "order.created", vhost=vhost))
+        client.collect_audit_capture().save(after_path)
+    assert hidden_hash not in before_path.read_text() and hidden_hash not in after_path.read_text()
+    before, after = AuditCapture.load(before_path), AuditCapture.load(after_path)
+    batch = PermissionOperationBatch(
+        "amqp091",
+        "rabbit_auth_backend_internal",
+        (PermissionOperationQuestion("writer", vhost, "basic.publish", "events", routing_key="order.created"),),
+    )
+    native_before, native_after = before.to_auditor(), after.to_auditor()
+    result = compare_captures(before, after, cluster_id="mapped", publication_reachability=batch)
+    assert result == native_before.compare(native_after, cluster_id="mapped", publication_reachability=batch)
+    (change,) = result.publication_reachability
+    assert change.gained == (NodeId(vhost, "archive", NodeKind.QUEUE, "mapped"),)
+    assert change.before.permission.resources[0].internal is False
+    transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(native_after.topology)))
+    assert native_after.publication_reachability(batch) == transferred.publication_reachability(batch)
+    restored = native_before.compare(transferred, cluster_id="mapped", publication_reachability=batch)
+    assert restored.publication_reachability == result.publication_reachability
+    assert hidden_hash.encode() not in pickle.dumps(change)
+
+
+def test_publication_replays_exchange_type_conflicts_and_observed_only_origin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    vhost, key = "/orders", "order.created"
+    events = _exchange("events", vhost)
+    observed_relay = _exchange("relay", vhost, "direct")
+    observed_topic = _exchange("amq.topic", vhost, "topic")
+    bindings = [
+        _binding("events", "archive", key, vhost=vhost),
+        _binding("events", "relay", key, vhost=vhost, destination_type="exchange"),
+        _binding("relay", "orders", "unrelated", vhost=vhost),
+    ]
+    definitions = {
+        "rabbitmq_version": "4.2.9",
+        "vhosts": [_vhost(vhost)],
+        "permissions": [{"user": "writer", "vhost": vhost, "configure": "", "write": ".*", "read": ""}],
+        "topic_permissions": [],
+        "queues": [_queue("orders", vhost), _queue("archive", vhost)],
+        "exchanges": [events, _exchange("relay", vhost, "fanout")],
+        "bindings": bindings,
+        "policies": [],
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        rows = [events, observed_relay, observed_topic] if request.url.path == "/api/exchanges" else []
+        return httpx2.Response(200, json=_page(request, rows))
+
+    before_path, after_path = tmp_path / "before.json", tmp_path / "after.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(before_path)
+        bindings.append(_binding("amq.topic", "orders", key, vhost=vhost))
+        client.collect_audit_capture().save(after_path)
+    before, after = AuditCapture.load(before_path), AuditCapture.load(after_path)
+    batch = PermissionOperationBatch(
+        "amqp091",
+        "rabbit_auth_backend_internal",
+        tuple(
+            PermissionOperationQuestion("writer", vhost, "basic.publish", exchange, routing_key=key)
+            for exchange in ("events", "amq.topic")
+        ),
+    )
+    replay = before.to_auditor()
+    transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(replay.topology)))
+    assert transferred.publication_reachability(batch) == replay.publication_reachability(batch)
+    assert NodeId(vhost, "amq.topic", NodeKind.EXCHANGE) not in transferred.topology.all_node_ids
+    changes = compare_captures(before, after, cluster_id="published-capture", publication_reachability=batch)
+    assert changes == replay.compare(after, cluster_id="published-capture", publication_reachability=batch)
+    events_change, topic_change = changes.publication_reachability
+    orders = NodeId(vhost, "orders", NodeKind.QUEUE, "published-capture")
+    assert tuple(queue.name for queue in events_change.before.reachable_queues) == ("archive",)
+    assert events_change.before.issues[0].resource == NodeId(vhost, "relay", NodeKind.EXCHANGE, "published-capture")
+    assert events_change.before.issues[0].reason == RoutingUncertainty.CONFLICTING_EXCHANGE_TYPES
+    assert events_change.before.status_for(orders) == PublicationQueueStatus.UNDETERMINED
+    assert topic_change.before.status_for(orders) == PublicationQueueStatus.UNREACHABLE
+    assert topic_change.gained == (orders,)
 
 
 def test_interrupted_save_and_refusal_to_overwrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

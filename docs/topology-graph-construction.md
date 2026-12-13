@@ -191,7 +191,7 @@ hosts are namespaces, so retaining them does not add routing nodes or edges.
 
 | Input | Topology facts it supplies |
 | --- | --- |
-| `ClusterDefinitionsResponse` | Declared queues and exchanges, binding-section presence and binding rows with their argument-map evidence, regular and operator policy declarations, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
+| `ClusterDefinitionsResponse` | Declared queues and exchanges, queue and binding section presence, binding rows with their argument-map evidence, regular and operator policy declarations, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
 | `QueueResponse` records | Selected regular/operator policy names and effective policy definitions, direct dead-letter arguments when the definition argument map is omitted, queue-type consistency, observed exclusivity, and available quorum members, leader, and online members for declared queues |
 | `ExchangeResponse` records | Selected policy names when supplied, omitted alternate-exchange arguments, attributes for referenced broker-created exchanges, and exact type and internal flags for concrete permission checks |
 | `in_cluster_amqp_hosts` | Evidence that hosted AMQP shovel endpoints belong to this cluster |
@@ -220,6 +220,12 @@ exchange's internal flag, and type and flag observations by exact
 exchange identity. These observations can answer a permission question
 about an exchange omitted from the definitions export while leaving the
 routing graph's node selection unchanged.
+
+Queue-section presence also survives trusted graph transfer. The
+[publication reachability check](exchange-routing-coverage.md#explain-which-queues-a-publication-can-reach)
+uses it to tell whether an unmatched default-exchange key can be
+ruled out in the captured queue declarations. Named exchange observations
+also retain alternate-route gaps when the exchange is outside the graph.
 
 `ClusterTopology.policy_inventory` retains declaration headers and explicit
 selection evidence, including the distinction between omitted and null

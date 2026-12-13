@@ -18,7 +18,11 @@ from rabbitmq_management_sdk.topology.models import EdgeKind, NodeId, NodeKind
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key
 
 if TYPE_CHECKING:
-    from rabbitmq_management_sdk.topology.models import ClusterTopology, TopologyEdge
+    from collections.abc import Callable
+
+    from pydantic import JsonValue
+
+    from rabbitmq_management_sdk.topology.models import ClusterTopology, ExchangeNode, TopologyEdge
 
 
 class RoutingStatus(StrEnum):
@@ -37,8 +41,10 @@ class RoutingUncertainty(StrEnum):
     UNSUPPORTED_ROUTING_SEMANTICS = "unsupported_routing_semantics"
     MISSING_RESOURCE = "missing_resource"
     BINDINGS_NOT_CAPTURED = "bindings_not_captured"
+    QUEUES_NOT_CAPTURED = "queues_not_captured"
     INCOMPLETE_BINDING = "incomplete_binding"
     CONFLICTING_ROUTES = "conflicting_routes"
+    CONFLICTING_EXCHANGE_TYPES = "conflicting_exchange_types"
     POLICY_SELECTION_NOT_CAPTURED = "policy_selection_not_captured"
     EXCHANGE_ARGUMENTS_NOT_CAPTURED = "exchange_arguments_not_captured"
 
@@ -77,10 +83,17 @@ class _ExchangeRouter:
     """Index one immutable graph and evaluate exchange routing contexts."""
 
     def __init__(
-        self, topology: ClusterTopology, *, incomplete_binding_arguments: frozenset[TopologyEdge] = frozenset()
+        self,
+        topology: ClusterTopology,
+        *,
+        incomplete_binding_arguments: frozenset[TopologyEdge] = frozenset(),
+        publication_vhosts: frozenset[str] | None = None,
+        opaque_arguments: Callable[[JsonValue], bool] | None = None,
     ) -> None:
         self.topology = topology
         self.incomplete_binding_arguments = incomplete_binding_arguments
+        self.publication_vhosts = publication_vhosts
+        self.opaque_arguments = opaque_arguments
         self.bindings: dict[NodeId, list[TopologyEdge]] = {}
         self.alternates: dict[NodeId, list[TopologyEdge]] = {}
         for edge in sorted(topology.edges, key=edge_sort_key):
@@ -99,6 +112,35 @@ class _ExchangeRouter:
             queues[queue_id.vhost].append(queue_id)
         return queues
 
+    @cached_property
+    def _observed_only_queues_by_vhost(self) -> dict[str, set[NodeId]]:
+        queues: dict[str, set[NodeId]] = defaultdict(set)
+        for queue_id, _ in self.topology.policy_inventory._observed_only_queue_types:
+            queues[queue_id.vhost].add(queue_id)
+        return queues
+
+    @cached_property
+    def _observed_exchange_types(self) -> dict[NodeId, set[str]]:
+        types: dict[NodeId, set[str]] = defaultdict(set)
+        for identity, exchange_type, _ in self.topology.observed_exchange_attributes:
+            types[identity].add(exchange_type)
+        return types
+
+    @cached_property
+    def _observed_only_alternate_gaps(self) -> dict[NodeId, tuple[bool, bool]]:
+        return {
+            identity: (policy_unknown, arguments_unknown)
+            for identity, policy_unknown, arguments_unknown in self.topology.observed_only_exchange_alternate_gaps
+        }
+
+    def _is_observed_exchange(self, node: NodeId) -> bool:
+        return (
+            self.publication_vhosts is not None
+            and node.kind == NodeKind.EXCHANGE
+            and node.vhost in self.publication_vhosts
+            and node in self._observed_exchange_types
+        )
+
     def trace(self, origin: NodeId, routing_key: str | None) -> _RoutingEvidence:
         cache_key = (origin, routing_key)
         if cache_key not in self._evidence_cache:
@@ -109,12 +151,21 @@ class _ExchangeRouter:
         evidence = _RoutingEvidence()
         pending = deque([(origin, True)])
         visited: set[tuple[NodeId, bool]] = set()
+        implicit_default = (
+            origin
+            if origin.name == "" and self.publication_vhosts is not None and origin.vhost in self.publication_vhosts
+            else None
+        )
         while pending:
             node, established = pending.popleft()
             if (node, established) in visited:
                 continue
             visited.add((node, established))
-            if node not in self.topology.all_node_ids:
+            if (
+                node != implicit_default
+                and node not in self.topology.all_node_ids
+                and not self._is_observed_exchange(node)
+            ):
                 evidence.issues.add(RoutingIssue(node, RoutingUncertainty.MISSING_RESOURCE))
                 evidence.open_branch = True
             elif node.kind == NodeKind.QUEUE:
@@ -138,21 +189,50 @@ class _ExchangeRouter:
             if queues:
                 evidence.issues.add(RoutingIssue(node, RoutingUncertainty.ROUTING_KEY_NOT_CAPTURED))
                 evidence.conditional_destinations.update(queues)
+            self._default_queue_gap(node, evidence)
         elif established:
             target = NodeId(node.vhost, routing_key, NodeKind.QUEUE, node.cluster_id)
             queue = self.topology.nodes_by_id.get(target)
             if queue is not None:
                 evidence.destinations.add(queue.id)
+            else:
+                self._default_queue_gap(target, evidence)
+
+    def _default_queue_gap(self, resource: NodeId, evidence: _RoutingEvidence) -> None:
+        if self.publication_vhosts is None:
+            return
+        if not self.topology.queues_captured:
+            reason = RoutingUncertainty.QUEUES_NOT_CAPTURED
+        else:
+            observed = self._observed_only_queues_by_vhost.get(resource.vhost)
+            if not observed or (resource.kind == NodeKind.QUEUE and resource not in observed):
+                return
+            reason = RoutingUncertainty.MISSING_RESOURCE
+        evidence.issues.add(RoutingIssue(resource, reason))
+        evidence.open_branch = True
+
+    def _exchange_type(self, node: NodeId, exchange: ExchangeNode | None) -> str | None:
+        if self.publication_vhosts is None:
+            assert exchange is not None
+            return exchange.exchange_type
+        observed = self._observed_exchange_types.get(node, set())
+        if exchange is not None and (not observed or node not in self.topology.supplemented_exchange_ids):
+            observed = observed | {exchange.exchange_type}
+        return next(iter(observed)) if len(observed) == 1 else None
 
     def _exchange_routes(
         self, node: NodeId, routing_key: str | None, established: bool, evidence: _RoutingEvidence
     ) -> list[tuple[NodeId, bool]]:
-        exchange = self.exchanges[node]
-        exchange_type = exchange.exchange_type
+        exchange = self.exchanges.get(node)
+        exchange_type = self._exchange_type(node, exchange)
         bindings_captured = self.topology.bindings_captured
         if not bindings_captured:
             evidence.issues.add(RoutingIssue(node, RoutingUncertainty.BINDINGS_NOT_CAPTURED))
             evidence.open_branch = True
+        if exchange_type is None:
+            evidence.issues.add(RoutingIssue(node, RoutingUncertainty.CONFLICTING_EXCHANGE_TYPES))
+            evidence.open_branch = True
+            return []
         if exchange_type not in {"direct", "topic", "fanout", "headers"}:
             evidence.issues.add(RoutingIssue(node, RoutingUncertainty.UNSUPPORTED_ROUTING_SEMANTICS))
             evidence.open_branch = True
@@ -161,7 +241,11 @@ class _ExchangeRouter:
             (
                 edge,
                 *_binding_matches(
-                    exchange_type, edge, routing_key, arguments_available=edge not in self.incomplete_binding_arguments
+                    exchange_type,
+                    edge,
+                    routing_key,
+                    arguments_available=edge not in self.incomplete_binding_arguments,
+                    opaque_arguments=self.opaque_arguments,
                 ),
             )
             for edge in self.bindings.get(node, ())
@@ -173,8 +257,11 @@ class _ExchangeRouter:
             if matches_binding is not False:
                 routes.append((edge.target, established and matches_binding is True))
         alternates = self.alternates.get(node, ())
-        policy_unknown = exchange.alternate_exchange_policy_unknown
-        arguments_unknown = exchange.alternate_exchange_arguments_unknown
+        policy_unknown, arguments_unknown = (
+            (exchange.alternate_exchange_policy_unknown, exchange.alternate_exchange_arguments_unknown)
+            if exchange is not None
+            else self._observed_only_alternate_gaps.get(node, (True, True))
+        )
         if (not alternates and not policy_unknown and not arguments_unknown) or any(
             match is True for _, match, _ in matches
         ):
@@ -201,13 +288,22 @@ class _ExchangeRouter:
 
 
 def _binding_matches(
-    exchange_type: str, edge: TopologyEdge, routing_key: str | None, *, arguments_available: bool = True
+    exchange_type: str,
+    edge: TopologyEdge,
+    routing_key: str | None,
+    *,
+    arguments_available: bool = True,
+    opaque_arguments: Callable[[JsonValue], bool] | None = None,
 ) -> tuple[bool | None, RoutingUncertainty | None]:
     if exchange_type == "fanout":
         return True, None
     if exchange_type == "headers":
         has_arguments = arguments_available and (edge.arguments is not None or edge.arguments_captured)
-        return _headers_match(edge.arguments) if has_arguments else (None, RoutingUncertainty.INCOMPLETE_BINDING)
+        return (
+            _headers_match(edge.arguments, opaque_arguments=opaque_arguments)
+            if has_arguments
+            else (None, RoutingUncertainty.INCOMPLETE_BINDING)
+        )
     if edge.routing_key is None:
         return None, RoutingUncertainty.INCOMPLETE_BINDING
     if routing_key is None:
@@ -218,12 +314,14 @@ def _binding_matches(
     return _topic_matches(edge.routing_key, routing_key), None
 
 
-def _headers_match(arguments: str | None) -> tuple[bool | None, RoutingUncertainty | None]:
+def _headers_match(
+    arguments: str | None, *, opaque_arguments: Callable[[JsonValue], bool] | None = None
+) -> tuple[bool | None, RoutingUncertainty | None]:
     try:
         values = json.loads(arguments) if arguments is not None else {}
     except (ValueError, RecursionError):
         return None, RoutingUncertainty.INCOMPLETE_BINDING
-    if not isinstance(values, dict):
+    if not isinstance(values, dict) or (opaque_arguments is not None and opaque_arguments(values)):
         return None, RoutingUncertainty.INCOMPLETE_BINDING
     mode = values.get("x-match", "all")
     if mode not in ("all", "any", "all-with-x", "any-with-x"):
