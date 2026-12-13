@@ -150,6 +150,12 @@ from rabbitmq_management_sdk.topology.principal_permissions import (
     PrincipalPermissions,
     PrincipalPermissionsInventory,
 )
+from rabbitmq_management_sdk.topology.publication_reachability import (
+    PublicationQueueChange,
+    PublicationQueueStatus,
+    PublicationReachability,
+    PublicationReachabilityComparison,
+)
 from rabbitmq_management_sdk.topology.queue_inventory import QueueTypeGroup, QueueTypeInventory, VhostQueueInventory
 from rabbitmq_management_sdk.topology.queue_limits import QueueLimits, StreamRetention, StreamRetentionStatus
 from rabbitmq_management_sdk.topology.quorum import QuorumConfigurationIssue, QuorumQueueConfiguration
@@ -268,6 +274,10 @@ __all__ = [
     "PrincipalPermissionExposureChange",
     "PrincipalPermissions",
     "PrincipalPermissionsInventory",
+    "PublicationQueueChange",
+    "PublicationQueueStatus",
+    "PublicationReachability",
+    "PublicationReachabilityComparison",
     "QueueDeclarationCompatibility",
     "QueueDeclarationStatus",
     "QueueLimits",

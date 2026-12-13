@@ -27,6 +27,7 @@ if TYPE_CHECKING:
     )
     from rabbitmq_management_sdk.topology.permission_operations import PermissionOperationComparison
     from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
+    from rabbitmq_management_sdk.topology.publication_reachability import PublicationReachabilityComparison
     from rabbitmq_management_sdk.topology.quorum_resilience import QuorumFailureScenario, QuorumQueueFailureImpact
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
 
@@ -594,3 +595,4 @@ class CaptureComparison:
     vhost_capacity: VhostCapacityComparison = field(default_factory=VhostCapacityComparison)
     quorum_resilience: QuorumResilienceComparison | None = None
     permission_operations: tuple[PermissionOperationComparison, ...] = ()
+    publication_reachability: tuple[PublicationReachabilityComparison, ...] = ()

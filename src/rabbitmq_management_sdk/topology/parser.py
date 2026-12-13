@@ -170,7 +170,18 @@ class _TopologyBuilder:
         edges |= alternate_edges
         supplements = self._referenced_exchange_supplements(exchanges, edges)
         exchanges |= supplements
-        exchanges = self._with_alternate_evidence(exchanges, alternate_edges, missing_exchange_arguments)
+        observed_attributes = frozenset(
+            (
+                self._node_id(vhost=exchange.vhost, name=exchange.name, kind=NodeKind.EXCHANGE),
+                exchange.type,
+                exchange.internal,
+            )
+            for exchange in self.observed_exchanges
+        )
+        graph_exchange_ids = {exchange.id for exchange in exchanges}
+        observed_only = {identity for identity, _, _ in observed_attributes if identity.name} - graph_exchange_ids
+        missing_policy = self._unknown_alternate_policies(graph_exchange_ids | observed_only, alternate_edges)
+        exchanges = self._with_alternate_evidence(exchanges, missing_policy, missing_exchange_arguments)
         cluster_name = self.response.cluster_name
         if cluster_name is None:
             cluster_name = self.response.original_cluster_name
@@ -216,15 +227,13 @@ class _TopologyBuilder:
                 for exchange in self.response.exchanges
                 if "internal" not in exchange.model_fields_set
             ),
-            observed_exchange_attributes=frozenset(
-                (
-                    self._node_id(vhost=exchange.vhost, name=exchange.name, kind=NodeKind.EXCHANGE),
-                    exchange.type,
-                    exchange.internal,
-                )
-                for exchange in self.observed_exchanges
-            ),
+            observed_exchange_attributes=observed_attributes,
             supplemented_exchange_ids=frozenset(exchange.id for exchange in supplements),
+            queues_captured="queues" in self.response.model_fields_set,
+            observed_only_exchange_alternate_gaps=frozenset(
+                (identity, identity in missing_policy, identity in missing_exchange_arguments)
+                for identity in observed_only
+            ),
         )
 
     def _node_id(self, *, vhost: str, name: str, kind: NodeKind) -> NodeId:
@@ -437,13 +446,12 @@ class _TopologyBuilder:
                 )
         return frozenset(edges), frozenset(missing_arguments)
 
-    def _with_alternate_evidence(
+    def _unknown_alternate_policies(
         self,
-        exchanges: frozenset[ExchangeNode],
+        identities: set[NodeId],
         alternate_edges: frozenset[TopologyEdge],
-        missing_arguments: frozenset[NodeId],
-    ) -> frozenset[ExchangeNode]:
-        """Retain unavailable alternate routing evidence without adding route edges."""
+    ) -> set[NodeId]:
+        """Identify exchanges whose selected policy could hide an alternate."""
         policies_captured = "policies" in self.response.model_fields_set
         alternate_policy_vhosts = {
             policy.vhost
@@ -451,8 +459,8 @@ class _TopologyBuilder:
             if policy.definition.alternate_exchange is not None
             and _apply_to_matches(policy.apply_to, NodeKind.EXCHANGE, None)
         }
-        if policies_captured and not alternate_policy_vhosts and not missing_arguments:
-            return exchanges
+        if policies_captured and not alternate_policy_vhosts:
+            return set()
 
         # Missing and empty selectors leave route evidence unavailable.
         unavailable_selections = {
@@ -466,12 +474,22 @@ class _TopologyBuilder:
             for resource, name in self.user_policy_selections.items()
             if resource.kind == NodeKind.EXCHANGE and (name is not None or resource not in unavailable_selections)
         )
-        missing_policy = {
-            exchange.id
-            for exchange in exchanges
-            if exchange.id not in resolved and (not policies_captured or exchange.id.vhost in alternate_policy_vhosts)
+        return {
+            identity
+            for identity in identities
+            if identity not in resolved and (not policies_captured or identity.vhost in alternate_policy_vhosts)
         }
+
+    @staticmethod
+    def _with_alternate_evidence(
+        exchanges: frozenset[ExchangeNode],
+        missing_policy: set[NodeId],
+        missing_arguments: frozenset[NodeId],
+    ) -> frozenset[ExchangeNode]:
+        """Retain unavailable alternate routing evidence without adding route edges."""
         uncertain = missing_policy | missing_arguments
+        if not uncertain:
+            return exchanges
         return frozenset(
             replace(
                 exchange,

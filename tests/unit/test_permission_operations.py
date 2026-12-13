@@ -79,7 +79,9 @@ def _auditor(definitions: dict[str, Any]) -> ClusterAuditor:
 
 def test_compare_topic_match_absence_and_omission_with_mapped_scope() -> None:
     data = _definitions()
+    data["rabbitmq_version"] = "4.2.0"
     before = _auditor(data)
+    data["rabbitmq_version"] = "4.3.0"
     data["topic_permissions"] = []
     after = _auditor(data)
     del data["topic_permissions"]
@@ -264,7 +266,7 @@ def test_conflicts_scope_assumptions_and_independent_management_tags() -> None:
         assert gap in result.checks[0].gaps and gap in result.checks[1].gaps
 
     for versions, gap in (
-        ({"rabbitmq_version": "4.3.6"}, PermissionOperationGap.UNSUPPORTED_BROKER_VERSION),
+        ({"rabbitmq_version": "4.3.9"}, PermissionOperationGap.UNSUPPORTED_BROKER_VERSION),
         ({"rabbitmq_version": "4.3.8", "rabbit_version": "4.2.9"}, PermissionOperationGap.CONFLICTING_BROKER_VERSIONS),
         ({}, PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED),
     ):
@@ -277,6 +279,23 @@ def test_conflicts_scope_assumptions_and_independent_management_tags() -> None:
         assert gap in result.checks[0].gaps and gap in result.checks[1].gaps
     with pytest.raises(TopologyValidationError, match="at most 100"):
         replace(_BATCH, questions=(_PUBLISH,) * 101)
+
+
+@pytest.mark.parametrize("version", ["4.2.0", "4.2.8", "4.2.9", "4.3.0", "4.3.6", "4.3.8"])
+def test_permission_checks_support_verified_patch_ranges(version: str) -> None:
+    auditor = _auditor({**_definitions(), "rabbitmq_version": version})
+    publish, consume, bind = auditor.explain_permission_operations(_BATCH)
+    assert publish.status == bind.status == PermissionOperationStatus.FAIL
+    assert consume.status == PermissionOperationStatus.PASS
+    assert publish.broker_versions == (version,)
+
+
+@pytest.mark.parametrize("version", ["4.1.9", "4.2.10", "4.3.9", "4.4.0", "4.3.0-rc.1", "4.3.8+custom", "4.3.08"])
+def test_outside_verified_stable_release_ranges_remains_undetermined(version: str) -> None:
+    auditor = _auditor({**_definitions(), "rabbitmq_version": version})
+    for result in auditor.explain_permission_operations(_BATCH):
+        assert result.status == PermissionOperationStatus.UNDETERMINED
+        assert PermissionOperationGap.UNSUPPORTED_BROKER_VERSION in result.gaps
 
 
 def test_topic_candidates_are_canonical_and_opaque_patterns_are_unavailable() -> None:
@@ -576,7 +595,7 @@ def test_utf8_exchange_topic_checks_still_require_supported_context(
     if restriction == "unresolved":
         data["exchanges"] = []
     if restriction == "version":
-        data["rabbitmq_version"] = "4.3.7"
+        data["rabbitmq_version"] = "4.3.9"
     batch = PermissionOperationBatch(
         "amqp10" if restriction == "protocol" else "amqp091",
         "ldap" if restriction == "backend" else _BATCH.authorization_backend,
