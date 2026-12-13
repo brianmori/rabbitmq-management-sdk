@@ -97,15 +97,16 @@ the auditor or subsequent aggregate reports.
 
 ## Try the captured demo
 
-Run this example from the repository root. Its saved RabbitMQ 4.3 capture
-contains `diag.entry`, with separate queue bindings for `healthy` and `missing`:
+Run this example from the repository root. The RabbitMQ 4.3.8
+`complex-topology` profile contains `diag.entry`, with separate queue bindings
+for `healthy` and `missing`.
 
 ```python
 from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-capture = Path("tests/integration/topology_profiles/replay/4.3.8")
+capture = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -357,8 +358,9 @@ the contract. The combined verdict is `violated` if any condition is violated,
 
 ### Check reachability and exclusivity side by side
 
-Run this example from the repository root with the saved RabbitMQ 4.3 capture.
-The fanout exchange routes to three queues for the empty routing key.
+Run this example from the repository root with the RabbitMQ 4.3.8
+`complex-topology` profile. This fanout exchange routes to three queues for
+the empty routing key.
 
 ```python
 from pathlib import Path
@@ -366,7 +368,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import NodeId, NodeKind, RoutingCondition, RoutingContract
 
-capture = Path("tests/integration/topology_profiles/replay/4.3.8")
+capture = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",

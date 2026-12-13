@@ -118,8 +118,8 @@ Load the standalone definitions, queues, and exchanges directly from the
 same profile folder. The benchmark and tests also use the stored manifest
 to verify and replay each capture. The same directory's
 [replay fixtures](integration/topology_profiles/replay) supply fixed API
-responses for focused regressions, documentation examples, and the profile
-generator.
+responses for focused regressions and the small definitions export that seeds
+the profile generator. General audit examples use the `complex-topology` profile.
 
 Other captures are grouped by the evidence they supply.
 
@@ -143,10 +143,11 @@ with broker routing, verify argument/policy precedence, exercise alternate
 suppression, and deliver rejected messages through configured and default DLXs.
 Each case uses disposable vhosts and cleanup; captures are not regenerated.
 
-The [RabbitMQ 4.3 demo bundle](integration/topology_profiles/replay/4.3.8/README.md)
-contains a one-time full definitions export and complete queue/exchange API
-observations. Ordinary tests never regenerate these files. The observations
-are needed for broker-selected policies and captured quorum membership.
+The [small RabbitMQ 4.3 import seed](integration/topology_profiles/replay/4.3.8/README.md)
+contains a full definitions export and the corresponding queue and exchange
+observations. The generator and live import tests use those declarations.
+Replay tests use the observations to check the seed's policy selections and
+quorum membership against its live test expectations.
 
 Fanout capacity coverage lives in `unit/test_fanout.py`, the result-model and
 facade tests, and `integration/test_fanout_captures.py`. It distinguishes

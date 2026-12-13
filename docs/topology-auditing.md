@@ -337,8 +337,9 @@ binding roles. Bindings retain their captured keys and canonical JSON
 arguments so parallel bindings stay distinct. DLX key overrides and fixed
 exchange shovel keys also remain visible, including empty strings.
 
-Run this offline from the repository root using the saved RabbitMQ 4.3 demo.
-The shovel host mapping identifies the demo broker's local endpoints.
+Run this offline from the repository root using the RabbitMQ 4.3.8
+`complex-topology` profile. The shovel host mapping identifies the broker's
+local endpoints.
 
 ```python
 from pathlib import Path
@@ -346,7 +347,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import NodeId, NodeKind
 
-capture = Path("tests/integration/topology_profiles/replay/4.3.8")
+capture = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -514,15 +515,15 @@ zero storage or replication cost for streams or plugin types. Members are
 counted per queue, so two queues with three members on the same three broker
 nodes contribute six queue memberships, not six distinct broker nodes.
 
-From the repository root, this complete example loads the saved RabbitMQ 4.3
-demo and reports the mixed classic/quorum/stream fanout:
+From the repository root, load the RabbitMQ 4.3.8 `complex-topology` profile
+and report the mixed classic/quorum/stream fanout.
 
 ```python
 from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-capture = Path("tests/integration/topology_profiles/replay/4.3.8")
+capture = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -637,15 +638,15 @@ The inventory reports these facts separately and does not classify classic
 queues or a difference from the default as an error.
 
 Call `auditor.queue_type_inventory()` for this inventory alone, or read
-`report.queue_type_inventory` after `audit()`. To try it from the repository
-root using the saved RabbitMQ 4.3 demo:
+`report.queue_type_inventory` after `audit()`. Run this example from the
+repository root with the RabbitMQ 4.3.8 `complex-topology` profile.
 
 ```python
 from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-capture = Path("tests/integration/topology_profiles/replay/4.3.8")
+capture = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -664,10 +665,10 @@ print("Existing types:", [(group.queue_type, group.queue_count) for group in pol
 Expected output:
 
 ```text
-Total queues: 46
-classic 42
-quorum 3
-stream 1
+Total queues: 709
+classic 502
+quorum 138
+stream 69
 Policies vhost default: quorum
 Existing types: [('classic', 6), ('quorum', 1)]
 ```
@@ -812,38 +813,38 @@ records. If pagination was used to acquire them, flatten the pages first. The
 auditor validates the files but cannot determine whether the source capture was
 complete.
 
-To try this from the repository root without a broker, use its sanitized test
-captures:
+Run this from the repository root with the RabbitMQ 4.2.9 `complex-topology`
+profile. The example shows three fanout exchanges from the full audit.
 
 ```python
 from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-capture_dir = Path("tests/integration/topology_profiles/replay/4.2.9")
+capture_dir = Path("tests/integration/topology_profiles/captures/4.2.9/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture_dir / "full-export-definitions.json",
-    queues_path=capture_dir / "queues-get-all-no-stats.json",
-    exchanges_path=capture_dir / "exchanges-get-all-no-stats.json",
+    queues_path=capture_dir / "queues.json",
+    exchanges_path=capture_dir / "exchanges.json",
 )
 report = auditor.audit(max_cycles=100)
 print("Message-loop candidates:", len(report.message_loop_candidates.cycles))
 for group in report.fanout_exchange_bindings:
-    print(group.exchange.id.name, len(group.queues))
+    if group.exchange.id.name in {"diag.empty-fanout", "profile.fanout", "route.fanout"}:
+        print(group.exchange.id.name, len(group.queues))
 ```
 
 Expected output for the repository's captures:
 
 ```text
-Message-loop candidates: 1
-dest.fx 0
-test.dlx 0
-my-fan.dlx 1
-src.fx 0
+Message-loop candidates: 8
+diag.empty-fanout 0
+profile.fanout 32
+route.fanout 3
 ```
 
-The zeroes mean no **direct queue targets**, not that the exchanges cannot
-route through other exchanges.
+A zero means the exchange has no **direct queue targets**. Exchange-to-exchange
+routes can still reach queues.
 
 The captures contain shovel hosts. Without `in_cluster_amqp_hosts`, hosted
 endpoints remain unconfirmed; that is expected evidence of missing host
