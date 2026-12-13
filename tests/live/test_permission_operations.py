@@ -13,15 +13,25 @@ from uuid import uuid4
 
 import pytest
 
-from rabbitmq_management_sdk import ClassicQueueRequest, ClusterAuditor, ExchangeRequest, NotFoundError, QueueRequest
+from rabbitmq_management_sdk import (
+    BindingRequest,
+    ClassicQueueRequest,
+    ClusterAuditor,
+    ExchangeRequest,
+    NotFoundError,
+    QueueRequest,
+)
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import (
+    NodeId,
+    NodeKind,
     PermissionCheckStatus,
     PermissionOperationApplicability,
     PermissionOperationBatch,
     PermissionOperationGap,
     PermissionOperationQuestion,
     PermissionOperationStatus,
+    PublicationQueueStatus,
 )
 
 if TYPE_CHECKING:
@@ -258,3 +268,94 @@ def test_native_utf8_topic_exchange_checks_the_key(
         assert result.resources[-1].captured and result.resources[-1].internal is False
         assert result.checks[-2].gaps == (PermissionOperationGap.UNSUPPORTED_RESOURCE_NAME,)
         assert result.checks[-1].gaps == ()
+
+
+def test_native_publication_reachability_with_route_and_grant_changes(
+    principal: tuple[str, str], live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI
+) -> None:
+    _, username = principal
+    live_client.exchanges.create("events", ExchangeRequest(type="topic"))
+    for name in ("orders", "archive"):
+        live_client.queues.create(name, QueueRequest(arguments=ClassicQueueRequest()))
+    management_api.request("PUT", f"permissions/{live_vhost}/{username}", {"configure": "", "write": ".*", "read": ""})
+    topic = f"topic-permissions/{live_vhost}/{username}"
+    management_api.request("PUT", topic, {"exchange": "events", "write": r"^order\.created$", "read": ""})
+    binding = BindingRequest(routing_key="order.created")
+    live_client.bindings.create_exchange_to_queue("events", "orders", binding)
+    publish = PermissionOperationQuestion(username, live_vhost, "basic.publish", "events", routing_key="order.created")
+    batch = PermissionOperationBatch("amqp091", "rabbit_auth_backend_internal", (publish,))
+
+    before = live_client.collect_audit_capture().to_auditor()
+    assert _probe(principal, live_vhost, batch.questions) == ["accepted"]
+    management_api.delivered(live_vhost, "orders", "permission test")
+    assert management_api.messages(live_vhost, "archive") == []
+
+    live_client.bindings.create_exchange_to_queue("events", "archive", binding)
+    after = live_client.collect_audit_capture().to_auditor()
+    mapping = before.cluster_id or after.cluster_id or "disposable-publication-broker"
+    changed = before.compare(after, cluster_id=mapping, publication_reachability=batch)
+    (result,) = changed.publication_reachability
+    assert result.before.permission == result.after.permission
+    assert tuple(queue.name for queue in result.gained) == ("archive",)
+    assert not changed.permissions.changed and not changed.topic_permissions.changed
+    assert _probe(principal, live_vhost, batch.questions) == ["accepted"]
+    for queue in ("orders", "archive"):
+        management_api.delivered(live_vhost, queue, "permission test")
+
+    default = replace(batch, questions=(replace(publish, exchange="", routing_key="orders"),))
+    (implicit,) = after.publication_reachability(default)
+    assert tuple(queue.name for queue in implicit.reachable_queues) == ("orders",)
+    assert _probe(principal, live_vhost, default.questions) == ["accepted"]
+    management_api.delivered(live_vhost, "orders", "permission test")
+    assert management_api.messages(live_vhost, "archive") == []
+
+    management_api.request("PUT", topic, {"exchange": "events", "write": r"^order\.paid$", "read": ""})
+    denied = live_client.collect_audit_capture().to_auditor()
+    (revoked,) = after.compare(denied, cluster_id=mapping, publication_reachability=batch).publication_reachability
+    assert revoked.after.established_destinations == revoked.before.reachable_queues == revoked.lost
+    assert revoked.after.permission.status == PermissionOperationStatus.FAIL
+    assert _probe(principal, live_vhost, batch.questions) == ["refused"]
+    assert all(management_api.messages(live_vhost, queue) == [] for queue in ("orders", "archive"))
+
+
+def test_native_publication_to_first_and_last_binding_of_observed_origin(
+    principal: tuple[str, str], live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI
+) -> None:
+    _, username = principal
+    live_client.queues.create("orders", QueueRequest(arguments=ClassicQueueRequest()))
+    management_api.request(
+        "PUT", f"permissions/{live_vhost}/{username}", {"configure": "", "write": r"^amq\.topic$", "read": ""}
+    )
+    publish = PermissionOperationQuestion(
+        username, live_vhost, "basic.publish", "amq.topic", routing_key="order.created"
+    )
+    batch = PermissionOperationBatch("amqp091", "rabbit_auth_backend_internal", (publish,))
+
+    before = live_client.collect_audit_capture().to_auditor()
+    origin = NodeId(live_vhost, "amq.topic", NodeKind.EXCHANGE, before.cluster_id)
+    queue = NodeId(live_vhost, "orders", NodeKind.QUEUE, before.cluster_id)
+    assert origin not in before.topology.all_node_ids
+    (initial,) = before.publication_reachability(batch)
+    assert initial.permission.status == PermissionOperationStatus.PASS
+    assert initial.status_for(queue) == PublicationQueueStatus.UNREACHABLE
+    assert _probe(principal, live_vhost, batch.questions) == ["accepted"]
+    assert management_api.messages(live_vhost, "orders") == []
+
+    binding = live_client.bindings.create_exchange_to_queue(
+        "amq.topic", "orders", BindingRequest(routing_key="order.created")
+    )
+    bound = live_client.collect_audit_capture().to_auditor()
+    identity = before.cluster_id or "disposable-observed-exchange"
+    mapped_queue = replace(queue, cluster_id=identity)
+    (gain,) = before.compare(bound, cluster_id=identity, publication_reachability=batch).publication_reachability
+    assert gain.gained == (mapped_queue,)
+    assert _probe(principal, live_vhost, batch.questions) == ["accepted"]
+    management_api.delivered(live_vhost, "orders", "permission test")
+
+    live_client.bindings.delete_exchange_to_queue("amq.topic", "orders", binding.properties_key)
+    after = live_client.collect_audit_capture().to_auditor()
+    assert origin not in after.topology.all_node_ids
+    (loss,) = bound.compare(after, cluster_id=identity, publication_reachability=batch).publication_reachability
+    assert loss.lost == (mapped_queue,)
+    assert _probe(principal, live_vhost, batch.questions) == ["accepted"]
+    assert management_api.messages(live_vhost, "orders") == []

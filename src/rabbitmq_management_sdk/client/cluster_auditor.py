@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, overload
 
 from pydantic import ValidationError
 
+from rabbitmq_management_sdk.client._capture_sanitization import CaptureSanitizer
 from rabbitmq_management_sdk.client.policy_selection import build_user_policy_selections
 from rabbitmq_management_sdk.exceptions import (
     TopologyAnalysisError,
@@ -53,6 +54,10 @@ from rabbitmq_management_sdk.topology.policy_inventory import (
 from rabbitmq_management_sdk.topology.principal_permissions import (
     PrincipalPermissionsInventory,
     build_principal_permissions_inventory,
+)
+from rabbitmq_management_sdk.topology.publication_reachability import (
+    evaluate_publication_reachability,
+    validate_publication_batch,
 )
 from rabbitmq_management_sdk.topology.queue_inventory import QueueTypeInventory, queue_type_inventory
 from rabbitmq_management_sdk.topology.queue_limits import queue_limits, stream_retention
@@ -107,6 +112,7 @@ if TYPE_CHECKING:
         PotentialPolicyPriorityTie,
     )
     from rabbitmq_management_sdk.topology.principal_permissions import PrincipalPermissions
+    from rabbitmq_management_sdk.topology.publication_reachability import PublicationReachability
     from rabbitmq_management_sdk.topology.queue_limits import QueueLimits, StreamRetention
     from rabbitmq_management_sdk.topology.quorum_resilience import QuorumFailureScenario
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
@@ -460,7 +466,7 @@ class ClusterAuditor:
         """Evaluate caller-supplied queue policy conditions in input order."""
         return evaluate_policy_contracts(self._topology, contracts)
 
-    def compare(
+    def compare(  # noqa: PLR0913
         self,
         after: ClusterAuditor | AuditCapture,
         *,
@@ -471,6 +477,7 @@ class ClusterAuditor:
         policy_contracts: Sequence[PolicyContract] = (),
         quorum_resilience: QuorumResilienceComparisonRequest | None = None,
         permission_operations: PermissionOperationBatch | None = None,
+        publication_reachability: PermissionOperationBatch | None = None,
     ) -> CaptureComparison:
         """Compare this baseline with another same-cluster capture.
 
@@ -489,6 +496,7 @@ class ClusterAuditor:
             policy_contracts=policy_contracts,
             quorum_resilience=quorum_resilience,
             permission_operations=permission_operations,
+            publication_reachability=publication_reachability,
         )
 
     def unreachable_internal_exchanges(self) -> tuple[ExchangeNode, ...]:
@@ -619,6 +627,35 @@ class ClusterAuditor:
             return ()
         return explain_permission_operations(
             self.topology, self.principal_permissions_inventory(), batch, cluster_id=self.cluster_id, vhosts=scope
+        )
+
+    def publication_reachability(
+        self, batch: PermissionOperationBatch, *, vhosts: Collection[str] | None = None
+    ) -> tuple[PublicationReachability, ...]:
+        """Explain reachable declared queues for concrete publish questions.
+
+        Args:
+            batch: Ordered publish examples and explicit permission assumptions.
+            vhosts: Complete vhost scope for a projected capture.
+
+        Returns:
+            Independent permission and route evidence in caller order.
+        """
+        from rabbitmq_management_sdk.client.capture_comparison import _scope  # noqa: PLC0415
+
+        validate_publication_batch(batch)
+        return self._publication_reachability(batch, cluster_id=self.cluster_id, vhosts=_scope(vhosts))
+
+    def _publication_reachability(
+        self, batch: PermissionOperationBatch, *, cluster_id: str | None, vhosts: frozenset[str] | None
+    ) -> tuple[PublicationReachability, ...]:
+        if not batch.questions:
+            return ()
+        permissions = explain_permission_operations(
+            self.topology, self.principal_permissions_inventory(), batch, cluster_id=cluster_id, vhosts=vhosts
+        )
+        return evaluate_publication_reachability(
+            self.topology, permissions, cluster_id=cluster_id, opaque_arguments=CaptureSanitizer().has_opaque_values
         )
 
     def policy_inventory(self) -> PolicyInventory:
