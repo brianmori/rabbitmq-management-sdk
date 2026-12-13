@@ -38,6 +38,10 @@ from rabbitmq_management_sdk.topology.models import ClusterTopology, NodeId, Pol
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key
 from rabbitmq_management_sdk.topology.parser import parse_cluster_topology
 from rabbitmq_management_sdk.topology.permission_exposure import PermissionExposureReport, build_permission_exposure
+from rabbitmq_management_sdk.topology.permission_operations import (
+    explain_permission_operations,
+    validate_permission_batch,
+)
 from rabbitmq_management_sdk.topology.policy_contracts import evaluate_policy_contracts
 from rabbitmq_management_sdk.topology.policy_inventory import (
     catch_all_policy_scopes,
@@ -90,6 +94,10 @@ if TYPE_CHECKING:
         QueueNode,
         ShovelNode,
         TopologyEdge,
+    )
+    from rabbitmq_management_sdk.topology.permission_operations import (
+        PermissionOperationBatch,
+        PermissionOperationResult,
     )
     from rabbitmq_management_sdk.topology.policy_contracts import PolicyContract, PolicyContractResult
     from rabbitmq_management_sdk.topology.policy_inventory import (
@@ -462,6 +470,7 @@ class ClusterAuditor:
         routing_contracts: Sequence[RoutingContract] = (),
         policy_contracts: Sequence[PolicyContract] = (),
         quorum_resilience: QuorumResilienceComparisonRequest | None = None,
+        permission_operations: PermissionOperationBatch | None = None,
     ) -> CaptureComparison:
         """Compare this baseline with another same-cluster capture.
 
@@ -479,6 +488,7 @@ class ClusterAuditor:
             routing_contracts=routing_contracts,
             policy_contracts=policy_contracts,
             quorum_resilience=quorum_resilience,
+            permission_operations=permission_operations,
         )
 
     def unreachable_internal_exchanges(self) -> tuple[ExchangeNode, ...]:
@@ -587,6 +597,29 @@ class ClusterAuditor:
     def permission_exposure(self) -> PermissionExposureReport:
         """Summarize captured grant scope, literal wildcard fields, and conflicts by principal."""
         return self._permission_exposure
+
+    def explain_permission_operations(
+        self, batch: PermissionOperationBatch, *, vhosts: Collection[str] | None = None
+    ) -> tuple[PermissionOperationResult, ...]:
+        """Explain the modeled permission checks for concrete AMQP examples.
+
+        Args:
+            batch: Ordered examples and explicit authorization assumptions.
+            vhosts: Complete vhost scope for a projected capture. With None,
+                all declared vhosts are in scope.
+
+        Returns:
+            Offline explanations in caller order.
+        """
+        from rabbitmq_management_sdk.client.capture_comparison import _scope  # noqa: PLC0415
+
+        validate_permission_batch(batch)
+        scope = _scope(vhosts)
+        if not batch.questions:
+            return ()
+        return explain_permission_operations(
+            self.topology, self.principal_permissions_inventory(), batch, cluster_id=self.cluster_id, vhosts=scope
+        )
 
     def policy_inventory(self) -> PolicyInventory:
         """Return declared policies and separate resource-level selection evidence."""

@@ -8,6 +8,9 @@ is available on `auditor.audit().vhost_permissions_inventory`.
 Use `ClusterAuditor.principal_lookup(name)` to review one principal's captured
 grants across vhosts.
 
+Use [concrete AMQP permission checks](#explain-concrete-amqp-permission-checks)
+to evaluate an explicit example against the captured grants.
+
 ## Read the declarations for one vhost
 
 Run this example with the SDK installed. It uses a small in-memory capture, so
@@ -283,3 +286,148 @@ to review grant identities, field transitions, and cluster-level tag
 membership evidence by principal. The guide shows an application applying
 its own expectations to a computed result.
 [Exposure comparison example](capture-comparison.md#compare-exposure-fields-and-management-tags).
+## Explain concrete AMQP permission checks
+
+Publishing `payments.refunded` to the topic exchange `events` in
+`/payments` needs ordinary write on the exchange name and topic write on
+the routing key when a matching topic grant exists. This example uses
+synthetic definitions and runs offline with the SDK installed.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor, compare_captures
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
+    ClusterDefinitionsResponse,
+)
+from rabbitmq_management_sdk.topology import (
+    PermissionOperationBatch,
+    PermissionOperationQuestion,
+)
+
+payload = {
+    "rabbitmq_version": "4.3.8",
+    "vhosts": [{"name": "/payments"}],
+    "exchanges": [{
+        "name": "events", "vhost": "/payments", "type": "topic",
+        "durable": True, "auto_delete": False, "internal": False,
+    }],
+    "permissions": [{
+        "user": "payments-api", "vhost": "/payments",
+        "configure": "", "write": "^events$", "read": "",
+    }],
+}
+with_topic_grant = ClusterAuditor(ClusterDefinitionsResponse.model_validate({
+    **payload,
+    "topic_permissions": [{
+        "user": "payments-api", "vhost": "/payments", "exchange": "events",
+        "write": r"^payments\.created$", "read": "",
+    }],
+}))
+without_topic_grant = ClusterAuditor(ClusterDefinitionsResponse.model_validate({
+    **payload, "topic_permissions": [],
+}))
+topic_section_missing = ClusterAuditor(ClusterDefinitionsResponse.model_validate(payload))
+batch = PermissionOperationBatch(
+    protocol="amqp091",
+    authorization_backend="rabbit_auth_backend_internal",
+    questions=(PermissionOperationQuestion(
+        principal="payments-api", vhost="/payments", operation="basic.publish",
+        exchange="events", routing_key="payments.refunded",
+    ),),
+)
+
+(result,) = with_topic_grant.explain_permission_operations(batch, vhosts={"/payments"})
+for check in result.checks:
+    print(check.source.kind, check.field, check.pattern, check.subject, check.status)
+
+options = {"cluster_id": "payments-broker", "permission_operations": batch}
+(change,) = with_topic_grant.compare(without_topic_grant, **options).permission_operations
+(unknown,) = compare_captures(with_topic_grant, topic_section_missing, **options).permission_operations
+print(change.before.status, change.after.status, change.changed)
+print(unknown.after.status, unknown.after.gaps[0], unknown.changed)
+```
+
+```text
+ordinary write ^events$ events match
+topic write ^payments\.created$ payments.refunded no_match
+fail pass True
+undetermined topic_permissions_not_captured None
+```
+
+Each batch holds up to 100 questions and assumes the named principal has
+already authenticated on a channel whose sole authorization backend is
+`rabbit_auth_backend_internal`. A batch also attests that every supplied
+permission section is complete for the declared vhosts in scope. For a
+standalone projection, supply `vhosts` with its complete vhost names.
+The default scope covers all declared vhosts in the capture. User records
+and management tags are independent evidence and play no part in the
+checks. The result describes modeled checks under these assumptions.
+Authentication, live command success, channel permission caches, routing,
+and delivery require separate evidence.
+
+| Command | Ordinary checks | Additional topic check |
+| --- | --- | --- |
+| `basic.publish` | Write on the exchange. The default exchange identity is `""` and its permission subject is `amq.default`. | Write on the effective routing key for a topic exchange. The example assumes a single key and no extra keys from `CC` or `BCC` headers. |
+| `basic.consume` | Read on the exact named queue. | None. |
+| `queue.bind` | Write on the destination queue and read on the source exchange. | Read on the binding key when the source exchange is a topic exchange. |
+
+RabbitMQ 4.2.9 and 4.3.8 are the supported captured versions. The
+[pinned broker source references](../design/permission-operations.md#broker-evidence)
+cover the internal backend, access control, and AMQP command handlers.
+[RabbitMQ access control guide](https://www.rabbitmq.com/docs/access-control).
+
+Each answer retains the question, assumed backend and protocol, captured
+versions, separate resource and applicability evidence, and checks in
+command order. Each check exposes the exact grant identity, resource kind,
+field, original pattern for a single candidate, subject, status, and gaps.
+Identical grants collapse. Distinct candidates remain in canonical order
+and leave that check undetermined. The explanation redacts credential-like
+text in every candidate field, including anchored Basic and Bearer literals.
+`opaque_pattern` applies only to a check that uses an affected field.
+Raw grant inventories and the `permissions` and `topic_permissions`
+comparison fields retain the captured text. A check with `no_additional_topic_grant`
+has no pattern to match and contributes no restriction. A complete
+ordinary grant section without a grant for the exact identity yields
+`no_ordinary_grant`.
+Omission of either section leaves its own checks undetermined.
+
+The pattern subset is the exact string `.*`, the empty string (which the
+backend treats as `^$`), and `^…$` around literal printable ASCII text
+with dots escaped as `\.`. Other regex metacharacters and substitutions
+are unsupported. Patterns are limited to 512 characters for matching and
+subjects to 255 printable ASCII characters. The empty key `""` is a
+supplied subject and can match an empty pattern. `None` means the key
+is missing. The SDK checks these forms by literal comparison and leaves
+other expressions and contexts undetermined.
+
+A required check that fails settles the modeled conjunction even if
+another check has a gap. A pass requires an applicable example and
+determined, passing checks. Resource existence uses declarations and
+positive exchange observations. A routing node synthesized from a reference
+to a named predeclared exchange supplies no permission evidence. The
+default exchange follows from its declared vhost.
+
+A publish needs the exchange's internal flag to establish applicability.
+The pinned definitions exporters omit that flag, and a matching exchange
+observation can supply it. For a known direct, fanout, or headers
+exchange, an unknown internal flag gives an applicability gap while the
+exchange type establishes that no topic check applies. A publish on a
+topic exchange needs a known non-internal flag to reach the topic check.
+Publishing to an internal exchange and binding to the default exchange
+are reported as inapplicable. Earlier ordinary checks retain their
+results.
+
+An exact printable UTF-8 resource name can be a valid command identity
+while falling outside the ASCII permission matcher. For example, with
+topic read and write set to `^ok$` on the non-internal topic exchange
+`café`, publishing or binding with key `other` fails the topic check.
+Key `ok` matches and leaves the overall result undetermined because the
+ordinary exchange-name check is unsupported. An unsupported literal
+queue name likewise leaves its queue write check undetermined while
+independent exchange checks can still run. Dependent checks stay
+undetermined for names that exceed the AMQP short-string limit of 255
+UTF-8 bytes or contain control characters. Direct Reply-To, queue-name
+shortcuts, plugin exchange types, other protocols and other authorization
+backends are outside the evaluated subset.
+
+[Capture evidence](capture-contract.md#preserve-the-meaning-of-missing-evidence),
+[compare the same examples across captures](capture-comparison.md#compare-concrete-amqp-permission-checks).

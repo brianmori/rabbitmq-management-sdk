@@ -1,0 +1,115 @@
+{
+  "manifest": {
+    "schema_version": 1,
+    "scope": "cluster",
+    "cluster_id": "synthetic-legacy-capture",
+    "cluster_name": null,
+    "broker_version": "10.0.0",
+    "broker_version_source": "definitions",
+    "definitions": {
+      "path": "/api/definitions",
+      "started_at": "2026-12-12T17:57:15.454171Z",
+      "finished_at": "2026-12-12T17:57:15.454490Z"
+    },
+    "queues": {
+      "path": "/api/queues",
+      "started_at": "2026-12-12T17:57:15.454499Z",
+      "finished_at": "2026-12-12T17:57:15.454629Z",
+      "requested_page_size": 100,
+      "pages": [
+        {
+          "page": 1,
+          "page_count": 1,
+          "page_size": 100,
+          "total_count": 1,
+          "filtered_count": 1,
+          "item_count": 1
+        }
+      ]
+    },
+    "exchanges": {
+      "path": "/api/exchanges",
+      "started_at": "2026-12-12T17:57:15.454635Z",
+      "finished_at": "2026-12-12T17:57:15.454718Z",
+      "requested_page_size": 100,
+      "pages": [
+        {
+          "page": 1,
+          "page_count": 0,
+          "page_size": 100,
+          "total_count": 0,
+          "filtered_count": 0,
+          "item_count": 0
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "product_name": "Example Platform",
+    "product_version": "10.0.0",
+    "vhosts": [
+      {
+        "name": "/payments",
+        "metadata": {
+          "default_queue_type": "classic"
+        }
+      }
+    ],
+    "permissions": [
+      {
+        "user": "writer",
+        "vhost": "/payments",
+        "configure": "",
+        "write": "^amq\\.default$",
+        "read": ""
+      }
+    ],
+    "topic_permissions": [],
+    "global_parameters": [
+      {
+        "name": "internal_cluster_id",
+        "value": "synthetic-legacy-capture"
+      }
+    ],
+    "policies": [
+      {
+        "pattern": "^sink$",
+        "definition": {
+          "message-ttl": 300000
+        },
+        "priority": 0,
+        "vhost": "/payments",
+        "name": "queue-ttl",
+        "apply-to": "queues"
+      }
+    ],
+    "queues": [
+      {
+        "name": "sink",
+        "vhost": "/payments",
+        "durable": true,
+        "auto_delete": false,
+        "arguments": {
+          "x-queue-type": "quorum"
+        }
+      }
+    ],
+    "exchanges": []
+  },
+  "queues": [
+    {
+      "name": "sink",
+      "vhost": "/payments",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "type": "quorum",
+      "node": "rabbit@a",
+      "state": "running",
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "exchanges": []
+}

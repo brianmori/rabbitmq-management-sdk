@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
@@ -27,7 +28,7 @@ from rabbitmq_management_sdk.resources.base import RabbitMQBase
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
-from rabbitmq_management_sdk.topology.queue_configuration import captured_broker_version
+from rabbitmq_management_sdk.topology.queue_configuration import captured_broker_versions
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection
@@ -109,6 +110,13 @@ def _captured_cluster_ids(definitions: ClusterDefinitionsResponse) -> set[str]:
     return {cluster_id for row in definitions.global_parameters if (cluster_id := row.as_internal_cluster_id())}
 
 
+def _definitions_version(definitions: ClusterDefinitionsResponse) -> str | None:
+    versions = captured_broker_versions(definitions)
+    if len(versions) > 1:
+        raise AuditCaptureError("Capture definitions contain conflicting broker versions")
+    return versions[0] if versions else None
+
+
 def _check_provenance(bundle: _Bundle) -> None:
     manifest = bundle.manifest
     ids = _captured_cluster_ids(bundle.definitions)
@@ -116,10 +124,22 @@ def _check_provenance(bundle: _Bundle) -> None:
         raise AuditCaptureError("Capture definitions contain conflicting cluster IDs")
     if manifest.cluster_id and manifest.cluster_id not in ids:
         raise AuditCaptureError("Audit capture manifest and definitions disagree on the cluster ID")
-    if manifest.broker_version_source == "definitions":
-        version, _ = captured_broker_version(bundle.definitions)
-        if not version or manifest.broker_version != version:
-            raise AuditCaptureError("Audit capture manifest and definitions disagree on the broker version")
+    version = _definitions_version(bundle.definitions)
+    match manifest.broker_version_source:
+        case "definitions":
+            # Schema 1 originally recorded even a branded product_version as
+            # definitions provenance. Accept that claim for interoperability.
+            recorded_version = version or bundle.definitions.product_version
+            if not recorded_version or manifest.broker_version != recorded_version:
+                raise AuditCaptureError("Audit capture manifest and definitions disagree on the broker version")
+        case "overview":
+            if not manifest.broker_version:
+                raise AuditCaptureError("Audit capture manifest is missing the overview broker version")
+            if version and manifest.broker_version != version:
+                raise AuditCaptureError("Capture overview and definitions disagree on the broker version")
+        case None:
+            if manifest.broker_version is not None:
+                raise AuditCaptureError("Audit capture manifest is missing the broker version source")
 
 
 def _check_listing(path: _Endpoint, listing: AuditCaptureListing, items: Collection[_Resource]) -> None:
@@ -226,12 +246,14 @@ class AuditCapture:
             raise AuditCaptureError(f"Capture page_size must be an integer from 1 to {_MAX_PAGE_SIZE}")
         started_at = datetime.now(UTC)
         definitions = _read(admin.export_definitions, "/api/definitions")
+        definitions_version = _definitions_version(definitions)
+        if definitions_version and overview_version and definitions_version != overview_version:
+            raise AuditCaptureError("Capture overview and definitions disagree on the broker version")
         definitions_read = AuditCaptureRead(
             path="/api/definitions", started_at=started_at, finished_at=datetime.now(UTC)
         )
         queue_rows, queue_read = _list_resources(queues.list_page, "/api/queues", page_size)
         exchange_rows, exchange_read = _list_resources(exchanges.list_page, "/api/exchanges", page_size)
-        definitions_version, _ = captured_broker_version(definitions)
         broker_version = definitions_version or overview_version
         broker_version_source: Literal["definitions", "overview"] | None = None
         if definitions_version:
@@ -340,6 +362,12 @@ class AuditCapture:
                 listing.pages[0].total_count != listing.pages[0].filtered_count
                 for listing in (self.manifest.queues, self.manifest.exchanges)
             )
+            if (
+                not auditor.topology.captured_broker_versions
+                and self.manifest.broker_version_source == "overview"
+                and self.manifest.broker_version
+            ):
+                auditor._topology = replace(auditor.topology, captured_broker_versions=(self.manifest.broker_version,))
             return auditor
         except TopologyError as exc:
             failure = type(exc).__name__

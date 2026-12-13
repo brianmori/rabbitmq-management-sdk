@@ -61,7 +61,11 @@ from rabbitmq_management_sdk.topology.policy_routes import (
     resolve_dead_letter_values,
 )
 from rabbitmq_management_sdk.topology.principal_permissions import CapturedUser
-from rabbitmq_management_sdk.topology.queue_configuration import _Resolver, captured_broker_version
+from rabbitmq_management_sdk.topology.queue_configuration import (
+    _Resolver,
+    captured_broker_version,
+    captured_broker_versions,
+)
 from rabbitmq_management_sdk.topology.queue_limits import resolve_queue_limits
 from rabbitmq_management_sdk.topology.quorum_configuration import resolve_quorum_delivery
 from rabbitmq_management_sdk.topology.shovel import (
@@ -164,7 +168,8 @@ class _TopologyBuilder:
         edges = self._binding_edges() | dead_letter_edges | shovel_edges
         alternate_edges, missing_exchange_arguments = self._alternate_exchange_routes()
         edges |= alternate_edges
-        exchanges |= self._referenced_exchange_supplements(exchanges, edges)
+        supplements = self._referenced_exchange_supplements(exchanges, edges)
+        exchanges |= supplements
         exchanges = self._with_alternate_evidence(exchanges, alternate_edges, missing_exchange_arguments)
         cluster_name = self.response.cluster_name
         if cluster_name is None:
@@ -205,6 +210,21 @@ class _TopologyBuilder:
                 else None
             ),
             bindings_captured="bindings" in self.response.model_fields_set,
+            captured_broker_versions=captured_broker_versions(self.response),
+            exchange_internal_not_captured=frozenset(
+                self._node_id(vhost=exchange.vhost, name=exchange.name, kind=NodeKind.EXCHANGE)
+                for exchange in self.response.exchanges
+                if "internal" not in exchange.model_fields_set
+            ),
+            observed_exchange_attributes=frozenset(
+                (
+                    self._node_id(vhost=exchange.vhost, name=exchange.name, kind=NodeKind.EXCHANGE),
+                    exchange.type,
+                    exchange.internal,
+                )
+                for exchange in self.observed_exchanges
+            ),
+            supplemented_exchange_ids=frozenset(exchange.id for exchange in supplements),
         )
 
     def _node_id(self, *, vhost: str, name: str, kind: NodeKind) -> NodeId:

@@ -63,9 +63,20 @@ _OBSERVED_QUORUM_ARGUMENT_CHOICES = {
 }
 
 
+def captured_broker_versions(definitions: ClusterDefinitionsResponse) -> tuple[str, ...]:
+    """Retain broker version claims and recognize legacy RabbitMQ product metadata."""
+    versions = tuple(
+        dict.fromkeys(version for version in (definitions.rabbitmq_version, definitions.rabbit_version) if version)
+    )
+    if not versions and definitions.product_name in (None, "RabbitMQ") and definitions.product_version:
+        return (definitions.product_version,)
+    return versions
+
+
 def captured_broker_version(definitions: ClusterDefinitionsResponse) -> tuple[str | None, int | None]:
-    """Return the captured version and a supported 4.2/4.3 minor number."""
-    version = definitions.rabbitmq_version or definitions.rabbit_version or definitions.product_version
+    """Return the unambiguous captured version and a supported 4.2/4.3 minor number."""
+    versions = captured_broker_versions(definitions)
+    version = versions[0] if len(versions) == 1 else None
     match = re.fullmatch(r"4\.([23])\.\d+(?:[-+].*)?", version or "")
     return version, int(match[1]) if match else None
 
