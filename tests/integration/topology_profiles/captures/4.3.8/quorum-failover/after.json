@@ -1,0 +1,216 @@
+{
+  "manifest": {
+    "schema_version": 1,
+    "scope": "cluster",
+    "cluster_id": null,
+    "cluster_name": "rabbit@rmq-sdk-quorum-2405a1de-b",
+    "broker_version": "4.3.8",
+    "broker_version_source": "definitions",
+    "definitions": {
+      "path": "/api/definitions",
+      "started_at": "2026-12-13T07:53:00.095040Z",
+      "finished_at": "2026-12-13T07:53:00.097433Z"
+    },
+    "queues": {
+      "path": "/api/queues",
+      "started_at": "2026-12-13T07:53:00.097447Z",
+      "finished_at": "2026-12-13T07:53:00.098881Z",
+      "requested_page_size": 100,
+      "pages": [
+        {
+          "page": 1,
+          "page_count": 1,
+          "page_size": 100,
+          "total_count": 1,
+          "filtered_count": 1,
+          "item_count": 1
+        }
+      ]
+    },
+    "exchanges": {
+      "path": "/api/exchanges",
+      "started_at": "2026-12-13T07:53:00.098893Z",
+      "finished_at": "2026-12-13T07:53:00.100209Z",
+      "requested_page_size": 100,
+      "pages": [
+        {
+          "page": 1,
+          "page_count": 1,
+          "page_size": 100,
+          "total_count": 8,
+          "filtered_count": 8,
+          "item_count": 8
+        }
+      ]
+    }
+  },
+  "definitions": {
+    "rabbit_version": "4.3.8",
+    "rabbitmq_version": "4.3.8",
+    "product_name": "RabbitMQ",
+    "product_version": "4.3.8",
+    "rabbitmq_definition_format": "cluster",
+    "original_cluster_name": "rabbit@rmq-sdk-quorum-2405a1de-b",
+    "users": [
+      {
+        "name": "guest",
+        "password_hash": "[redacted]",
+        "hashing_algorithm": "rabbit_password_hashing_sha256",
+        "tags": [
+          "administrator"
+        ],
+        "limits": {}
+      }
+    ],
+    "vhosts": [
+      {
+        "name": "/",
+        "metadata": {
+          "default_queue_type": "classic"
+        },
+        "limits": {}
+      }
+    ],
+    "permissions": [
+      {
+        "user": "guest",
+        "vhost": "/",
+        "configure": ".*",
+        "write": ".*",
+        "read": ".*"
+      }
+    ],
+    "topic_permissions": [],
+    "global_parameters": [],
+    "parameters": [],
+    "policies": [],
+    "queues": [
+      {
+        "name": "failover.work",
+        "vhost": "/",
+        "durable": true,
+        "auto_delete": false,
+        "arguments": {
+          "x-queue-type": "quorum"
+        }
+      }
+    ],
+    "exchanges": [
+      {
+        "name": "amq.rabbitmq.log",
+        "vhost": "/",
+        "type": "topic",
+        "durable": true,
+        "auto_delete": false,
+        "arguments": {}
+      }
+    ],
+    "bindings": []
+  },
+  "queues": [
+    {
+      "name": "failover.work",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "exclusive": false,
+      "effective_policy_definition": {},
+      "type": "quorum",
+      "node": "rabbit@rmq-sdk-quorum-2405a1de-c",
+      "state": "running",
+      "members": [
+        "rabbit@rmq-sdk-quorum-2405a1de-a",
+        "rabbit@rmq-sdk-quorum-2405a1de-b",
+        "rabbit@rmq-sdk-quorum-2405a1de-c"
+      ],
+      "leader": "rabbit@rmq-sdk-quorum-2405a1de-c",
+      "online": [
+        "rabbit@rmq-sdk-quorum-2405a1de-b",
+        "rabbit@rmq-sdk-quorum-2405a1de-c"
+      ],
+      "arguments": {
+        "x-queue-type": "quorum"
+      },
+      "messages_by_priority": {
+        "4": 1
+      },
+      "messages_active_priorities": 1,
+      "messages_delayed": 0,
+      "delayed_retry": "disabled"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "amq.direct",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "amq.fanout",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "amq.headers",
+      "vhost": "/",
+      "type": "headers",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "amq.match",
+      "vhost": "/",
+      "type": "headers",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "amq.rabbitmq.log",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": true,
+      "arguments": {}
+    },
+    {
+      "name": "amq.rabbitmq.trace",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": true,
+      "arguments": {}
+    },
+    {
+      "name": "amq.topic",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ]
+}

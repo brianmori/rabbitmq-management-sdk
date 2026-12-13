@@ -350,6 +350,10 @@ Keep each bundle's stated scope and exceptions when reusing its evidence.
 
 ## Regenerate deliberately and verify the boundary
 
+The [cross-version topology profiles](../tests/integration/topology_profiles/README.md)
+use the saved-bundle API for complete captures on both pinned releases. Each
+bundle has a sidecar for the image, enabled plugins, and separate live probes.
+
 Ordinary tests should replay checked-in evidence, not regenerate it. Follow the
 bundle's explicit recapture procedure against a disposable broker, review the
 new version and sanitization, and update expected results only when the broker

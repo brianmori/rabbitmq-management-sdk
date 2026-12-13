@@ -111,6 +111,10 @@ during cleanup; other cleanup failures should remain visible.
 
 ## Complex topology captures
 
+The [cross-version topology profiles](integration/topology_profiles/README.md)
+provide complete sanitized 1,000-node and 5,000-node captures on both pinned
+versions, a shared offline benchmark, and separate quorum failover evidence.
+
 Exchange routing coverage is tested in `unit/test_exchange_routing.py`,
 `integration/test_exchange_routing_captures.py`, and
 `live/test_exchange_routing_coverage.py`. The existing DLX selector tests cover
