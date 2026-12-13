@@ -34,6 +34,32 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   Review scoped grant changes, literal wildcard transitions, and tag evidence
   with the `permission_exposure` field on capture comparisons.
   [Offline example](docs/capture-comparison.md#compare-exposure-fields-and-management-tags).
+- Compare virtual host limits and captured queue counts with the
+  `vhost_capacity` field. Report the signed difference between a finite
+  queue cap and captured declarations in the shared vhost scope.
+  [Offline example](docs/capture-comparison.md#compare-vhost-limits-and-captured-queue-counts).
+- Compare quorum placement and modeled resilience across captures. Apply
+  the same failure scenarios with independent failure-domain mappings and
+  review changes in known majority and failure margins.
+  [Offline example](docs/capture-comparison.md#compare-quorum-resilience-across-captures).
+- Explain the captured permission checks for `basic.publish`, `basic.consume`,
+  and `queue.bind` or compare the same examples across captures. The opt-in
+  analysis models the internal backend on RabbitMQ 4.2.0 through 4.2.9 and
+  4.3.0 through 4.3.8 and reports missing evidence per check.
+  [Permission guide](docs/vhost-permissions.md#explain-concrete-amqp-permission-checks).
+- Report which queues a concrete publication can reach and compare confirmed
+  gains and losses across captures. The opt-in analysis combines permission
+  and routing evidence and retains uncertainty on each side.
+  [Offline example](docs/capture-comparison.md#compare-reachable-queues-for-a-publication).
+
+### Changed
+
+- Validate operator policies once per graph construction and look up
+  default-exchange destinations by queue identity to reduce audit work.
+- Refresh the pinned broker fixtures with shared 1,000-node and 5,000-node
+  profiles and quorum failover captures on RabbitMQ 4.2.9 and 4.3.8.
+  Use the standalone complex profile files for general offline audit examples.
+  [Topology fixtures](tests/integration/topology_profiles/README.md).
 
 ### Fixed
 
@@ -41,6 +67,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   declarations. Quorum declarations keep the setting on both versions.
   Classic and stream declarations reject it before a write to a known 4.3
   broker.
+- Preserve omitted binding evidence during route analysis so an incomplete
+  capture leaves possible destinations undetermined.
+- Retain conflicting dead-letter routing keys as uncertainty in the coverage
+  report while preserving independently known exchange evidence.
+- Reject inconsistent paginated queue and exchange listings in managers and
+  audit captures instead of returning partial results.
+- Retain broker-reported quorum queue message TTL and queue expiry in
+  configuration audits.
+- Validate saved capture manifest fields and check cluster and broker-version
+  claims against the retained evidence. Replay compatible legacy branded
+  bundles without using their product version as broker-version evidence.
+  [Capture contract](docs/capture-contract.md#replay-legacy-branded-product-versions).
+
+### Security
+
+- Reject unsafe HTTP redirects for management writes and preserve the
+  conditions on queue deletion through permitted redirects.
+- Keep passwords, hashes, shovel URIs, and sensitive payloads out of affected
+  model representations and management operation logs.
 
 ## [0.8.0] - 2026-12-06
 

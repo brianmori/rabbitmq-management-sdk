@@ -76,10 +76,10 @@ Queue results use canonical queue identity order and broker names are sorted
 lexically. Equivalent scenarios are deduplicated and sorted by their
 failed-node and failed-domain tuples.
 
-Run this example from the repository root against the RabbitMQ 4.3.8 demo.
-The caller assigns the demo's one broker to `demo-zone`. All three quorum
-queues in the demo have a margin of zero and lose their majority in the
-scenario.
+Run this example from the repository root with the RabbitMQ 4.3.8
+`complex-topology` profile. The caller assigns the profile's one broker to
+`demo-zone`. The example shows `route.quorum`, which has an observed failure
+margin of zero and loses its majority in the scenario.
 
 ```python
 from pathlib import Path
@@ -87,20 +87,29 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import QuorumFailureScenario
 
-capture = Path("tests/integration/topology_profiles/replay/4.3.8")
+capture = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
     exchanges_path=capture / "exchanges.json",
 )
 report = auditor.quorum_resilience(
-    failure_domains={"rabbit@sdk-topology-demo-43": "demo-zone"},
+    failure_domains={"rabbit@profile-4-3-8": "demo-zone"},
     scenarios=[QuorumFailureScenario(failed_domains=("demo-zone",))],
 )
-for result in report.queues:
-    print(result.queue.id.name, result.required_majority, result.observed_failure_margin)
-for impact in report.scenarios[0].queues:
-    print(impact.queue.name, impact.member_majority_after_failure)
+result = next(
+    result
+    for result in report.queues
+    if (result.queue.id.vhost, result.queue.id.name) == ("topology-demo.routing", "route.quorum")
+)
+impact = next(impact for impact in report.scenarios[0].queues if impact.queue == result.queue.id)
+print(result.queue.id.name, result.required_majority, result.observed_failure_margin)
+print(impact.queue.name, impact.member_majority_after_failure)
+```
+
+```text
+route.quorum 1 0
+route.quorum False
 ```
 
 ## Compare placement over time
@@ -115,7 +124,7 @@ empty scenario list compares placement without modeling a failure.
 ## Verification
 
 Capture tests replay the RabbitMQ 4.2.9 queue listings with and without
-statistics and the [RabbitMQ 4.3.8 topology demo](../tests/integration/topology_profiles/replay/4.3.8/README.md).
+statistics and the [RabbitMQ 4.3.8 complex profile](../tests/integration/topology_profiles/captures/4.3.8/complex-topology).
 These are single-broker captures. Unit tests exercise one- through
 five-member groups, correlated zone loss, leader loss, incomplete placement,
 and trusted graph transfer using explicit multi-broker inputs. See the

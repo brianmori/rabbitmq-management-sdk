@@ -29,7 +29,13 @@ _CAPTURES = Path(__file__).parent
             "policy",
             "ae.a",
         ),
-        ("topology_profiles/replay/4.3.8", "queues.json", "exchanges.json", "topology-demo.policies", "policy.in"),
+        (
+            "topology_profiles/captures/4.3.8/complex-topology",
+            "queues.json",
+            "exchanges.json",
+            "topology-demo.policies",
+            "policy.in",
+        ),
     ],
 )
 def test_uncaptured_alternate_policy_leaves_discard_unverified(
@@ -66,7 +72,7 @@ def test_rmq42_fanout_reaches_only_its_captured_queue() -> None:
 
 
 def test_rmq43_fanout_distinguishes_reachability_and_exclusivity() -> None:
-    capture = _CAPTURES / "topology_profiles" / "replay" / "4.3.8"
+    capture = _CAPTURES / "topology_profiles/captures/4.3.8/complex-topology"
     auditor = ClusterAuditor.from_files(
         capture / "full-export-definitions.json",
         queues_path=capture / "queues.json",

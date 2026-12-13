@@ -93,8 +93,8 @@ known dead ends.
 
 ## Run against the saved demo
 
-Run from the repository root with its complete RabbitMQ 4.3 definitions and
-paired runtime observations. The observations supply selected-policy evidence:
+Run from the repository root with the RabbitMQ 4.3.8 `complex-topology`
+profile. Its paired observations supply selected-policy evidence.
 
 ```python
 from collections import Counter
@@ -103,7 +103,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import DeadLetterCoverageStatus
 
-capture = Path("tests/integration/topology_profiles/replay/4.3.8")
+capture = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -123,12 +123,12 @@ for result in results:
 Expected output:
 
 ```text
-no_dlx 34
+no_dlx 628
 missing_exchange 1
 no_destination 0
-destination_possible 10
+destination_possible 11
 undetermined 0
-not_applicable 1
+not_applicable 69
 topology-demo.diagnostics diag.missing-dlx missing.dlx
 ```
 

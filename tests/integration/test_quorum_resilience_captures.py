@@ -12,21 +12,36 @@ _CAPTURES = Path(__file__).parent
 
 
 @pytest.mark.parametrize(
-    ("directory", "queues", "exchanges", "broker", "queue_count"),
+    ("directory", "version", "queues", "exchanges", "broker", "queue_count"),
     [
-        ("topology_profiles/replay/4.2.9", "queues-get-all.json", "exchanges-get-all.json", "rabbit@rabbitmq-sa", 10),
         (
             "topology_profiles/replay/4.2.9",
+            "4.2.9",
+            "queues-get-all.json",
+            "exchanges-get-all.json",
+            "rabbit@rabbitmq-sa",
+            10,
+        ),
+        (
+            "topology_profiles/replay/4.2.9",
+            "4.2.9",
             "queues-get-all-no-stats.json",
             "exchanges-get-all-no-stats.json",
             "rabbit@rabbitmq-sa",
             10,
         ),
-        ("topology_profiles/replay/4.3.8", "queues.json", "exchanges.json", "rabbit@sdk-topology-demo-43", 3),
+        (
+            "topology_profiles/captures/4.3.8/complex-topology",
+            "4.3.8",
+            "queues.json",
+            "exchanges.json",
+            "rabbit@profile-4-3-8",
+            138,
+        ),
     ],
 )
 def test_quorum_placement_and_single_node_loss_from_captures(
-    directory: str, queues: str, exchanges: str, broker: str, queue_count: int
+    directory: str, version: str, queues: str, exchanges: str, broker: str, queue_count: int
 ) -> None:
     capture = _CAPTURES / directory
     auditor = ClusterAuditor.from_files(
@@ -34,7 +49,7 @@ def test_quorum_placement_and_single_node_loss_from_captures(
         queues_path=capture / queues,
         exchanges_path=capture / exchanges,
     )
-    assert auditor.definitions.rabbitmq_version == capture.name
+    assert auditor.definitions.rabbitmq_version == version
     scenario = QuorumFailureScenario(failed_domains=("demo-zone",))
     report = auditor.audit(failure_domains={broker: "demo-zone"}, scenarios=[scenario], max_cycles=1).quorum_resilience
 

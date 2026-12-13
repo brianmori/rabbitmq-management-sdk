@@ -50,7 +50,7 @@ def test_exchange_chain_dead_ends_and_contextual_topic_destinations(suffix: str)
 def test_alternate_arguments_omitted_from_captured_definitions(
     tmp_path: Path, observed_arguments_captured: bool
 ) -> None:
-    capture = Path(__file__).parent / "topology_profiles" / "replay" / "4.3.8"
+    capture = Path(__file__).parent / "topology_profiles/captures/4.3.8/complex-topology"
     definitions = json.loads((capture / "full-export-definitions.json").read_bytes())
     exchanges = json.loads((capture / "exchanges.json").read_bytes())
     exchange_id = ("topology-demo.policies", "policy.override.exchange")
