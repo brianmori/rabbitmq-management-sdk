@@ -252,8 +252,10 @@ Pass a `PermissionOperationBatch` as `permission_operations` to
 `before.compare(after, ...)` or `compare_captures(before, after, ...)`.
 Each `PermissionOperationComparison` row contains `before` and `after`
 explanations for the same question, in caller order. Each side uses its
-own capture version, grant patterns, resources, and vhost scope. An
-out-of-scope side reports `outside_vhost_scope`. Source and resource
+own capture version, grant patterns, resources, and vhost scope. A version
+outside the [supported ranges](vhost-permissions.md#explain-concrete-amqp-permission-checks)
+leaves that side `undetermined`. An out-of-scope side reports
+`outside_vhost_scope`. Source and resource
 identities use the comparison's cluster ID, including any explicit
 mapping.
 

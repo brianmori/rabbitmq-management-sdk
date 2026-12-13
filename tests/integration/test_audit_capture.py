@@ -1386,7 +1386,7 @@ def test_legacy_branded_bundle_still_rejects_inconsistent_version_claims(
 @pytest.mark.parametrize(
     ("metadata", "overview", "version", "source", "gap"),
     [
-        ({"product_name": "RabbitMQ", "product_version": "4.2.9"}, None, "4.2.9", "definitions", None),
+        ({"product_name": "RabbitMQ", "product_version": "4.2.0"}, None, "4.2.0", "definitions", None),
         ({"product_version": "4.3.8"}, None, "4.3.8", "definitions", None),
         (
             {"product_name": "Example Platform", "product_version": "4.2.9"},
@@ -1397,8 +1397,8 @@ def test_legacy_branded_bundle_still_rejects_inconsistent_version_claims(
         ),
         (
             {"product_name": "Example Platform", "product_version": "4.2.9"},
-            "4.3.8",
-            "4.3.8",
+            "4.3.0",
+            "4.3.0",
             "overview",
             None,
         ),
@@ -1422,9 +1422,9 @@ def test_legacy_branded_bundle_still_rejects_inconsistent_version_claims(
             None,
         ),
         (
-            {"product_name": "RabbitMQ", "product_version": "4.3.7"},
+            {"product_name": "RabbitMQ", "product_version": "4.3.9"},
             None,
-            "4.3.7",
+            "4.3.9",
             "definitions",
             PermissionOperationGap.UNSUPPORTED_BROKER_VERSION,
         ),

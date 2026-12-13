@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from dataclasses import dataclass, replace
 from enum import StrEnum
@@ -25,7 +26,8 @@ type _Field = Literal["read", "write"]
 _MAX_QUESTIONS = 100
 _MAX_PATTERN_LENGTH = 512
 _MAX_SHORTSTR_LENGTH = 255
-_SUPPORTED_VERSIONS = {"4.2.9", "4.3.8"}
+# Stable releases within the broker-verified ranges in the permission guide.
+_SUPPORTED_VERSION = re.compile(r"4\.(?:2\.[0-9]|3\.[0-8])")
 _EXCHANGE_TYPES = {"direct", "fanout", "headers", "topic"}
 _REPLY_TO = "amq.rabbitmq.reply-to"
 _REGEX_SYNTAX = frozenset(r".^$*+?{}[]\|()")
@@ -324,7 +326,7 @@ def _version_gap(versions: tuple[str, ...]) -> PermissionOperationGap | None:
         return PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED
     if len(versions) != 1:
         return PermissionOperationGap.CONFLICTING_BROKER_VERSIONS
-    if versions[0] not in _SUPPORTED_VERSIONS:
+    if _SUPPORTED_VERSION.fullmatch(versions[0]) is None:
         return PermissionOperationGap.UNSUPPORTED_BROKER_VERSION
     return None
 
