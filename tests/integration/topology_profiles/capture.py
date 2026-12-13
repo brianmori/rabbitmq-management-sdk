@@ -10,7 +10,6 @@ from collections import Counter
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from time import monotonic
 from typing import TYPE_CHECKING, cast
 from urllib.parse import quote
@@ -42,20 +41,8 @@ if TYPE_CHECKING:
 
     from tests.integration.topology_profiles.scenario import Row, Scenario
 
-    from rabbitmq_management_sdk import AuditCapture
-
 _NATIVE_PROBES = Path(__file__).parents[2] / "live"
 _SHARED_MESSAGES = 24
-
-
-def _write_capture(capture: AuditCapture, path: Path) -> None:
-    """Publish readable fixture JSON at a new path after the SDK serializes it."""
-    with TemporaryDirectory(dir=path.parent, prefix=".profile-capture-") as directory:
-        staged = Path(directory) / "capture.json"
-        capture.save(staged)
-        data = json.loads(staged.read_text(encoding="utf-8"))
-        staged.write_text(json.dumps(data, indent=2, ensure_ascii=False, allow_nan=False) + "\n", encoding="utf-8")
-        path.hardlink_to(staged)
 
 
 @dataclass(frozen=True)
@@ -400,7 +387,7 @@ def _capture(version: str, profile: str, output: Path) -> None:
         raise RuntimeError(
             f"Unexpected capture version or node count: {capture.manifest.broker_version}, {len(topology.nodes)}"
         )
-    _write_capture(capture, path)
+    capture.save(path)
     provenance = {
         "broker_version": version,
         "docker_image_id": image,

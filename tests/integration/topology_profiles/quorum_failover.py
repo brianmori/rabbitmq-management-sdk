@@ -11,7 +11,7 @@ from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from pydantic import SecretStr
-from tests.integration.topology_profiles.capture import ClusterMember, _broker, _docker, _request, _write_capture
+from tests.integration.topology_profiles.capture import ClusterMember, _broker, _docker, _request
 from tests.integration.topology_profiles.scenario import DATA, VERSIONS
 from tests.shared.live_broker import ManagementAPI, wait_for
 
@@ -104,8 +104,8 @@ def _verify(version: str, at: Path) -> None:
             api.delivered("/", _QUEUE, "after-leader-stop")
     _assert_resilience(before, 1)
     _assert_resilience(after, 0)
-    _write_capture(before, at / "before.json")
-    _write_capture(after, at / "after.json")
+    before.save(at / "before.json")
+    after.save(at / "after.json")
     provenance = {
         "broker_version": version,
         "docker_image_id": first[2],

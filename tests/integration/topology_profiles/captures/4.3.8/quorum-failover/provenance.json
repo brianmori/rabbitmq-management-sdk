@@ -19,7 +19,7 @@
   "successor": "rabbit@rmq-sdk-quorum-2405a1de-c",
   "messages_delivered": 2,
   "sha256": {
-    "before.json": "230a07fe01c343e4f2e015dd60fc76a4cd186d9107483961f989dd72d6afea11",
-    "after.json": "fc33a677a44ba2ea70918acd905be411bfe50f4360ff07a71e433a79e9430b64"
+    "before.json": "76ecea1e930c178951effb1bf924169a80b1c703e7a776f7e4d8444f14ddf72f",
+    "after.json": "0cc00dbbd9b4d18a3043fa9bc0adf2286e1f01d4f303bd8cfc8af989804224f9"
   }
 }

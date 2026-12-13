@@ -98,8 +98,13 @@ image ID, enabled plugins, native probe results, and content hashes. Review
 sanitization and replay before promoting a new bundle. The earlier 4.2 and
 4.3 fixtures remain separate historical evidence.
 
-The generators write two-space-indented JSON and compute hashes from the
-formatted files.
+The generators write compact capture JSON. To inspect one exchange locally,
+filter the saved capture with `jq`.
+
+```sh
+jq '.definitions.exchanges[] | select(.name == "profile.fanout")' \
+  tests/integration/topology_profiles/captures/4.3.8/complex-topology/audit-capture.json
+```
 
 The separate `quorum-failover` bundle uses three peers. Its live probe stops
 the elected queue leader gracefully, observes a replacement with two online
