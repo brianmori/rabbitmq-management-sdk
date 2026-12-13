@@ -9,7 +9,7 @@ from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import EdgeKind, RoutingIssue, RoutingStatus, RoutingUncertainty
 
 pytestmark = pytest.mark.integration
-_CAPTURE = Path(__file__).parent / "rmq-4.2"
+_CAPTURE = Path(__file__).parent / "topology_profiles/replay/4.2.9"
 
 
 @pytest.mark.parametrize("suffix", ["", "-no-stats"])
@@ -50,7 +50,7 @@ def test_exchange_chain_dead_ends_and_contextual_topic_destinations(suffix: str)
 def test_alternate_arguments_omitted_from_captured_definitions(
     tmp_path: Path, observed_arguments_captured: bool
 ) -> None:
-    capture = Path(__file__).parent / "rmq-4.3" / "complex-topology"
+    capture = Path(__file__).parent / "topology_profiles" / "replay" / "4.3.8"
     definitions = json.loads((capture / "full-export-definitions.json").read_bytes())
     exchanges = json.loads((capture / "exchanges.json").read_bytes())
     exchange_id = ("topology-demo.policies", "policy.override.exchange")

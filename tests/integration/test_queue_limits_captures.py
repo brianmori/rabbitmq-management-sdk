@@ -97,7 +97,7 @@ def test_captured_queue_byte_limit_preserves_wire_type(
         assert result.verdict is RoutingVerdict.SATISFIED
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.6"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
 def test_queue_limits_from_sanitized_capture(version: str, tmp_path: Path) -> None:
     capture = json.loads((_CAPTURES / f"rmq-{version}.json").read_text(encoding="utf-8"))
     for section in ("definitions", "queues", "exchanges"):
@@ -154,7 +154,7 @@ def test_queue_limits_from_sanitized_capture(version: str, tmp_path: Path) -> No
     assert result.conditions[1].evidence == orders.configuration.max_length_bytes
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.6"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
 def test_replay_recovers_quorum_limits_from_observations(version: str, tmp_path: Path) -> None:
     capture = json.loads((_CAPTURES / f"rmq-{version}.json").read_text(encoding="utf-8"))
     observed_work = next(row for row in capture["queues"] if row["name"] == "work")

@@ -13,7 +13,7 @@ from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import Q
 from rabbitmq_management_sdk.topology import DeadLetterCoverageStatus, DeadLetterRoutingIssue, DeadLetterUncertainty
 
 pytestmark = pytest.mark.integration
-_CAPTURE = Path(__file__).parent / "rmq-4.2"
+_CAPTURE = Path(__file__).parent / "topology_profiles/replay/4.2.9"
 
 
 @pytest.mark.parametrize("suffix", ["", "-no-stats"])

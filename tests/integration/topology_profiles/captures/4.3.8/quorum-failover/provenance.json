@@ -1,0 +1,25 @@
+{
+  "broker_version": "4.3.8",
+  "docker_image_id": "sha256:2831d9a97da910ec16d131abbb205f02e49933985af9d3d1521d257b17bfeb8c",
+  "enabled_plugins": [
+    "Listing plugins with pattern \".*\" ...",
+    "rabbitmq_consistent_hash_exchange",
+    "rabbitmq_jms_topic_exchange",
+    "rabbitmq_management",
+    "rabbitmq_management_agent",
+    "rabbitmq_prometheus",
+    "rabbitmq_random_exchange",
+    "rabbitmq_recent_history_exchange",
+    "rabbitmq_shovel",
+    "rabbitmq_shovel_management",
+    "rabbitmq_web_dispatch"
+  ],
+  "operation": "rabbitmqctl stop_app on the observed quorum leader",
+  "original_leader": "rabbit@rmq-sdk-quorum-2405a1de-a",
+  "successor": "rabbit@rmq-sdk-quorum-2405a1de-c",
+  "messages_delivered": 2,
+  "sha256": {
+    "before.json": "76ecea1e930c178951effb1bf924169a80b1c703e7a776f7e4d8444f14ddf72f",
+    "after.json": "0cc00dbbd9b4d18a3043fa9bc0adf2286e1f01d4f303bd8cfc8af989804224f9"
+  }
+}

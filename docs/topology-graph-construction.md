@@ -1070,7 +1070,7 @@ broker configurations load `tests/live/rabbitmq.conf` to permit the legacy
 cases. Credential-free projections of those runs are checked by
 `tests/integration/test_shovel_direction_captures.py`.
 
-The stored shovel evidence was reproduced on RabbitMQ 4.2.9 and 4.3.6, with
+The stored shovel evidence was reproduced on RabbitMQ 4.2.9 and 4.3.8, with
 21 cases per broker. It projects resource fields from exported parameters,
 renames the vhost, reconstructs credential-free URIs, and omits generated queue
 identifiers and raw failure reasons. Delivery observations retain the tested

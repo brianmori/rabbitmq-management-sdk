@@ -216,7 +216,7 @@ interaction between delivery limits and retry selectors. See
 
 ## Evidence and limitations
 
-The [sanitized 4.3.6 capture](../tests/integration/rmq-4.3/quorum-configuration/README.md)
+The [sanitized 4.3.8 capture](../tests/integration/quorum-configuration/4.3.8/README.md)
 records actual declaration, policy, and definitions responses. Live tests
 check all four retry types and both serialization modes, plus operator retry
 policies. These tests are gated to 4.3; existing 4.2 tests retain their coverage.

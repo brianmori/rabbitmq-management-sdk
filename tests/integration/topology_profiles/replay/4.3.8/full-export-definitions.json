@@ -1,0 +1,1807 @@
+{
+  "rabbit_version": "4.3.8",
+  "rabbitmq_version": "4.3.8",
+  "product_name": "RabbitMQ",
+  "product_version": "4.3.8",
+  "rabbitmq_definition_format": "cluster",
+  "original_cluster_name": "rabbit@sdk-topology-demo-43",
+  "users": [
+    {
+      "name": "guest",
+      "password_hash": "[redacted]",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": [
+        "administrator"
+      ],
+      "limits": {}
+    }
+  ],
+  "vhosts": [
+    {
+      "name": "topology-demo.region-c",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.deadletter",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.region-a",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "/",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.control",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.diagnostics",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.loops",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.region-b",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.routing",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.policies",
+      "metadata": {
+        "default_queue_type": "quorum"
+      },
+      "limits": {}
+    },
+    {
+      "name": "topology-demo.fallback",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    }
+  ],
+  "permissions": [
+    {
+      "user": "guest",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.control",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.deadletter",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.diagnostics",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.fallback",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.loops",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.policies",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.region-a",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.region-b",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.region-c",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "topology-demo.routing",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "topic_permissions": [],
+  "global_parameters": [],
+  "parameters": [
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "shovel2.ab",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "shovel2.in",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-b",
+        "src-protocol": "amqp091",
+        "src-queue": "shovel2.q",
+        "src-uri": "amqp:///topology-demo.region-a",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "pipeline.ab",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "pipeline.in",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-b",
+        "src-protocol": "amqp091",
+        "src-queue": "pipeline.q",
+        "src-uri": "amqp:///topology-demo.region-a",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "alias.unconfirmed",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "alias.out",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-b",
+        "src-protocol": "amqp091",
+        "src-queue": "alias.source",
+        "src-uri": "amqp://127.0.0.1/topology-demo.diagnostics",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "shovel2.ba",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "shovel2.in",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-a",
+        "src-protocol": "amqp091",
+        "src-queue": "shovel2.q",
+        "src-uri": "amqp:///topology-demo.region-b",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "complex.ab",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "complex.entry",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-b",
+        "src-protocol": "amqp091",
+        "src-queue": "complex.forward.q",
+        "src-uri": "amqp:///topology-demo.region-a",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "shovel3.bc",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "shovel3.in",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-c",
+        "src-protocol": "amqp091",
+        "src-queue": "shovel3.q",
+        "src-uri": "amqp:///topology-demo.region-b",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.region-c",
+      "name": "compete.ac",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "compete.out",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-c",
+        "src-protocol": "amqp091",
+        "src-queue": "compete.source",
+        "src-uri": "amqp:///topology-demo.region-a",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "complex.ba",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "complex.work",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-a",
+        "src-protocol": "amqp091",
+        "src-queue": "complex.return.q",
+        "src-uri": "amqp:///topology-demo.region-b",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "shovel3.ca",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "shovel3.in",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-a",
+        "src-protocol": "amqp091",
+        "src-queue": "shovel3.q",
+        "src-uri": "amqp:///topology-demo.region-c",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "shovel3.ab",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "shovel3.in",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-b",
+        "src-protocol": "amqp091",
+        "src-queue": "shovel3.q",
+        "src-uri": "amqp:///topology-demo.region-a",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "pipeline.bc",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "pipeline.in",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-c",
+        "src-protocol": "amqp091",
+        "src-queue": "pipeline.q",
+        "src-uri": "amqp:///topology-demo.region-b",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "compete.ab",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-exchange": "compete.out",
+        "dest-exchange-key": "demo.route",
+        "dest-protocol": "amqp091",
+        "dest-uri": "amqp:///topology-demo.region-b",
+        "src-protocol": "amqp091",
+        "src-queue": "compete.source",
+        "src-uri": "amqp:///topology-demo.region-a",
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "topology-demo.control",
+      "name": "uncertain.failover",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-protocol": "amqp091",
+        "dest-queue": "uncertain.sink",
+        "dest-uri": "amqp:///topology-demo.diagnostics",
+        "src-protocol": "amqp091",
+        "src-queue": "uncertain.source",
+        "src-uri": [
+          "amqp:///topology-demo.region-a",
+          "amqp:///topology-demo.region-b"
+        ],
+        "dest-predeclared": true,
+        "reconnect-delay": 2,
+        "src-predeclared": true,
+        "src-prefetch-count": 10
+      }
+    }
+  ],
+  "policies": [
+    {
+      "pattern": "^policy\\.(work|override)$",
+      "definition": {
+        "dead-letter-exchange": "policy.dlx",
+        "dead-letter-routing-key": "poison"
+      },
+      "priority": 10,
+      "vhost": "topology-demo.policies",
+      "name": "selected-dlx",
+      "apply-to": "queues"
+    },
+    {
+      "pattern": "^policy\\.(primary|override\\.exchange)$",
+      "definition": {
+        "alternate-exchange": "policy.fallback"
+      },
+      "priority": 10,
+      "vhost": "topology-demo.policies",
+      "name": "selected-alternate",
+      "apply-to": "exchanges"
+    }
+  ],
+  "queues": [
+    {
+      "name": "alias.source",
+      "vhost": "topology-demo.diagnostics",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "route.quorum",
+      "vhost": "topology-demo.routing",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "route.stream",
+      "vhost": "topology-demo.routing",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "stream"
+      }
+    },
+    {
+      "name": "headers.all",
+      "vhost": "topology-demo.routing",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "shovel3.q",
+      "vhost": "topology-demo.region-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "headers.any-with-x",
+      "vhost": "topology-demo.routing",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "policy.override",
+      "vhost": "topology-demo.policies",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "argument.dlx"
+      }
+    },
+    {
+      "name": "shovel3.q",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "policy.dlx.q",
+      "vhost": "topology-demo.policies",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "uncertain.source",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "compete.source",
+      "vhost": "topology-demo.region-a",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "diag.orphan",
+      "vhost": "topology-demo.diagnostics",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "dead.a.q",
+      "vhost": "topology-demo.loops",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "dead.b"
+      }
+    },
+    {
+      "name": "poison.plq",
+      "vhost": "topology-demo.deadletter",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "retry.wait",
+      "vhost": "topology-demo.deadletter",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "work.in",
+        "x-dead-letter-routing-key": "work",
+        "x-message-ttl": 250
+      }
+    },
+    {
+      "name": "complex.return.q",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "fallback.plq",
+      "vhost": "topology-demo.fallback",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "compete.sink",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "route.classic",
+      "vhost": "topology-demo.routing",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "pipeline.q",
+      "vhost": "topology-demo.region-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "shovel2.q",
+      "vhost": "topology-demo.region-a",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "alias.sink",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "dead-ae.q",
+      "vhost": "topology-demo.loops",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "dead-ae.entry"
+      }
+    },
+    {
+      "name": "policy.fallback.q",
+      "vhost": "topology-demo.policies",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "policy.default-type",
+      "vhost": "topology-demo.policies",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "headers.all-with-x",
+      "vhost": "topology-demo.routing",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "pipeline.q",
+      "vhost": "topology-demo.region-a",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "policy.work",
+      "vhost": "topology-demo.policies",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "fallback.accepted",
+      "vhost": "topology-demo.fallback",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "argument.dlx.q",
+      "vhost": "topology-demo.policies",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "work.quorum",
+      "vhost": "topology-demo.deadletter",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "poison.dlx",
+        "x-delivery-limit": 3
+      }
+    },
+    {
+      "name": "complex.work.q",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "complex.dlx"
+      }
+    },
+    {
+      "name": "uncertain.source",
+      "vhost": "topology-demo.region-a",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "compete.sink",
+      "vhost": "topology-demo.region-c",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "diag.sink",
+      "vhost": "topology-demo.diagnostics",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "headers.any",
+      "vhost": "topology-demo.routing",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "pipeline.q",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "dead.b.q",
+      "vhost": "topology-demo.loops",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "dead.a"
+      }
+    },
+    {
+      "name": "complex.work.q",
+      "vhost": "topology-demo.region-a",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "complex.dlx"
+      }
+    },
+    {
+      "name": "shovel3.q",
+      "vhost": "topology-demo.region-a",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "shovel2.q",
+      "vhost": "topology-demo.region-b",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "dead.self.q",
+      "vhost": "topology-demo.loops",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "dead.self"
+      }
+    },
+    {
+      "name": "argument.fallback.q",
+      "vhost": "topology-demo.policies",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "diag.missing-dlx",
+      "vhost": "topology-demo.diagnostics",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-dead-letter-exchange": "missing.dlx"
+      }
+    },
+    {
+      "name": "uncertain.sink",
+      "vhost": "topology-demo.diagnostics",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "complex.forward.q",
+      "vhost": "topology-demo.region-a",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "fallback.primary",
+      "vhost": "topology-demo.fallback",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "fallback.topic"
+      }
+    },
+    {
+      "name": "complex.fallback",
+      "vhost": "topology-demo.region-b",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dead.b",
+      "vhost": "topology-demo.loops",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "mixed.b",
+      "vhost": "topology-demo.loops",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "shovel3.in",
+      "vhost": "topology-demo.region-c",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "policy.override.exchange",
+      "vhost": "topology-demo.policies",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "argument.fallback"
+      }
+    },
+    {
+      "name": "route.fanout",
+      "vhost": "topology-demo.routing",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "complex.entry",
+      "vhost": "topology-demo.region-b",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "complex.fallback"
+      }
+    },
+    {
+      "name": "argument.fallback",
+      "vhost": "topology-demo.policies",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "shovel2.in",
+      "vhost": "topology-demo.region-a",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "policy.in",
+      "vhost": "topology-demo.policies",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "diag.entry",
+      "vhost": "topology-demo.diagnostics",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "argument.dlx",
+      "vhost": "topology-demo.policies",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "compete.out",
+      "vhost": "topology-demo.region-b",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "complex.dlx",
+      "vhost": "topology-demo.region-a",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "policy.dlx",
+      "vhost": "topology-demo.policies",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "shovel2.in",
+      "vhost": "topology-demo.region-b",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "policy.fallback",
+      "vhost": "topology-demo.policies",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "shovel3.in",
+      "vhost": "topology-demo.region-a",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "binding.c",
+      "vhost": "topology-demo.loops",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "mixed.a",
+      "vhost": "topology-demo.loops",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "mixed.b"
+      }
+    },
+    {
+      "name": "uncertain.in",
+      "vhost": "topology-demo.region-b",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "retry.in",
+      "vhost": "topology-demo.deadletter",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "alias.out",
+      "vhost": "topology-demo.region-b",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "complex.work",
+      "vhost": "topology-demo.region-a",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "alias.in",
+      "vhost": "topology-demo.diagnostics",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "pipeline.in",
+      "vhost": "topology-demo.region-c",
+      "type": "headers",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "alternate.a",
+      "vhost": "topology-demo.loops",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "alternate.b"
+      }
+    },
+    {
+      "name": "pipeline.in",
+      "vhost": "topology-demo.region-a",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "route.topic",
+      "vhost": "topology-demo.routing",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "diag.blackhole",
+      "vhost": "topology-demo.diagnostics",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "binding.self",
+      "vhost": "topology-demo.loops",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "fallback.topic",
+      "vhost": "topology-demo.fallback",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "fallback.parking"
+      }
+    },
+    {
+      "name": "dead.self",
+      "vhost": "topology-demo.loops",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "pipeline.in",
+      "vhost": "topology-demo.region-b",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dead-ae.fallback",
+      "vhost": "topology-demo.loops",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "binding.b",
+      "vhost": "topology-demo.loops",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "work.in",
+      "vhost": "topology-demo.deadletter",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "shovel3.in",
+      "vhost": "topology-demo.region-b",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "binding.a",
+      "vhost": "topology-demo.loops",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dead-ae.entry",
+      "vhost": "topology-demo.loops",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "dead-ae.fallback"
+      }
+    },
+    {
+      "name": "diag.empty-fanout",
+      "vhost": "topology-demo.diagnostics",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "compete.in",
+      "vhost": "topology-demo.region-a",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dead.a",
+      "vhost": "topology-demo.loops",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "complex.dlx",
+      "vhost": "topology-demo.region-b",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "uncertain.in",
+      "vhost": "topology-demo.region-a",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "alternate.b",
+      "vhost": "topology-demo.loops",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "alternate.a"
+      }
+    },
+    {
+      "name": "route.headers",
+      "vhost": "topology-demo.routing",
+      "type": "headers",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "amq.rabbitmq.log",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "route.direct",
+      "vhost": "topology-demo.routing",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "compete.out",
+      "vhost": "topology-demo.region-c",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "diag.missing-ae",
+      "vhost": "topology-demo.diagnostics",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "missing.alternate"
+      }
+    },
+    {
+      "name": "fallback.parking",
+      "vhost": "topology-demo.fallback",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "policy.primary",
+      "vhost": "topology-demo.policies",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "poison.dlx",
+      "vhost": "topology-demo.deadletter",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "route.headers",
+      "vhost": "topology-demo.routing",
+      "destination": "route.fanout",
+      "destination_type": "exchange",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "all",
+        "format": "json",
+        "region": "eu"
+      }
+    },
+    {
+      "source": "complex.dlx",
+      "vhost": "topology-demo.region-a",
+      "destination": "complex.forward.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "compete.out",
+      "vhost": "topology-demo.region-b",
+      "destination": "compete.sink",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "diag.entry",
+      "vhost": "topology-demo.diagnostics",
+      "destination": "diag.sink",
+      "destination_type": "queue",
+      "routing_key": "healthy",
+      "arguments": {}
+    },
+    {
+      "source": "binding.a",
+      "vhost": "topology-demo.loops",
+      "destination": "binding.b",
+      "destination_type": "exchange",
+      "routing_key": "parallel",
+      "arguments": {}
+    },
+    {
+      "source": "retry.in",
+      "vhost": "topology-demo.deadletter",
+      "destination": "retry.wait",
+      "destination_type": "queue",
+      "routing_key": "retry",
+      "arguments": {}
+    },
+    {
+      "source": "dead.b",
+      "vhost": "topology-demo.loops",
+      "destination": "dead.b.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.topic",
+      "vhost": "topology-demo.routing",
+      "destination": "route.headers",
+      "destination_type": "exchange",
+      "routing_key": "orders.#",
+      "arguments": {}
+    },
+    {
+      "source": "policy.dlx",
+      "vhost": "topology-demo.policies",
+      "destination": "policy.dlx.q",
+      "destination_type": "queue",
+      "routing_key": "poison",
+      "arguments": {}
+    },
+    {
+      "source": "policy.fallback",
+      "vhost": "topology-demo.policies",
+      "destination": "policy.fallback.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "alias.out",
+      "vhost": "topology-demo.region-b",
+      "destination": "alias.sink",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "binding.a",
+      "vhost": "topology-demo.loops",
+      "destination": "binding.b",
+      "destination_type": "exchange",
+      "routing_key": "demo.route",
+      "arguments": {}
+    },
+    {
+      "source": "dead.self",
+      "vhost": "topology-demo.loops",
+      "destination": "dead.self.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "uncertain.in",
+      "vhost": "topology-demo.region-a",
+      "destination": "uncertain.source",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "compete.out",
+      "vhost": "topology-demo.region-c",
+      "destination": "compete.sink",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "shovel3.in",
+      "vhost": "topology-demo.region-a",
+      "destination": "shovel3.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "compete.in",
+      "vhost": "topology-demo.region-a",
+      "destination": "compete.source",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "binding.c",
+      "vhost": "topology-demo.loops",
+      "destination": "binding.a",
+      "destination_type": "exchange",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "fallback.parking",
+      "vhost": "topology-demo.fallback",
+      "destination": "fallback.plq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "shovel2.in",
+      "vhost": "topology-demo.region-b",
+      "destination": "shovel2.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.direct",
+      "vhost": "topology-demo.routing",
+      "destination": "route.topic",
+      "destination_type": "exchange",
+      "routing_key": "orders.eu.created",
+      "arguments": {}
+    },
+    {
+      "source": "argument.dlx",
+      "vhost": "topology-demo.policies",
+      "destination": "argument.dlx.q",
+      "destination_type": "queue",
+      "routing_key": "poison",
+      "arguments": {}
+    },
+    {
+      "source": "complex.fallback",
+      "vhost": "topology-demo.region-b",
+      "destination": "complex.work.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "policy.in",
+      "vhost": "topology-demo.policies",
+      "destination": "policy.override",
+      "destination_type": "queue",
+      "routing_key": "policy.override",
+      "arguments": {}
+    },
+    {
+      "source": "route.fanout",
+      "vhost": "topology-demo.routing",
+      "destination": "route.classic",
+      "destination_type": "queue",
+      "routing_key": "parallel",
+      "arguments": {}
+    },
+    {
+      "source": "uncertain.in",
+      "vhost": "topology-demo.region-b",
+      "destination": "uncertain.source",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "dead.a",
+      "vhost": "topology-demo.loops",
+      "destination": "dead.a.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "binding.self",
+      "vhost": "topology-demo.loops",
+      "destination": "binding.self",
+      "destination_type": "exchange",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "policy.in",
+      "vhost": "topology-demo.policies",
+      "destination": "policy.work",
+      "destination_type": "queue",
+      "routing_key": "policy.work",
+      "arguments": {}
+    },
+    {
+      "source": "fallback.primary",
+      "vhost": "topology-demo.fallback",
+      "destination": "fallback.accepted",
+      "destination_type": "queue",
+      "routing_key": "known",
+      "arguments": {}
+    },
+    {
+      "source": "complex.dlx",
+      "vhost": "topology-demo.region-b",
+      "destination": "complex.return.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.fanout",
+      "vhost": "topology-demo.routing",
+      "destination": "route.stream",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "diag.entry",
+      "vhost": "topology-demo.diagnostics",
+      "destination": "diag.missing-dlx",
+      "destination_type": "queue",
+      "routing_key": "missing",
+      "arguments": {}
+    },
+    {
+      "source": "route.fanout",
+      "vhost": "topology-demo.routing",
+      "destination": "route.classic",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.headers",
+      "vhost": "topology-demo.routing",
+      "destination": "headers.any",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "any",
+        "format": "json",
+        "x-demo": "yes"
+      }
+    },
+    {
+      "source": "route.topic",
+      "vhost": "topology-demo.routing",
+      "destination": "route.headers",
+      "destination_type": "exchange",
+      "routing_key": "orders.*.created",
+      "arguments": {}
+    },
+    {
+      "source": "policy.in",
+      "vhost": "topology-demo.policies",
+      "destination": "policy.default-type",
+      "destination_type": "queue",
+      "routing_key": "default",
+      "arguments": {}
+    },
+    {
+      "source": "dead-ae.fallback",
+      "vhost": "topology-demo.loops",
+      "destination": "dead-ae.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "shovel2.in",
+      "vhost": "topology-demo.region-a",
+      "destination": "shovel2.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "work.in",
+      "vhost": "topology-demo.deadletter",
+      "destination": "work.quorum",
+      "destination_type": "queue",
+      "routing_key": "work",
+      "arguments": {}
+    },
+    {
+      "source": "complex.work",
+      "vhost": "topology-demo.region-a",
+      "destination": "complex.work.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "pipeline.in",
+      "vhost": "topology-demo.region-c",
+      "destination": "pipeline.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "all",
+        "format": "json"
+      }
+    },
+    {
+      "source": "pipeline.in",
+      "vhost": "topology-demo.region-a",
+      "destination": "pipeline.q",
+      "destination_type": "queue",
+      "routing_key": "demo.#",
+      "arguments": {}
+    },
+    {
+      "source": "shovel3.in",
+      "vhost": "topology-demo.region-c",
+      "destination": "shovel3.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "shovel3.in",
+      "vhost": "topology-demo.region-b",
+      "destination": "shovel3.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.headers",
+      "vhost": "topology-demo.routing",
+      "destination": "headers.any-with-x",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "any-with-x",
+        "format": "json",
+        "x-demo": "yes"
+      }
+    },
+    {
+      "source": "poison.dlx",
+      "vhost": "topology-demo.deadletter",
+      "destination": "poison.plq",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.headers",
+      "vhost": "topology-demo.routing",
+      "destination": "headers.all",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "all",
+        "format": "json",
+        "x-demo": "yes"
+      }
+    },
+    {
+      "source": "alias.in",
+      "vhost": "topology-demo.diagnostics",
+      "destination": "alias.source",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.fanout",
+      "vhost": "topology-demo.routing",
+      "destination": "route.quorum",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "route.headers",
+      "vhost": "topology-demo.routing",
+      "destination": "headers.all-with-x",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "x-match": "all-with-x",
+        "format": "json",
+        "x-demo": "yes"
+      }
+    },
+    {
+      "source": "pipeline.in",
+      "vhost": "topology-demo.region-b",
+      "destination": "pipeline.q",
+      "destination_type": "queue",
+      "routing_key": "demo.#",
+      "arguments": {}
+    },
+    {
+      "source": "mixed.b",
+      "vhost": "topology-demo.loops",
+      "destination": "mixed.a",
+      "destination_type": "exchange",
+      "routing_key": "",
+      "arguments": {}
+    },
+    {
+      "source": "binding.b",
+      "vhost": "topology-demo.loops",
+      "destination": "binding.c",
+      "destination_type": "exchange",
+      "routing_key": "demo.#",
+      "arguments": {}
+    },
+    {
+      "source": "argument.fallback",
+      "vhost": "topology-demo.policies",
+      "destination": "argument.fallback.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    }
+  ]
+}

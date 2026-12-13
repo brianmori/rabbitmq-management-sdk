@@ -22,8 +22,14 @@ _CAPTURES = Path(__file__).parent
 @pytest.mark.parametrize(
     ("folder", "queues", "exchanges", "vhost", "name"),
     [
-        ("rmq-4.2", "queues-get-all-no-stats.json", "exchanges-get-all-no-stats.json", "policy", "ae.a"),
-        ("rmq-4.3/complex-topology", "queues.json", "exchanges.json", "topology-demo.policies", "policy.in"),
+        (
+            "topology_profiles/replay/4.2.9",
+            "queues-get-all-no-stats.json",
+            "exchanges-get-all-no-stats.json",
+            "policy",
+            "ae.a",
+        ),
+        ("topology_profiles/replay/4.3.8", "queues.json", "exchanges.json", "topology-demo.policies", "policy.in"),
     ],
 )
 def test_uncaptured_alternate_policy_leaves_discard_unverified(
@@ -44,7 +50,7 @@ def test_uncaptured_alternate_policy_leaves_discard_unverified(
 
 
 def test_rmq42_fanout_reaches_only_its_captured_queue() -> None:
-    capture = _CAPTURES / "rmq-4.2"
+    capture = _CAPTURES / "topology_profiles/replay/4.2.9"
     auditor = ClusterAuditor.from_files(
         capture / "full-export-definitions.json",
         queues_path=capture / "queues-get-all-no-stats.json",
@@ -60,7 +66,7 @@ def test_rmq42_fanout_reaches_only_its_captured_queue() -> None:
 
 
 def test_rmq43_fanout_distinguishes_reachability_and_exclusivity() -> None:
-    capture = _CAPTURES / "rmq-4.3" / "complex-topology"
+    capture = _CAPTURES / "topology_profiles" / "replay" / "4.3.8"
     auditor = ClusterAuditor.from_files(
         capture / "full-export-definitions.json",
         queues_path=capture / "queues.json",

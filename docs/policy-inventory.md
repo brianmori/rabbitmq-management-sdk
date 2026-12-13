@@ -170,7 +170,7 @@ from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-root = Path("tests/integration/rmq-4.2")
+root = Path("tests/integration/topology_profiles/replay/4.2.9")
 auditor = ClusterAuditor.from_files(
     root / "full-export-definitions.json",
     queues_path=root / "queues-get-all-no-stats.json",
@@ -405,7 +405,7 @@ distinct target exchanges leave the condition undetermined. The coverage report
 shows routing conflicts and exchange presence. [Dead-letter coverage](dead-letter-coverage.md).
 
 Run this example from the repository root with the SDK installed. It uses a
-saved RabbitMQ 4.3.6 capture with an operator cap of 2,048 bytes on `orders`.
+saved RabbitMQ 4.3.8 capture with an operator cap of 2,048 bytes on `orders`.
 
 ```python
 import json
@@ -415,7 +415,7 @@ from rabbitmq_management_sdk import ClusterAuditor, ExchangeResponse, QueueRespo
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.topology import NodeId, NodeKind, PolicyCondition, PolicyContract, PolicyId, PolicyKind
 
-capture = json.loads(Path("tests/integration/queue-limits/rmq-4.3.6.json").read_text())
+capture = json.loads(Path("tests/integration/queue-limits/rmq-4.3.8.json").read_text())
 auditor = ClusterAuditor(
     ClusterDefinitionsResponse.model_validate(capture["definitions"]),
     queues=[QueueResponse.model_validate(row) for row in capture["queues"]],

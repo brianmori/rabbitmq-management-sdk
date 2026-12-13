@@ -336,19 +336,22 @@ outside version control and sanitize a separate copy:
    and protocol semantics. Sanitization must not manufacture a healthier graph.
 5. Review the resulting files and replay the expected results against them.
 
-Historical fixture exceptions must stay explicit. The
-[4.3 complex-topology demo](../tests/integration/rmq-4.3/complex-topology/README.md)
-is documented as an unmodified, importable export from a disposable broker and
-retains that broker's disposable account hash. It is not a sanitized production
-export and is not a precedent for retaining real credentials in new fixtures.
-Do not rewrite it incidentally when editing documentation.
+The [4.3 complex-topology demo](../tests/integration/topology_profiles/replay/4.3.8/README.md)
+uses a sanitized export from a disposable broker. Its documented import
+projects the topology onto the disposable broker's existing user accounts.
 
-The [quorum configuration bundle](../tests/integration/rmq-4.3/quorum-configuration/README.md)
+The [quorum configuration bundle](../tests/integration/quorum-configuration/4.3.8/README.md)
 uses scoped projections and sanitized identities. It proves configuration
 acceptance and read-back, not retry timing or disconnected-consumer behavior.
 Keep each bundle's stated scope and exceptions when reusing its evidence.
 
 ## Regenerate deliberately and verify the boundary
+
+The [cross-version topology profiles](../tests/integration/topology_profiles/README.md)
+store definitions, queues, and exchanges as standalone JSON. The repository's
+replay tools combine those files with the stored manifest to verify the original
+bundle hash and exercise the saved-bundle API. A separate provenance file records
+the broker image, enabled plugins, and live probe results.
 
 Ordinary tests should replay checked-in evidence, not regenerate it. Follow the
 bundle's explicit recapture procedure against a disposable broker, review the

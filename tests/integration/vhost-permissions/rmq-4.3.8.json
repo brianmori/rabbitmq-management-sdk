@@ -1,0 +1,25 @@
+{
+  "vhosts": [
+    {
+      "limits": {},
+      "metadata": {
+        "description": "",
+        "tags": [],
+        "default_queue_type": "classic"
+      },
+      "name": "/control"
+    }
+  ],
+  "permissions": [
+    {
+      "configure": ".*",
+      "read": ".*",
+      "user": "operator",
+      "vhost": "/control",
+      "write": ".*"
+    }
+  ],
+  "topic_permissions": [],
+  "parameters": [],
+  "rabbitmq_version": "4.3.8"
+}

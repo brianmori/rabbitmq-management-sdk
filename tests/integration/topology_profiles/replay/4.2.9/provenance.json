@@ -1,0 +1,24 @@
+{
+  "broker_version": "4.2.9",
+  "docker_image_id": "sha256:a3afd4d8dcae7d2baccc92500da74516057ed3babb7d37cf405715bb7c798660",
+  "window_utc": [
+    "2026-12-13T13:45:14.145880+00:00",
+    "2026-12-13T13:45:14.171690+00:00"
+  ],
+  "sha256": {
+    "full-export-definitions.json": "7174b55802984524efede04f4a972e4a5400364a2fada70b32c95f59983bbf89",
+    "queues-get-all.json": "75122e637754430ada4c98e79a15ff096c0b2ca84b84a22339a95939dc0ea2b3",
+    "queues-get-all-no-stats.json": "94cd6d550ce83dfbecc9443eb523d8cad737170065dfda9a5112d84bf3d2d8f7",
+    "exchanges-get-all.json": "75e9c243ae60c6358efef53fe8b5fad057f0b9838e3cae85ccc807236730a88c",
+    "exchanges-get-all-no-stats.json": "75e9c243ae60c6358efef53fe8b5fad057f0b9838e3cae85ccc807236730a88c"
+  },
+  "endpoints": [
+    "/api/definitions",
+    "/api/queues",
+    "/api/queues?disable_stats=true",
+    "/api/exchanges",
+    "/api/exchanges?disable_stats=true"
+  ],
+  "scope": "Fresh disposable single-node broker; cluster-wide definitions and unpaginated observations.",
+  "sanitization": "Definitions sanitized by AuditCapture. Resource observations use the isolated synthetic topology."
+}

@@ -9,7 +9,7 @@ from pydantic import ValidationError
 from rabbitmq_management_sdk import ClusterAuditor, TopologyDefinitionsError
 
 pytestmark = pytest.mark.integration
-_CAPTURES = Path(__file__).parent / "rmq-4.2"
+_CAPTURES = Path(__file__).parent / "topology_profiles/replay/4.2.9"
 
 
 def test_from_files_preserves_explicit_null_global_parameter(tmp_path: Path) -> None:

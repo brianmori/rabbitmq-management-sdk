@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
 
 pytestmark = pytest.mark.integration
-_FIXTURES = Path(__file__).parent / "rmq-4.2"
+_FIXTURES = Path(__file__).parent / "topology_profiles/replay/4.2.9"
 # Saved directly by the 48986b9 collector against synthetic Management API responses.
 _LEGACY_CAPTURES = Path(__file__).parent / "audit-capture"
 
@@ -337,7 +337,7 @@ def test_collect_multiple_pages_and_replay_existing_audit(tmp_path: Path, monkey
     assert manifest.schema_version == 1
     assert manifest.scope == "cluster"
     assert manifest.cluster_name == "my-lab-rabbit"
-    assert manifest.cluster_id == "rabbitmq-cluster-id-8ybq49F1lPFVBGa2QKGeCQ"
+    assert manifest.cluster_id is None
     assert manifest.broker_version == definitions["rabbitmq_version"]
     assert manifest.broker_version_source == "definitions"
     assert manifest.queues.pages[-1].item_count == 3
@@ -374,8 +374,8 @@ def test_collect_multiple_pages_and_replay_existing_audit(tmp_path: Path, monkey
         ("tie-dlx-a", "tie-dlx-b"),
     ]
     _assert_tie_consequences(replay)
-    comparison = compare_captures(capture, loaded)
-    assert comparison.cluster_id == manifest.cluster_id
+    comparison = compare_captures(capture, loaded, cluster_id="rabbitmq-4.2.9-fixture")
+    assert comparison.cluster_id == "rabbitmq-4.2.9-fixture"
     assert comparison.bindings.added == comparison.bindings.removed == ()
     assert comparison.queues.added == comparison.queues.removed == ()
     assert comparison.policy_selections.changed == ()

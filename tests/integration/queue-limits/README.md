@@ -5,13 +5,13 @@ command below uses those Compose targets.
 
 ## Saved fixture provenance
 
-Captured on 2026-11-17 from the disposable Compose brokers with
+Captured from the disposable Compose brokers with
 the [test plugins](../../../rabbitmq-plugins) and [broker configuration](../../live/rabbitmq.conf).
 
-| Source broker | Image digest |
-| --- | --- |
-| 4.2.9 | `rabbitmq@sha256:9e9fd21d60f060acc9ecbd847cd1dcb87e6550bdb0297c27e79a40bfe1766ce4` |
-| 4.3.6 | `rabbitmq@sha256:8dd6e3570ddaa2ef82a6c3a8950e79c1f73893adfbdddbc374fc1f1ac8a0f5dd` |
+| Source broker | Capture date | Image digest |
+| --- | --- | --- |
+| 4.2.9 | 2026-11-17 | `rabbitmq@sha256:9e9fd21d60f060acc9ecbd847cd1dcb87e6550bdb0297c27e79a40bfe1766ce4` |
+| 4.3.8 | 2026-12-13 | `rabbitmq@sha256:2831d9a97da910ec16d131abbb205f02e49933985af9d3d1521d257b17bfeb8c` |
 
 The saved JSON projects the isolated test vhost from the unpaginated
 `GET /api/definitions`, `GET /api/queues?disable_stats=true`, and

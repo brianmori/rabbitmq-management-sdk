@@ -19,7 +19,7 @@ from rabbitmq_management_sdk.resources.v4.shovels.services import ShovelManager
 
 pytestmark = pytest.mark.integration
 
-_FIXTURE_DIRECTORY = Path(__file__).parent / "rmq-4.2"
+_FIXTURE_DIRECTORY = Path(__file__).parent / "shovel-api/4.2"
 
 
 @pytest.mark.parametrize(

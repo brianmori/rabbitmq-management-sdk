@@ -93,7 +93,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 
-capture = Path("tests/integration/rmq-4.3/shovel-direction-evidence.json")
+capture = Path("tests/integration/shovel-direction/4.3.8.json")
 evidence = json.loads(capture.read_text(encoding="utf-8"))
 wanted = {"local-source-omitted", "amqp10-destination-v2-omitted"}
 definitions = ClusterDefinitionsResponse.model_validate(

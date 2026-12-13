@@ -12,7 +12,7 @@ _CAPTURES = Path(__file__).parent
 
 
 def test_rmq42_dependencies_use_broker_selected_dlx() -> None:
-    capture = _CAPTURES / "rmq-4.2"
+    capture = _CAPTURES / "topology_profiles/replay/4.2.9"
     auditor = ClusterAuditor.from_files(
         capture / "full-export-definitions.json",
         queues_path=capture / "queues-get-all-no-stats.json",
@@ -29,7 +29,7 @@ def test_rmq42_dependencies_use_broker_selected_dlx() -> None:
 
 
 def test_rmq43_dependencies_retain_alternate_and_shovel_roles() -> None:
-    capture = _CAPTURES / "rmq-4.3" / "complex-topology"
+    capture = _CAPTURES / "topology_profiles" / "replay" / "4.3.8"
     auditor = ClusterAuditor.from_files(
         capture / "full-export-definitions.json",
         queues_path=capture / "queues.json",

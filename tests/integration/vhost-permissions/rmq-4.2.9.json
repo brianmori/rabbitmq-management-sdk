@@ -1,0 +1,102 @@
+{
+  "vhosts": [
+    {
+      "limits": {},
+      "metadata": {
+        "description": "",
+        "tags": [],
+        "default_queue_type": "classic"
+      },
+      "name": "/no-cap"
+    },
+    {
+      "limits": {
+        "max-connections": 60
+      },
+      "metadata": {
+        "description": "",
+        "tags": [],
+        "default_queue_type": "classic"
+      },
+      "name": "/topic"
+    },
+    {
+      "limits": {
+        "max-connections": 3,
+        "max-queues": 3
+      },
+      "metadata": {
+        "description": "",
+        "tags": [],
+        "default_queue_type": "classic"
+      },
+      "name": "/limited"
+    }
+  ],
+  "permissions": [
+    {
+      "configure": ".*",
+      "read": ".*",
+      "user": "application",
+      "vhost": "/limited",
+      "write": ".*"
+    },
+    {
+      "configure": ".*",
+      "read": ".*",
+      "user": "application",
+      "vhost": "/no-cap",
+      "write": ".*"
+    },
+    {
+      "configure": ".*",
+      "read": ".*",
+      "user": "application",
+      "vhost": "/topic",
+      "write": ".*"
+    },
+    {
+      "configure": ".*",
+      "read": ".*",
+      "user": "observer",
+      "vhost": "/topic",
+      "write": ".*"
+    }
+  ],
+  "topic_permissions": [
+    {
+      "exchange": "",
+      "read": ".*",
+      "user": "observer",
+      "vhost": "/topic",
+      "write": ".*"
+    },
+    {
+      "exchange": "amq.fanout",
+      "read": ".*",
+      "user": "application",
+      "vhost": "/topic",
+      "write": ".*"
+    }
+  ],
+  "parameters": [
+    {
+      "component": "vhost-limits",
+      "name": "limits",
+      "value": {
+        "max-connections": 60
+      },
+      "vhost": "/topic"
+    },
+    {
+      "component": "vhost-limits",
+      "name": "limits",
+      "value": {
+        "max-connections": 3,
+        "max-queues": 3
+      },
+      "vhost": "/limited"
+    }
+  ],
+  "rabbitmq_version": "4.2.9"
+}

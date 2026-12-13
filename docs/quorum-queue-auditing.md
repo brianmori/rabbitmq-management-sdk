@@ -127,7 +127,7 @@ tests live in `tests/unit/test_quorum_configuration.py` and
 `tests/unit/test_parser_topology.py`. They verify metadata retention, unchanged
 cycle paths, canonical ordering, and graph transfer.
 
-The [sanitized 4.3.6 bundle](../tests/integration/rmq-4.3/quorum-configuration/README.md)
+The [sanitized 4.3.8 bundle](../tests/integration/quorum-configuration/4.3.8/README.md)
 contains selected/effective policy observations and argument/operator conflicts.
 `tests/integration/test_quorum_configuration_captures.py` replays those files
 through the auditor. `tests/live/test_quorum_audit.py` runs on 4.2 and 4.3;

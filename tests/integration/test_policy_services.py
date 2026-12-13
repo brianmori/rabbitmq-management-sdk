@@ -26,7 +26,7 @@ from rabbitmq_management_sdk.resources.v4.policies.services import (
     PolicyManager,
 )
 
-_CAPTURE_PATH = Path(__file__).parent / "rmq-4.2" / "full-export-definitions.json"
+_CAPTURE_PATH = Path(__file__).parent / "topology_profiles/replay/4.2.9" / "full-export-definitions.json"
 
 
 @pytest.mark.integration

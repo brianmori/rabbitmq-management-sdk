@@ -103,7 +103,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import DeadLetterCoverageStatus
 
-capture = Path("tests/integration/rmq-4.3/complex-topology")
+capture = Path("tests/integration/topology_profiles/replay/4.3.8")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
