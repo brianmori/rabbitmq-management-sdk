@@ -3,23 +3,20 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 from statistics import median
 from time import perf_counter
 from typing import TYPE_CHECKING
 
+from tests.integration.topology_profiles.profile_files import load_profile
 from tests.integration.topology_profiles.scenario import DATA, SIZES, VERSIONS
-
-from rabbitmq_management_sdk import AuditCapture
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 
-def _run(path: Path, size: int, cap: int) -> tuple[float, float, float]:
+def _run(directory: Path, size: int, cap: int) -> tuple[float, float, float]:
     started = perf_counter()
-    auditor = AuditCapture.load(path).to_auditor()
+    auditor = load_profile(directory).to_auditor()
     loaded = perf_counter()
     cyclic = auditor.cyclic_components()
     partitioned = perf_counter()
@@ -49,10 +46,7 @@ def main() -> None:
     for version in options.version or VERSIONS:
         for profile in options.profile or SIZES:
             directory = DATA / version / profile
-            path = directory / "audit-capture.json"
-            provenance = json.loads((directory / "provenance.json").read_bytes())
-            assert hashlib.sha256(path.read_bytes()).hexdigest() == provenance["sha256"]
-            timings = [_run(path, SIZES[profile], options.max_cycles) for _ in range(options.runs)]
+            timings = [_run(directory, SIZES[profile], options.max_cycles) for _ in range(options.runs)]
             print(f"{version} {profile} ({SIZES[profile]:,} nodes)")
             for label, samples in zip(
                 ("load and build", "cyclic components", "audit"), zip(*timings, strict=True), strict=True

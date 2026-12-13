@@ -56,7 +56,7 @@ Quorum retry and timeout configuration is covered by the queue/policy model
 and manager suites, `integration/test_quorum_configuration_captures.py`, and
 `live/test_quorum_configuration.py`. The live module gates 4.3-only cases by
 the detected broker version; the rest of the live suite still runs on 4.2.
-The [4.3.6 evidence bundle](integration/rmq-4.3/quorum-configuration/README.md)
+The [4.3.8 evidence bundle](integration/quorum-configuration/4.3.8/README.md)
 documents the opt-in capture process and sanitization. Configuration read-back
 does not test retry timing or partition recovery.
 
@@ -65,12 +65,12 @@ arguments and selected policy, with and without a DLX cycle. The settings
 preserve graph identities, route edges, and cycle paths while retaining the
 new configuration attributes. They do not create redelivery self-edges or
 suppress cycle candidates. The focused capture suite also loads
-the unmodified 4.3.6 definitions projection through `ClusterAuditor.from_files()`
+the unmodified 4.3.8 definitions projection through `ClusterAuditor.from_files()`
 and verifies retained configuration without invented routes or unnecessary
 policy-selection evidence.
 
 Quorum delivery audit values and resolution are covered by `unit/test_models.py`
-and `unit/test_quorum_configuration.py`. The focused 4.3.6 bundle includes
+and `unit/test_quorum_configuration.py`. The focused 4.3.8 bundle includes
 selected regular/operator policies and effective policy definitions; replay
 tests check source evidence and resolved settings through the auditor facade.
 `live/test_quorum_audit.py` runs on both 4.2 and 4.3. The 4.3-only configuration
@@ -109,11 +109,25 @@ There is no autouse vhost setup and no dependency on shared `test-src` or
 their explicit cleanup. Suppress only an expected already-absent resource
 during cleanup; other cleanup failures should remain visible.
 
-## Complex topology captures
+## Topology fixtures
 
 The [cross-version topology profiles](integration/topology_profiles/README.md)
 provide complete sanitized 1,000-node and 5,000-node captures on both pinned
 versions, a shared offline benchmark, and separate quorum failover evidence.
+Load the standalone definitions, queues, and exchanges directly from the
+same profile folder. The benchmark and tests also use the stored manifest
+to verify and replay each capture. The same directory's
+[replay fixtures](integration/topology_profiles/replay) supply fixed API
+responses for focused regressions, documentation examples, and the profile
+generator.
+
+Other captures are grouped by the evidence they supply.
+
+| Directory | Evidence |
+| --- | --- |
+| [`shovel-api`](integration/shovel-api) | Raw 4.2 Management API response fixtures |
+| [`shovel-direction`](integration/shovel-direction) | Captured directional shovel and binding evidence |
+| [`quorum-configuration`](integration/quorum-configuration) | Focused queue, regular-policy, and operator-policy read-back |
 
 Exchange routing coverage is tested in `unit/test_exchange_routing.py`,
 `integration/test_exchange_routing_captures.py`, and
@@ -129,7 +143,7 @@ with broker routing, verify argument/policy precedence, exercise alternate
 suppression, and deliver rejected messages through configured and default DLXs.
 Each case uses disposable vhosts and cleanup; captures are not regenerated.
 
-The [RabbitMQ 4.3 demo bundle](integration/rmq-4.3/complex-topology/README.md)
+The [RabbitMQ 4.3 demo bundle](integration/topology_profiles/replay/4.3.8/README.md)
 contains a one-time full definitions export and complete queue/exchange API
 observations. Ordinary tests never regenerate these files. The observations
 are needed for broker-selected policies and captured quorum membership.

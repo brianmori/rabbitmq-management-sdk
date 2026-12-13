@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import subprocess
 from collections import Counter
@@ -16,6 +15,7 @@ from urllib.parse import quote
 from uuid import uuid4
 
 from pydantic import SecretStr
+from tests.integration.topology_profiles.profile_files import save_profile
 from tests.integration.topology_profiles.scenario import (
     CHECKS,
     DATA,
@@ -360,9 +360,7 @@ def _probe(api: ManagementAPI, container: str, version: str, profile: str) -> di
 
 def _capture(version: str, profile: str, output: Path) -> None:
     directory = output / version / profile
-    directory.mkdir(parents=True, exist_ok=True)
-    path = directory / "audit-capture.json"
-    if path.exists() or (directory / "provenance.json").exists():
+    if directory.exists():
         raise RuntimeError("Fixture already exists. Use a fresh output directory to recapture.")
     scenario = build(version, profile)
     with _broker(version) as (container, port, image, plugins):
@@ -387,7 +385,6 @@ def _capture(version: str, profile: str, output: Path) -> None:
         raise RuntimeError(
             f"Unexpected capture version or node count: {capture.manifest.broker_version}, {len(topology.nodes)}"
         )
-    capture.save(path)
     provenance = {
         "broker_version": version,
         "docker_image_id": image,
@@ -398,9 +395,8 @@ def _capture(version: str, profile: str, output: Path) -> None:
         "shovels_running": running,
         "transient_queue_outcome": declaration,
         "live_probes": probes,
-        "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }
-    (directory / "provenance.json").write_text(json.dumps(provenance, indent=2) + "\n", encoding="utf-8")
+    save_profile(capture, directory, provenance)
     print(f"{version} {profile}: {len(topology.nodes)} nodes, {len(topology.edges)} edges, {running} running shovels")
 
 

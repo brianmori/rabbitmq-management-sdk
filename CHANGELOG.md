@@ -153,7 +153,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - AMQP 1.0 shovel source consumer names on RabbitMQ 4.3.
 - Binding durability and queue declaration compatibility audits for RabbitMQ
   4.3 upgrades, plus inventories of vhost permissions, limits, and policies.
-- A [RabbitMQ 4.3.8 extreme topology capture and benchmark](tests/integration/rmq-4.3/extreme-topology/benchmark.py)
+- A [RabbitMQ 4.3.8 extreme topology capture and benchmark](https://github.com/brianmori/rabbitmq-management-sdk/tree/v0.6.0/tests/integration/rmq-4.3/extreme-topology)
   with 5,000 resource nodes, 4,986 edges, and expected audit results.
 
 ### Changed
@@ -215,7 +215,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   identities. The immutable inventory is also included in `audit()`. Captured
   vhost defaults and empty vhosts survive graph serialization; missing defaults
   remain unknown and do not override existing queue types.
-- A [RabbitMQ 4.3 complex-topology demo](tests/integration/rmq-4.3/complex-topology/README.md)
+- A [RabbitMQ 4.3 complex-topology demo](tests/integration/topology_profiles/replay/4.3.8/README.md)
   with a full definitions export, queue/exchange runtime snapshots, and expected
   topology audit findings.
 

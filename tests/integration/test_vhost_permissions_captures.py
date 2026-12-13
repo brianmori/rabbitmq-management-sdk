@@ -19,7 +19,7 @@ _CAPTURES = Path(__file__).parent / "vhost-permissions"
 
 
 def test_vhost_permissions_and_runtime_limits_from_rabbitmq_42_capture() -> None:
-    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.8.json")
+    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.9.json")
 
     inventory = auditor.vhost_permissions_inventory()
     limited, no_cap, topic = inventory.vhosts
@@ -52,7 +52,7 @@ def test_vhost_permissions_and_runtime_limits_from_rabbitmq_42_capture() -> None
 
 
 def test_vhost_permissions_and_empty_limit_mirror_from_rabbitmq_43_capture() -> None:
-    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.3.6.json")
+    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.3.8.json")
 
     inventory = auditor.vhost_permissions_inventory()
     (row,) = inventory.vhosts
@@ -66,7 +66,7 @@ def test_vhost_permissions_and_empty_limit_mirror_from_rabbitmq_43_capture() -> 
 
 
 def test_compare_vhost_limits_when_queue_declarations_were_not_projected() -> None:
-    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.8.json")
+    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.9.json")
 
     report = auditor.compare(auditor, cluster_id="rabbitmq-42-fixture").vhost_capacity
 
@@ -81,7 +81,7 @@ def test_compare_vhost_limits_when_queue_declarations_were_not_projected() -> No
 
 
 def test_observer_exposure_preserves_the_empty_exchange_in_the_rabbitmq_42_capture() -> None:
-    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.8.json")
+    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.9.json")
     report = auditor.permission_exposure()
     observer = report.by_principal["observer"]
 

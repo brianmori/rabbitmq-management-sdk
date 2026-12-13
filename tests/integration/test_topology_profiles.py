@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 
 import pytest
+from tests.integration.topology_profiles.profile_files import load_profile, save_profile
 from tests.integration.topology_profiles.scenario import (
     CHECKS,
     DATA,
@@ -20,7 +21,7 @@ from tests.integration.topology_profiles.scenario import (
     VERSIONS,
 )
 
-from rabbitmq_management_sdk import AuditCapture
+from rabbitmq_management_sdk import AuditCapture, ClusterAuditor
 from rabbitmq_management_sdk.topology import (
     ConfigurationStatus,
     EdgeKind,
@@ -32,7 +33,7 @@ from rabbitmq_management_sdk.topology import (
 )
 
 if TYPE_CHECKING:
-    from rabbitmq_management_sdk import ClusterAuditor
+    from pathlib import Path
 
 pytestmark = pytest.mark.integration
 
@@ -40,15 +41,42 @@ pytestmark = pytest.mark.integration
 @pytest.fixture(scope="module", params=list(product(VERSIONS, SIZES)), ids="/".join)
 def profile(request: pytest.FixtureRequest) -> tuple[str, str, AuditCapture]:
     version, name = request.param
-    return version, name, AuditCapture.load(DATA / version / name / "audit-capture.json")
+    return version, name, load_profile(DATA / version / name)
+
+
+def test_standalone_files_preserve_complete_profile(profile: tuple[str, str, AuditCapture], tmp_path: Path) -> None:
+    version, name, capture = profile
+    fixture = DATA / version / name
+    assert not (fixture / "audit-capture.json").exists()
+
+    separate = ClusterAuditor.from_files(
+        fixture / "full-export-definitions.json",
+        queues_path=fixture / "queues.json",
+        exchanges_path=fixture / "exchanges.json",
+    )
+    assert separate.topology == capture.to_auditor().topology
+
+    provenance = json.loads((fixture / "provenance.json").read_bytes())
+    recaptured = tmp_path / "profile"
+    save_profile(capture, recaptured, provenance)
+    assert {file.name for file in recaptured.iterdir()} == {
+        "manifest.json",
+        "full-export-definitions.json",
+        "queues.json",
+        "exchanges.json",
+        "provenance.json",
+    }
+    for file in recaptured.iterdir():
+        assert json.loads(file.read_bytes()) == json.loads((fixture / file.name).read_bytes())
+    assert load_profile(recaptured).manifest == capture.manifest
+    with pytest.raises(FileExistsError, match="Profile directory already exists"):
+        save_profile(capture, recaptured, provenance)
 
 
 def test_complete_capture_and_native_provenance(profile: tuple[str, str, AuditCapture]) -> None:
     version, name, capture = profile
     at = DATA / version / name
-    raw = (at / "audit-capture.json").read_bytes()
     evidence = json.loads((at / "provenance.json").read_bytes())
-    assert evidence["sha256"] == hashlib.sha256(raw).hexdigest()
     assert evidence["docker_image_id"].startswith("sha256:")
     assert {"rabbitmq_management", "rabbitmq_shovel", "rabbitmq_shovel_management"} <= set(evidence["enabled_plugins"])
     assert ("rabbitmq_sharding" in evidence["enabled_plugins"]) == (version == "4.2.9")
@@ -75,12 +103,12 @@ def test_complete_capture_and_native_provenance(profile: tuple[str, str, AuditCa
             "three_cross_vhost": {"consumers": 3, "delivered": 24},
         },
     }
-    payload = json.loads(raw)
     for key, listing in (("queues", capture.manifest.queues), ("exchanges", capture.manifest.exchanges)):
-        assert sum(page.item_count for page in listing.pages) == len(payload[key])
+        assert sum(page.item_count for page in listing.pages) == len(json.loads((at / f"{key}.json").read_bytes()))
         assert len(listing.pages) > 1 or (key == "exchanges" and name == "complex-topology")
-    assert {row["password_hash"] for row in payload["definitions"]["users"]} == {"[redacted]"}
-    for row in payload["definitions"]["parameters"]:
+    definitions = json.loads((at / "full-export-definitions.json").read_bytes())
+    assert {row["password_hash"] for row in definitions["users"]} == {"[redacted]"}
+    for row in definitions["parameters"]:
         if row["component"] != "shovel":
             continue
         for side in ("src-uri", "dest-uri"):
@@ -260,9 +288,7 @@ def _paths(auditor: ClusterAuditor) -> set[tuple[object, ...]]:
 
 @pytest.mark.parametrize("name", SIZES)
 def test_same_routes_on_both_broker_versions(name: str) -> None:
-    before, after = (
-        AuditCapture.load(DATA / version / name / "audit-capture.json").to_auditor() for version in VERSIONS
-    )
+    before, after = (load_profile(DATA / version / name).to_auditor() for version in VERSIONS)
     assert _paths(before) == _paths(after)
     assert {(node.id.vhost, node.id.name, node.id.kind) for node in before.topology.nodes} == {
         (node.id.vhost, node.id.name, node.id.kind) for node in after.topology.nodes

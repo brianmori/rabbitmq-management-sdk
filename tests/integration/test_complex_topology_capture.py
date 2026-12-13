@@ -45,7 +45,7 @@ def test_capture_provenance_and_complete_export_are_preserved() -> None:
     for filename, digest in provenance["sha256"].items():
         assert hashlib.sha256((CAPTURE / filename).read_bytes()).hexdigest() == digest
     definitions = json.loads((CAPTURE / "full-export-definitions.json").read_bytes())
-    assert definitions["rabbitmq_version"] == provenance["broker_version"] == "4.3.6"
+    assert definitions["rabbitmq_version"] == provenance["broker_version"] == "4.3.8"
     assert {
         "users",
         "permissions",
@@ -58,6 +58,7 @@ def test_capture_provenance_and_complete_export_are_preserved() -> None:
     } <= definitions.keys()
     assert len(definitions["vhosts"]) == 11  # ten demo vhosts and the broker's default vhost
     assert [user["name"] for user in definitions["users"]] == ["guest"]
+    assert all(user["password_hash"] == "[redacted]" for user in definitions["users"])
 
 
 @pytest.mark.parametrize("seed", [0, 43, 87])

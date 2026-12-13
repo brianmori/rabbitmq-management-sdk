@@ -76,7 +76,7 @@ Queue results use canonical queue identity order and broker names are sorted
 lexically. Equivalent scenarios are deduplicated and sorted by their
 failed-node and failed-domain tuples.
 
-Run this example from the repository root against the RabbitMQ 4.3.6 demo.
+Run this example from the repository root against the RabbitMQ 4.3.8 demo.
 The caller assigns the demo's one broker to `demo-zone`. All three quorum
 queues in the demo have a margin of zero and lose their majority in the
 scenario.
@@ -87,7 +87,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import QuorumFailureScenario
 
-capture = Path("tests/integration/rmq-4.3/complex-topology")
+capture = Path("tests/integration/topology_profiles/replay/4.3.8")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -114,8 +114,8 @@ empty scenario list compares placement without modeling a failure.
 
 ## Verification
 
-Capture tests replay the RabbitMQ 4.2.8 queue listings with and without
-statistics and the [RabbitMQ 4.3.6 topology demo](../tests/integration/rmq-4.3/complex-topology/README.md).
+Capture tests replay the RabbitMQ 4.2.9 queue listings with and without
+statistics and the [RabbitMQ 4.3.8 topology demo](../tests/integration/topology_profiles/replay/4.3.8/README.md).
 These are single-broker captures. Unit tests exercise one- through
 five-member groups, correlated zone loss, leader loss, incomplete placement,
 and trusted graph transfer using explicit multi-broker inputs. See the

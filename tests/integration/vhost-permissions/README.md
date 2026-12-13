@@ -5,17 +5,18 @@ uses **RabbitMQ 4.2.9 and 4.3.8**.
 
 ## Saved fixture provenance
 
-The fixtures are projections from existing cluster-wide Management API
-definitions captures. They retain version, vhost names, ordinary and topic
-permission rows, and vhost limit fields for the selected vhosts.
+The fixtures were refreshed on disposable brokers on 2026-12-13. They
+project the Management API definitions for the selected vhosts and retain
+version, vhost names, ordinary and topic grants, and vhost limits.
 
-| Fixture and source broker | Original capture | Evidence |
-| --- | --- | --- |
-| [4.2.8](rmq-4.2.8.json) | [4.2 full export](../rmq-4.2/full-export-definitions.json) | Two integer caps on one vhost, only a connection cap on another, and topic declarations including an empty exchange string |
-| [4.3.6](rmq-4.3.6.json) | [4.3 complex topology](../rmq-4.3/complex-topology/README.md) | An empty embedded vhost limit object and an explicitly empty topic permission section |
+| Fixture and source broker | Evidence |
+| --- | --- |
+| [4.2.9](rmq-4.2.9.json) | Two integer caps on one vhost, only a connection cap on another, and topic declarations including an empty exchange string |
+| [4.3.8](rmq-4.3.8.json) | An empty embedded vhost limit object and an explicitly empty topic permission section |
 
-Vhosts and principals are renamed consistently within each projection.
-Patterns, exchange names and limit counts keep their captured values.
+The broker was provisioned with these synthetic vhosts and principals. The
+setup user's vhost grants were removed before capture. Patterns, exchange
+names, and limit counts keep their captured values.
 User records, password hashes, cluster metadata, routing resources and
 unrelated parameters are excluded. Replay measures decoding of these
 definitions. It performs no broker requests or authorization checks.

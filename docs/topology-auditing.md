@@ -310,7 +310,7 @@ Shared checks belong in [public model tests](../tests/unit/test_models.py),
 [facade tests](../tests/unit/test_cluster_auditor.py), and
 [process-transfer tests](../tests/integration/test_cluster_auditor_process.py).
 The [complex-topology assertions](../tests/shared/complex_topology.py) connect
-multiple findings to the [captured demo](../tests/integration/rmq-4.3/complex-topology/README.md).
+multiple findings to the [captured demo](../tests/integration/topology_profiles/replay/4.3.8/README.md).
 Graph translation has its own [parser test map](topology-graph-construction.md#implementation-and-test-map).
 When changing shared routing selectors, keep their detailed coverage in the DLX
 suite and test exchange/DLX public result compatibility separately.
@@ -346,7 +346,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor
 from rabbitmq_management_sdk.topology import NodeId, NodeKind
 
-capture = Path("tests/integration/rmq-4.3/complex-topology")
+capture = Path("tests/integration/topology_profiles/replay/4.3.8")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -522,7 +522,7 @@ from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-capture = Path("tests/integration/rmq-4.3/complex-topology")
+capture = Path("tests/integration/topology_profiles/replay/4.3.8")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -645,7 +645,7 @@ from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-capture = Path("tests/integration/rmq-4.3/complex-topology")
+capture = Path("tests/integration/topology_profiles/replay/4.3.8")
 auditor = ClusterAuditor.from_files(
     capture / "full-export-definitions.json",
     queues_path=capture / "queues.json",
@@ -820,7 +820,7 @@ from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-capture_dir = Path("tests/integration/rmq-4.2")
+capture_dir = Path("tests/integration/topology_profiles/replay/4.2.9")
 auditor = ClusterAuditor.from_files(
     capture_dir / "full-export-definitions.json",
     queues_path=capture_dir / "queues-get-all-no-stats.json",

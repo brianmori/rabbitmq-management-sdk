@@ -1,0 +1,960 @@
+{
+  "rabbit_version": "4.2.9",
+  "rabbitmq_version": "4.2.9",
+  "product_name": "RabbitMQ",
+  "product_version": "4.2.9",
+  "rabbitmq_definition_format": "cluster",
+  "original_cluster_name": "my-lab-rabbit",
+  "users": [
+    {
+      "name": "guest",
+      "password_hash": "[redacted]",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": [
+        "administrator"
+      ],
+      "limits": {}
+    },
+    {
+      "name": "lab",
+      "password_hash": "[redacted]",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": [],
+      "limits": {}
+    },
+    {
+      "name": "vh-mon-user",
+      "password_hash": "[redacted]",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": [],
+      "limits": {}
+    }
+  ],
+  "vhosts": [
+    {
+      "name": "test-vhost",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {
+        "max-connections": 3,
+        "max-queues": 3
+      }
+    },
+    {
+      "name": "dest",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {
+        "max-queues": 100
+      }
+    },
+    {
+      "name": "test-vh-export",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "test-src",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "test-dst",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {}
+    },
+    {
+      "name": "/",
+      "metadata": {
+        "default_queue_type": "classic"
+      },
+      "limits": {
+        "max-queues": 50
+      }
+    },
+    {
+      "name": "policy",
+      "metadata": {
+        "default_queue_type": "quorum"
+      },
+      "limits": {
+        "max-connections": 60
+      }
+    },
+    {
+      "name": "src",
+      "metadata": {
+        "default_queue_type": "quorum"
+      },
+      "limits": {
+        "max-connections": 50
+      }
+    }
+  ],
+  "permissions": [
+    {
+      "user": "guest",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "/",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "dest",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "dest",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "policy",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "policy",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "vh-mon-user",
+      "vhost": "policy",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "src",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "src",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "vh-mon-user",
+      "vhost": "src",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "test-dst",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "test-dst",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "test-src",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "test-src",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "test-vh-export",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "test-vh-export",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "guest",
+      "vhost": "test-vhost",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "test-vhost",
+      "configure": ".*",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "topic_permissions": [
+    {
+      "user": "vh-mon-user",
+      "vhost": "policy",
+      "exchange": "",
+      "write": ".*",
+      "read": ".*"
+    },
+    {
+      "user": "lab",
+      "vhost": "policy",
+      "exchange": "amq.fanout",
+      "write": ".*",
+      "read": ".*"
+    }
+  ],
+  "global_parameters": [
+    {
+      "name": "cluster_name",
+      "value": "my-lab-rabbit"
+    }
+  ],
+  "parameters": [
+    {
+      "component": "operator_policy",
+      "vhost": "policy",
+      "name": "quorum.s",
+      "value": {
+        "apply-to": "quorum_queues",
+        "definition": {
+          "overflow": "drop-head"
+        },
+        "pattern": "quorum123.*",
+        "priority": 300
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "test-src",
+      "name": "test-shovel-10",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-address": "/queues/dst.queue.10",
+        "dest-protocol": "amqp10",
+        "dest-uri": "amqp://localhost?hostname=vhost:test-dst",
+        "src-address": "/queues/src.queue.10",
+        "src-protocol": "amqp10",
+        "src-uri": "amqp://localhost?hostname=vhost:test-src",
+        "dest-add-forward-headers": true,
+        "src-delete-after": "never",
+        "src-prefetch-count": 30
+      }
+    },
+    {
+      "component": "operator_policy",
+      "vhost": "policy",
+      "name": "stream.queues",
+      "value": {
+        "apply-to": "streams",
+        "definition": {
+          "max-length-bytes": 20000
+        },
+        "pattern": "stream.*",
+        "priority": 100
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "src",
+      "name": "test-shovel",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-protocol": "amqp091",
+        "dest-queue": "dest.q",
+        "dest-uri": "amqp:///dest",
+        "src-protocol": "amqp091",
+        "src-queue": "src.q",
+        "src-uri": "amqp:///src",
+        "dest-add-forward-headers": false,
+        "src-delete-after": "never"
+      }
+    },
+    {
+      "component": "operator_policy",
+      "vhost": "policy",
+      "name": "classic-queues",
+      "value": {
+        "apply-to": "classic_queues",
+        "definition": {
+          "expires": 2000,
+          "max-length": 20000000,
+          "max-length-bytes": 3600,
+          "message-ttl": 360000,
+          "overflow": "reject-publish-dlx"
+        },
+        "pattern": "clas.*",
+        "priority": 100
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "src",
+      "name": "test-shovel-local-multiple",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-protocol": "local",
+        "dest-queue": "dest.q",
+        "dest-uri": [
+          "amqp://localhost/dest",
+          "amqp://localhost/dest"
+        ],
+        "src-protocol": "local",
+        "src-queue": "src.q",
+        "src-uri": [
+          "amqp://localhost/src",
+          "amqp://localhost/src"
+        ],
+        "dest-add-forward-headers": false,
+        "src-delete-after": "never"
+      }
+    },
+    {
+      "component": "operator_policy",
+      "vhost": "policy",
+      "name": "quorum.q",
+      "value": {
+        "apply-to": "quorum_queues",
+        "definition": {
+          "delivery-limit": 2000,
+          "expires": 20000000,
+          "max-in-memory-bytes": 7600,
+          "max-in-memory-length": 6600,
+          "max-length": 5000,
+          "max-length-bytes": 40000,
+          "message-ttl": 300000,
+          "overflow": "reject-publish",
+          "target-group-size": 3232
+        },
+        "pattern": "quorum.*",
+        "priority": 100
+      }
+    },
+    {
+      "component": "vhost-limits",
+      "vhost": "/",
+      "name": "limits",
+      "value": {
+        "max-queues": 50
+      }
+    },
+    {
+      "component": "shovel",
+      "vhost": "src",
+      "name": "test-shovel-local",
+      "value": {
+        "ack-mode": "on-confirm",
+        "dest-protocol": "local",
+        "dest-queue": "dest.q",
+        "dest-uri": "amqp://localhost/dest",
+        "src-protocol": "local",
+        "src-queue": "src.q",
+        "src-uri": "amqp://localhost/src",
+        "dest-add-forward-headers": true,
+        "reconnect-delay": 33,
+        "src-delete-after": "never"
+      }
+    },
+    {
+      "component": "vhost-limits",
+      "vhost": "dest",
+      "name": "limits",
+      "value": {
+        "max-queues": 100
+      }
+    },
+    {
+      "component": "operator_policy",
+      "vhost": "policy",
+      "name": "all-queues",
+      "value": {
+        "apply-to": "queues",
+        "definition": {
+          "max-length-bytes": 2000
+        },
+        "pattern": ".*",
+        "priority": 10
+      }
+    },
+    {
+      "component": "vhost-limits",
+      "vhost": "policy",
+      "name": "limits",
+      "value": {
+        "max-connections": 60
+      }
+    },
+    {
+      "component": "vhost-limits",
+      "vhost": "test-vhost",
+      "name": "limits",
+      "value": {
+        "max-connections": 3,
+        "max-queues": 3
+      }
+    },
+    {
+      "component": "vhost-limits",
+      "vhost": "src",
+      "name": "limits",
+      "value": {
+        "max-connections": 50
+      }
+    }
+  ],
+  "policies": [
+    {
+      "pattern": "streammin.*",
+      "definition": {
+        "delivery-limit": -3,
+        "stream-filter-size-bytes": 16
+      },
+      "priority": 100,
+      "vhost": "policy",
+      "name": "stream-q-min",
+      "apply-to": "streams"
+    },
+    {
+      "pattern": ".*",
+      "definition": {
+        "max-length": 1000
+      },
+      "priority": 0,
+      "vhost": "src",
+      "name": "test-policy",
+      "apply-to": "all"
+    },
+    {
+      "pattern": "^events$",
+      "definition": {
+        "alternate-exchange": "ae.b"
+      },
+      "priority": 10,
+      "vhost": "policy",
+      "name": "tie-ae-b",
+      "apply-to": "exchanges"
+    },
+    {
+      "pattern": "^events$",
+      "definition": {
+        "alternate-exchange": "ae.a"
+      },
+      "priority": 10,
+      "vhost": "policy",
+      "name": "tie-ae-a",
+      "apply-to": "exchanges"
+    },
+    {
+      "pattern": "^orders\\.q$",
+      "definition": {
+        "dead-letter-exchange": "dlx.b"
+      },
+      "priority": 10,
+      "vhost": "policy",
+      "name": "tie-dlx-b",
+      "apply-to": "queues"
+    },
+    {
+      "pattern": "all.quo.*",
+      "definition": {
+        "max-length": 2332,
+        "max-length-bytes": 4433,
+        "message-ttl": 32,
+        "expires": 984343,
+        "overflow": "reject-publish",
+        "dead-letter-exchange": "b-dlx",
+        "dead-letter-routing-key": "abcv",
+        "dead-letter-strategy": "at-least-once",
+        "delivery-limit": 30,
+        "consumer-timeout": 5432,
+        "queue-leader-locator": "client-local"
+      },
+      "priority": 200,
+      "vhost": "policy",
+      "name": "all-quorum-q",
+      "apply-to": "quorum_queues"
+    },
+    {
+      "pattern": "^orders\\.q$",
+      "definition": {
+        "dead-letter-exchange": "dlx.a"
+      },
+      "priority": 10,
+      "vhost": "policy",
+      "name": "tie-dlx-a",
+      "apply-to": "queues"
+    },
+    {
+      "pattern": "stream.*",
+      "definition": {
+        "max-length": 86553,
+        "max-length-bytes": 58855,
+        "message-ttl": 32,
+        "expires": 3452,
+        "overflow": "drop-head",
+        "dead-letter-exchange": "stream.dlx",
+        "dead-letter-routing-key": "stream-rk",
+        "consumer-timeout": 60,
+        "queue-leader-locator": "balanced",
+        "max-age": "1h",
+        "stream-filter-size-bytes": 255
+      },
+      "priority": 10,
+      "vhost": "policy",
+      "name": "all-stream",
+      "apply-to": "streams"
+    },
+    {
+      "pattern": "all-ex.*",
+      "definition": {
+        "alternate-exchange": "all-ae"
+      },
+      "priority": 100,
+      "vhost": "policy",
+      "name": "all-exchanges",
+      "apply-to": "exchanges"
+    },
+    {
+      "pattern": "all.q.*",
+      "definition": {
+        "max-length": 1000,
+        "max-length-bytes": 32342,
+        "message-ttl": 2122,
+        "expires": 456,
+        "overflow": "reject-publish-dlx",
+        "dead-letter-exchange": "all.dlx",
+        "dead-letter-routing-key": "abc",
+        "consumer-timeout": 39432,
+        "queue-leader-locator": "client-local"
+      },
+      "priority": 10,
+      "vhost": "policy",
+      "name": "all-queues-",
+      "apply-to": "queues"
+    },
+    {
+      "pattern": "^orders\\.q$",
+      "definition": {
+        "dead-letter-exchange": "shared.dlx",
+        "dead-letter-routing-key": "dead.orders",
+        "dead-letter-strategy": "at-least-once"
+      },
+      "priority": 5,
+      "vhost": "src",
+      "name": "test-policy-dlx",
+      "apply-to": "queues"
+    },
+    {
+      "pattern": "all-classic-q.*",
+      "definition": {
+        "max-length": 1000,
+        "max-length-bytes": 32342,
+        "message-ttl": 2122,
+        "expires": 456,
+        "overflow": "drop-head",
+        "dead-letter-exchange": "classic.dlx",
+        "dead-letter-routing-key": "abcqw",
+        "consumer-timeout": 39432,
+        "queue-leader-locator": "balanced"
+      },
+      "priority": 100,
+      "vhost": "policy",
+      "name": "all-classic",
+      "apply-to": "classic_queues"
+    },
+    {
+      "pattern": "quo-amo.*",
+      "definition": {
+        "overflow": "reject-publish-dlx",
+        "dead-letter-strategy": "at-most-once"
+      },
+      "priority": 300,
+      "vhost": "policy",
+      "name": "quorum-at-most",
+      "apply-to": "quorum_queues"
+    }
+  ],
+  "queues": [
+    {
+      "name": "src.q",
+      "vhost": "src",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "test.q",
+      "vhost": "dest",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "test.dlx"
+      }
+    },
+    {
+      "name": "src.q",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "orders.q",
+      "vhost": "policy",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "fan.q",
+      "vhost": "src",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "my-fan.dlx",
+        "x-dead-letter-routing-key": "asd",
+        "x-dead-letter-strategy": "at-least-once",
+        "x-delivery-limit": 5,
+        "x-max-length": 3243,
+        "x-max-length-bytes": 12452,
+        "x-message-ttl": 3000,
+        "x-overflow": "reject-publish",
+        "x-queue-leader-locator": "client-local",
+        "x-single-active-consumer": true,
+        "x-quorum-initial-group-size": 54,
+        "x-quorum-target-group-size": 96
+      }
+    },
+    {
+      "name": "holidays.ita.sicily.q",
+      "vhost": "src",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "classic.q",
+      "vhost": "src",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic",
+        "x-overflow": "drop-head",
+        "x-queue-leader-locator": "client-local",
+        "x-single-active-consumer": false
+      }
+    },
+    {
+      "name": "mytest",
+      "vhost": "test-src",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "src.queue.10",
+      "vhost": "test-src",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "dest.q",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "classic"
+      }
+    },
+    {
+      "name": "dest.q",
+      "vhost": "dest",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "holidays.ita.tuscany.q",
+      "vhost": "src",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    },
+    {
+      "name": "dst.queue.10",
+      "vhost": "test-dst",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum"
+      }
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "x-local-random.rx",
+      "vhost": "src",
+      "type": "x-local-random",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "my-fan.dlx",
+      "vhost": "src",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dlx.b",
+      "vhost": "policy",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "source_ex",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "src.dx",
+      "vhost": "src",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dest.dx",
+      "vhost": "dest",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "test.dlx",
+      "vhost": "dest",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dest.fx",
+      "vhost": "dest",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "alt-exch",
+      "vhost": "src",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "alternate-exchange": "src.dx"
+      }
+    },
+    {
+      "name": "src.fx",
+      "vhost": "src",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ae.a",
+      "vhost": "policy",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "ae.b",
+      "vhost": "policy",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dlx.a",
+      "vhost": "policy",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dest.tx",
+      "vhost": "dest",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "src.tx",
+      "vhost": "src",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "events",
+      "vhost": "policy",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "another.dx",
+      "vhost": "src",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "dest_ex",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    },
+    {
+      "name": "amq.rabbitmq.log",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {}
+    }
+  ],
+  "bindings": [
+    {
+      "source": "src.tx",
+      "vhost": "src",
+      "destination": "holidays.ita.tuscany.q",
+      "destination_type": "queue",
+      "routing_key": "holidays.ita.tuscany.*",
+      "arguments": {
+        "dsa": "das"
+      }
+    },
+    {
+      "source": "my-fan.dlx",
+      "vhost": "src",
+      "destination": "fan.q",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {
+        "asf": "2"
+      }
+    },
+    {
+      "source": "src.tx",
+      "vhost": "src",
+      "destination": "holidays.ita.sicily.q",
+      "destination_type": "queue",
+      "routing_key": "holidays.ita.sicily.#",
+      "arguments": {}
+    },
+    {
+      "source": "another.dx",
+      "vhost": "src",
+      "destination": "src.dx",
+      "destination_type": "exchange",
+      "routing_key": "#",
+      "arguments": {
+        "ds": true,
+        "dsa": [
+          "ds",
+          1,
+          false
+        ]
+      }
+    },
+    {
+      "source": "source_ex",
+      "vhost": "/",
+      "destination": "dest_ex",
+      "destination_type": "exchange",
+      "routing_key": "test.#",
+      "arguments": {}
+    }
+  ]
+}

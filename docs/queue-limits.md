@@ -174,7 +174,7 @@ from pathlib import Path
 from rabbitmq_management_sdk import ClusterAuditor, ExchangeResponse, QueueResponse
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 
-path = Path("tests/integration/queue-limits/rmq-4.3.6.json")
+path = Path("tests/integration/queue-limits/rmq-4.3.8.json")
 capture = json.loads(path.read_text(encoding="utf-8"))
 auditor = ClusterAuditor(
     ClusterDefinitionsResponse.model_validate(capture["definitions"]),
@@ -195,4 +195,4 @@ unknown
 ```
 
 The [capture README](../tests/integration/queue-limits/README.md) records
-provenance and verification on disposable 4.2.9 and 4.3.6 brokers.
+provenance and verification on disposable 4.2.9 and 4.3.8 brokers.

@@ -7,7 +7,7 @@ import pytest
 from rabbitmq_management_sdk import ClusterAuditor
 
 pytestmark = pytest.mark.integration
-_CAPTURES = Path(__file__).parent / "rmq-4.2"
+_CAPTURES = Path(__file__).parent / "topology_profiles/replay/4.2.9"
 
 
 @pytest.mark.parametrize("suffix", ["", "-no-stats"])

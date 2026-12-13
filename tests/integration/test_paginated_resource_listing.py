@@ -20,7 +20,7 @@ from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import Q
 from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 from rabbitmq_management_sdk.topology.models import EdgeKind, NodeId, NodeKind
 
-_FIXTURE_DIRECTORY = Path(__file__).parent / "rmq-4.2"
+_FIXTURE_DIRECTORY = Path(__file__).parent / "topology_profiles/replay/4.2.9"
 _SCOPED_VHOST = "team/eu"
 _LISTINGS = [
     pytest.param(QueueManager, "list_all", b"/api/queues", id="all-queues"),
@@ -36,7 +36,7 @@ def _assert_captured_full_export_audit(auditor: ClusterAuditor) -> None:
     report = auditor.audit()
     topology = auditor.topology
 
-    assert auditor.cluster_id == "rabbitmq-cluster-id-8ybq49F1lPFVBGa2QKGeCQ"
+    assert auditor.cluster_id is None
     assert auditor.cluster_name == "my-lab-rabbit"
     assert auditor.cluster_label == "my-lab-rabbit"
     assert len(auditor.definitions.exchanges) == 19
@@ -77,7 +77,10 @@ def _assert_captured_full_export_audit(auditor: ClusterAuditor) -> None:
     assert events_ae.target.name == "ae.b"
 
     assert len(report.black_hole_exchanges) == 13
-    assert [exchange.id.name for exchange in report.unreachable_internal_exchanges] == ["int-transient-auto-del"]
+    assert report.unreachable_internal_exchanges == ()
+    internal = NodeId("src", "int-transient-auto-del", NodeKind.EXCHANGE, auditor.cluster_id)
+    assert (internal, "direct", True) in topology.observed_exchange_attributes
+    assert internal not in topology.all_node_ids
     assert len(report.queues_without_declared_ingress) == 8
     assert [shovel.id.name for shovel in report.cross_vhost_shovels] == [
         "test-shovel",

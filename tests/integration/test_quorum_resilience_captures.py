@@ -1,4 +1,4 @@
-"""Replay quorum placement from RabbitMQ 4.2.8 and 4.3.6 captures."""
+"""Replay quorum placement from RabbitMQ 4.2.9 and 4.3.8 captures."""
 
 from pathlib import Path
 
@@ -14,9 +14,15 @@ _CAPTURES = Path(__file__).parent
 @pytest.mark.parametrize(
     ("directory", "queues", "exchanges", "broker", "queue_count"),
     [
-        ("rmq-4.2", "queues-get-all.json", "exchanges-get-all.json", "rabbit@rabbitmq-sa", 10),
-        ("rmq-4.2", "queues-get-all-no-stats.json", "exchanges-get-all-no-stats.json", "rabbit@rabbitmq-sa", 10),
-        ("rmq-4.3/complex-topology", "queues.json", "exchanges.json", "rabbit@sdk-topology-demo-43", 3),
+        ("topology_profiles/replay/4.2.9", "queues-get-all.json", "exchanges-get-all.json", "rabbit@rabbitmq-sa", 10),
+        (
+            "topology_profiles/replay/4.2.9",
+            "queues-get-all-no-stats.json",
+            "exchanges-get-all-no-stats.json",
+            "rabbit@rabbitmq-sa",
+            10,
+        ),
+        ("topology_profiles/replay/4.3.8", "queues.json", "exchanges.json", "rabbit@sdk-topology-demo-43", 3),
     ],
 )
 def test_quorum_placement_and_single_node_loss_from_captures(
@@ -28,6 +34,7 @@ def test_quorum_placement_and_single_node_loss_from_captures(
         queues_path=capture / queues,
         exchanges_path=capture / exchanges,
     )
+    assert auditor.definitions.rabbitmq_version == capture.name
     scenario = QuorumFailureScenario(failed_domains=("demo-zone",))
     report = auditor.audit(failure_domains={broker: "demo-zone"}, scenarios=[scenario], max_cycles=1).quorum_resilience
 

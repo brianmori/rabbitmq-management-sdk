@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk import ClusterAuditor
     from rabbitmq_management_sdk.topology import Cycle, NodeId
 
-CAPTURE = Path(__file__).parents[1] / "integration" / "rmq-4.3" / "complex-topology"
+CAPTURE = Path(__file__).parents[1] / "integration" / "topology_profiles" / "replay" / "4.3.8"
 DEMO_PREFIX = "topology-demo"
 ROLES = (
     "routing",

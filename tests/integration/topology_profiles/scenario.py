@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 ROOT = Path(__file__).resolve().parent
-SEED = ROOT.parent / "rmq-4.3" / "complex-topology" / "full-export-definitions.json"
+SEED = ROOT / "replay" / "4.3.8" / "full-export-definitions.json"
 DATA = ROOT / "captures"
 VERSIONS = ("4.2.9", "4.3.8")
 SIZES = {"complex-topology": 1_000, "extreme-topology": 5_000}

@@ -1,7 +1,12 @@
 # RabbitMQ topology profiles
 
+Use [captures/](captures) for the cross-version demos, benchmarks, and quorum
+failover runs. [replay/](replay) holds fixed Management API fixtures for focused
+regressions, including [4.2.9 listing variants](replay/4.2.9/README.md) and the
+[4.3.8 demo](replay/4.3.8/README.md) that seeds the generated profiles.
+
 Each profile comes from a fresh RabbitMQ 4.2.9 or 4.3.8 Management API broker.
-Both versions run the same named routing cases. The four single-node bundles
+Both versions run the same named routing cases. The four single-node profiles
 have identical node identities and directed routes for each profile, with
 version-specific queue declarations and observations.
 
@@ -11,7 +16,7 @@ version-specific queue declarations and observations.
 | `extreme-topology` | 5,000 | 4,065 | 14 | 9 |
 
 Queues, exchanges, and shovels count as graph nodes. The complex profile
-extends the [historical demo](../rmq-4.3/complex-topology/README.md) with
+extends the [historical demo](replay/4.3.8/README.md) with
 order processing, notifications, and event-stream workloads. The extreme
 profile also has a 768-hop exchange route, 96-target fanout, a dense group of
 eight exchanges, and a 128-hop dead-letter ring. It has 16,077 elementary
@@ -83,27 +88,56 @@ threshold.
 The Docker images `rabbitmq:4.2.9-management` and `rabbitmq:4.3.8-management`
 must be available locally. The generators start disposable containers with
 dynamically assigned loopback-only Management API ports and remove them on
-exit. Use a fresh `--output` directory. The scripts refuse to overwrite an
-existing bundle.
+exit. Use a fresh `--output` directory. The scripts preserve existing captures.
 
 ```sh
 UV_PYTHON=3.12 uv run python -m tests.integration.topology_profiles.capture --output /tmp/rmq-profiles-new
 UV_PYTHON=3.12 uv run python -m tests.integration.topology_profiles.quorum_failover --output /tmp/rmq-profiles-new
 ```
 
-Each `audit-capture.json` records cluster-wide definitions and complete
-paginated queue and exchange observations from one quiescent window. The SDK
-sanitizes user password hashes and URIs. Each `provenance.json` records the
-image ID, enabled plugins, native probe results, and content hashes. Review
-sanitization and replay before promoting a new bundle. The earlier 4.2 and
-4.3 fixtures remain separate historical evidence.
+## Analyze a saved profile
+
+For a UI or tool that takes three files, open the profile folder and load
+`full-export-definitions.json`, `queues.json`, and `exchanges.json` from that
+same folder. All three files are ready to use from the repository checkout.
+
+| RabbitMQ | 1,000-node profile | 5,000-node profile |
+| --- | --- | --- |
+| 4.2.9 | [complex-topology](captures/4.2.9/complex-topology) | [extreme-topology](captures/4.2.9/extreme-topology) |
+| 4.3.8 | [complex-topology](captures/4.3.8/complex-topology) | [extreme-topology](captures/4.3.8/extreme-topology) |
+
+Use the same three files for the [file-based SDK audit](../../../docs/topology-auditing.md#audit-from-files).
+
+```python
+from pathlib import Path
+
+from rabbitmq_management_sdk import ClusterAuditor
+
+profile = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
+auditor = ClusterAuditor.from_files(
+    profile / "full-export-definitions.json",
+    queues_path=profile / "queues.json",
+    exchanges_path=profile / "exchanges.json",
+)
+report = auditor.audit(max_cycles=256)
+```
+
+Each profile stores the three response files once. `manifest.json` retains the
+pagination, capture window, and version evidence. The tests and benchmark
+reconstruct the saved-bundle JSON temporarily, verify its SHA-256 against
+`provenance.json`, and load it through `AuditCapture`. The recapture tool
+writes the standalone files, manifest, and provenance together.
+
+The SDK sanitizes user password hashes and URIs. Each `provenance.json`
+records the image ID, enabled plugins, native probe results, and the capture
+hash. Review sanitization and replay before promoting a new profile.
 
 The generators write compact capture JSON. To inspect one exchange locally,
 filter the saved capture with `jq`.
 
 ```sh
-jq '.definitions.exchanges[] | select(.name == "profile.fanout")' \
-  tests/integration/topology_profiles/captures/4.3.8/complex-topology/audit-capture.json
+jq '.[] | select(.name == "profile.fanout")' \
+  tests/integration/topology_profiles/captures/4.3.8/complex-topology/exchanges.json
 ```
 
 The separate `quorum-failover` bundle uses three peers. Its live probe stops

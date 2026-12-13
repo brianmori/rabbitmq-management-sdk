@@ -25,12 +25,12 @@ from rabbitmq_management_sdk.topology import (
 )
 
 pytestmark = pytest.mark.integration
-_CAPTURE = Path(__file__).parent / "rmq-4.3" / "quorum-configuration" / "configuration.json"
+_CAPTURE = Path(__file__).parent / "quorum-configuration" / "4.3.8" / "configuration.json"
 
 
 def test_quorum_configuration_capture_through_queue_policy_and_definitions_managers() -> None:
     capture = json.loads(_CAPTURE.read_text(encoding="utf-8"))
-    assert capture["broker_version"] == "4.3.6"
+    assert capture["broker_version"] == "4.3.8"
     calls: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -117,7 +117,7 @@ def test_captured_policy_observations_resolve_quorum_delivery_audit(tmp_path: Pa
     )
     results = {item.queue.name: item.configuration for item in auditor.quorum_delivery_configuration()}
     configured = results["configured"]
-    assert configured.broker_version == "4.3.6"
+    assert configured.broker_version == "4.3.8"
     assert configured.consumer_timeout.value == 120_000
     assert configured.delayed_retry_min.value == 1000
     assert configured.delayed_retry_type.value == ("returned" if filename.startswith("operator") else "all")
@@ -171,7 +171,7 @@ def test_quorum_audit_uses_captured_observations_after_argument_projection(tmp_p
 
 
 def test_rabbitmq_42_operator_parameters_are_inventory_declarations(tmp_path: Path) -> None:
-    original = _CAPTURE.parents[2] / "rmq-4.2" / "full-export-definitions.json"
+    original = Path(__file__).parent / "topology_profiles" / "replay" / "4.2.9" / "full-export-definitions.json"
     capture = json.loads(original.read_text(encoding="utf-8"))
     path = tmp_path / "declarations.json"
     parameters = [

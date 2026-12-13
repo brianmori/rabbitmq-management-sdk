@@ -201,7 +201,7 @@ indeterminate. [Offline example with synthetic grants](capture-comparison.md#com
 
 ## Summarize captured permission exposure
 
-The saved RabbitMQ 4.2.8 definitions contain an ordinary grant for `observer`
+The saved RabbitMQ 4.2.9 definitions contain an ordinary grant for `observer`
 in `/topic` and a topic grant for the empty exchange name in that vhost. Five
 fields contain the literal pattern `.*`. Run this example from the repository
 root with the SDK installed. It reads the saved definitions without a broker.
@@ -211,7 +211,7 @@ from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-path = Path("tests/integration/vhost-permissions/rmq-4.2.8.json")
+path = Path("tests/integration/vhost-permissions/rmq-4.2.9.json")
 auditor = ClusterAuditor.from_files(path)
 report = auditor.permission_exposure()
 observer = report.by_principal["observer"]
