@@ -140,6 +140,14 @@ The [sanitized 4.3.8](../tests/integration/quorum-configuration/4.3.8/README.md)
 and [4.4.2 captures](../tests/integration/quorum-configuration/4.4.2/README.md)
 contain selected and effective policy observations and argument/operator conflicts.
 `tests/integration/test_quorum_configuration_captures.py` replays both bundles.
-`tests/live/test_quorum_audit.py` checks the delivery count on all three live pins.
+
+The live quorum audit tests check the delivery count on 4.2.9, 4.3.9, and
+4.4.2. For an existing queue, they compare captured settings after policy
+changes with observed failed returns and terminal dead lettering. The message
+probe measures what the running queue enforces in the default, finite,
+unlimited, and conflicting-argument cases.
+[Live tests](../tests/live/test_quorum_audit.py)
+· [Policy change results](quorum-queue-configuration.md#change-the-delivery-limit-on-a-running-queue)
+
 `tests/live/test_quorum_configuration.py` verifies retry and timeout settings
 on 4.3.9 and 4.4.2.
