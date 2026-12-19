@@ -38,7 +38,7 @@ on a running stream, see the [management HTTP lifecycle example](stream-lifecycl
 ## Broker version checks on writes
 
 `RabbitMQClient` selects managers by API major version. The tested v4 brokers
-are RabbitMQ 4.2.9 and 4.3.8. Managers obtained from the client use its detected
+are RabbitMQ 4.2.9 and 4.3.9. Managers obtained from the client use its detected
 broker version or configured `version_override` for write checks. Queue,
 regular policy, and operator-policy writes check delayed retry and
 disconnected-consumer timeout settings. Shovel writes check

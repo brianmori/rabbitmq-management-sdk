@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Run the 4.3 live suite on RabbitMQ 4.3.9 and include that patch release in
+  the verified range for concrete permission checks.
+
 ## [0.9.0] - 2026-12-13
 
 ### Added

@@ -7,7 +7,7 @@ UV_PYTHON=3.12 just check
 UV_PYTHON=3.12 just test
 ```
 
-Run the complete live suite on disposable RabbitMQ 4.2.9 and 4.3.8 brokers:
+Run the complete live suite on disposable RabbitMQ 4.2.9 and 4.3.9 brokers:
 
 ```bash
 UV_PYTHON=3.12 just test-live

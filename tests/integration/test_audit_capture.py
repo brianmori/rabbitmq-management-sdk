@@ -1421,10 +1421,11 @@ def test_legacy_branded_bundle_still_rejects_inconsistent_version_claims(
             "definitions",
             None,
         ),
+        ({"product_name": "RabbitMQ", "product_version": "4.3.9"}, None, "4.3.9", "definitions", None),
         (
-            {"product_name": "RabbitMQ", "product_version": "4.3.9"},
+            {"product_name": "RabbitMQ", "product_version": "4.3.10"},
             None,
-            "4.3.9",
+            "4.3.10",
             "definitions",
             PermissionOperationGap.UNSUPPORTED_BROKER_VERSION,
         ),

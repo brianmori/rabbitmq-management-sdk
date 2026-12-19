@@ -371,7 +371,7 @@ and delivery require separate evidence.
 | `queue.bind` | Write on the destination queue and read on the source exchange. | Read on the binding key when the source exchange is a topic exchange. |
 
 The supported captured versions are **RabbitMQ 4.2.0 through 4.2.9** and
-**4.3.0 through 4.3.8**, inclusive. Use the plain `major.minor.patch`
+**4.3.0 through 4.3.9**, inclusive. Use the plain `major.minor.patch`
 release version. Later patches, other release series, and versions with
 prerelease or build suffixes leave the result `undetermined` with
 `unsupported_broker_version`.
@@ -442,13 +442,16 @@ under those modeled checks.
 ### Broker source references
 
 The permission checks were reviewed across all patch tags in both ranges.
-The native AMQP tests cover the first and last release in each range.
+The live suite runs native AMQP checks on RabbitMQ 4.2.9 and 4.3.9.
+RabbitMQ 4.3.9 adds validation for substituted values during topic binding
+checks. Patterns using variable substitution are outside the evaluated subset.
+[4.3.9 internal backend](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbit/src/rabbit_auth_backend_internal.erl#L165-L237).
 
 | Evidence at the start of each range | RabbitMQ 4.2.0 | RabbitMQ 4.3.0 |
 | --- | --- | --- |
 | Internal backend and authorization dispatch | [Internal backend](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.0/deps/rabbit/src/rabbit_auth_backend_internal.erl#L140-L195), [access control](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.0/deps/rabbit/src/rabbit_access_control.erl#L329-L357) | [Internal backend](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.0/deps/rabbit/src/rabbit_auth_backend_internal.erl#L140-L210), [access control](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.0/deps/rabbit/src/rabbit_access_control.erl#L331-L359) |
 | AMQP permission checks | [Publish](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.0/deps/rabbit/src/rabbit_channel.erl#L1171-L1220), [consume](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.0/deps/rabbit/src/rabbit_channel.erl#L1372-L1402), [bind](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.0/deps/rabbit/src/rabbit_channel.erl#L1787-L1813) | [Publish](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.0/deps/rabbit/src/rabbit_channel.erl#L1132-L1181), [consume](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.0/deps/rabbit/src/rabbit_channel.erl#L1341-L1371), [bind](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.0/deps/rabbit/src/rabbit_channel.erl#L1790-L1817) |
-| Patch history | [4.2.0 through 4.2.9](https://github.com/rabbitmq/rabbitmq-server/compare/v4.2.0...v4.2.9) | [4.3.0 through 4.3.8](https://github.com/rabbitmq/rabbitmq-server/compare/v4.3.0...v4.3.8) |
+| Patch history | [4.2.0 through 4.2.9](https://github.com/rabbitmq/rabbitmq-server/compare/v4.2.0...v4.2.9) | [4.3.0 through 4.3.9](https://github.com/rabbitmq/rabbitmq-server/compare/v4.3.0...v4.3.9) |
 
 | Evidence | RabbitMQ 4.2.9 | RabbitMQ 4.3.8 |
 | --- | --- | --- |

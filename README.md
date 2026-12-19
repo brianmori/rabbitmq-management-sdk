@@ -73,7 +73,7 @@ See the [SDK guides](docs/README.md) for offline examples and reference material
 - **Python 3.12+**
 - **RabbitMQ 4.2 or 4.3** with the management plugin enabled
   (`rabbitmq-plugins enable rabbitmq_management`). The live test matrix uses
-  4.2.9 and 4.3.8.
+  4.2.9 and 4.3.9.
 
 ## Installation
 
@@ -604,9 +604,9 @@ automatically:
 
 ```bash
 just test                # runs unit and integration tests without a broker
-just test-live           # runs live tests against RabbitMQ 4.2.9 and 4.3.8
+just test-live           # runs live tests against RabbitMQ 4.2.9 and 4.3.9
 just test-live-rmq42     # spins up RabbitMQ 4.2.9 via Docker, runs live tests, tears down
-just test-live-rmq43     # same, for RabbitMQ 4.3.8
+just test-live-rmq43     # same, for RabbitMQ 4.3.9
 ```
 
 To run the live tests directly against an existing broker, copy
