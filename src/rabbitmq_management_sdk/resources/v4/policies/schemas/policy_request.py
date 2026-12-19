@@ -46,6 +46,7 @@ class PolicyDefinition(RabbitMQRequest):
     max_in_memory_length: int | None = Field(None, alias="max-in-memory-length")
     max_in_memory_bytes: int | None = Field(None, alias="max-in-memory-bytes")
     target_group_size: int | None = Field(None, alias="target-group-size")
+    member_placement_tag: str | None = Field(None, alias="member-placement-tag", min_length=1, strict=True)
     alternate_exchange: str | None = Field(None, alias="alternate-exchange")
 
     @model_validator(mode="after")

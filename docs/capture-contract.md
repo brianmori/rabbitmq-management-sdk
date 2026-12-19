@@ -166,6 +166,15 @@ bundle. Definitions retain literal custom argument keys and the original
 offset declarations, `compare_captures()` reports `arguments` as a changed
 queue attribute. [Capture comparison](capture-comparison.md)
 
+For RabbitMQ 4.4 quorum member placement, retain `x-member-placement-tag` in
+queue arguments and `member-placement-tag` in regular and operator policy
+definitions. Queue observations can supply the selected policy names and
+`effective_policy_definition`. The default paginated queue endpoint can omit
+these policy fields. The focused 4.4.2 replay also takes policy fields from
+the vhost queue listing with `disable_stats=true` during the same test window.
+A captured argument alone cannot establish support, since older brokers can
+echo unfamiliar queue arguments. [4.4.2 replay provenance](../tests/integration/quorum-configuration/4.4.2/README.md#member-placement-tag-replay)
+
 Treat the sanitized bundle as internal evidence. Deployment names, grants,
 patterns, and custom payloads can be sensitive, and application-specific
 secrets can be stored under arbitrary names. Review any bundle before sharing

@@ -90,6 +90,46 @@ find the queue by vhost and name. Its `arguments` retain the three wire keys.
 Use the queue limits audit to resolve the effective settings when policies
 also apply. [Queue limits audit](queue-limits.md)
 
+## Choose a member placement tag key
+
+RabbitMQ 4.4 can use a node tag key such as `az` when selecting quorum queue
+members. Each broker supplies its value for that key, for example
+`us-east-1a`. Queue declarations use `x-member-placement-tag` and regular or
+operator policy definitions use `member-placement-tag`. All three accept a
+nonempty string and preserve its spelling.
+[RabbitMQ 4.4.2 queue argument validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_amqqueue.erl#L1232-L1241),
+[policy validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_quorum_queue.erl#L259-L263),
+[node tag lookup](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_member_placement_az.erl#L205-L214)
+
+With the SDK installed, build a queue declaration or a policy definition to
+pass to a manager connected to RabbitMQ 4.4 or later.
+
+```python
+from rabbitmq_management_sdk import PolicyDefinition, QueueRequest, QuorumQueueRequest
+
+declaration = QueueRequest(arguments=QuorumQueueRequest(member_placement_tag="az"))
+definition = PolicyDefinition(member_placement_tag="region")
+
+assert declaration.model_dump(by_alias=True, exclude_none=True)["arguments"]["x-member-placement-tag"] == "az"
+assert definition.model_dump(by_alias=True, exclude_none=True) == {"member-placement-tag": "region"}
+```
+
+Use `quorum_queues` to target quorum queues specifically. The broker also
+accepts broader scopes, including a regular `all` policy and an operator
+`queues` policy. When both selected policies define the key, the operator
+value wins in the effective policy. The broker uses that policy value ahead
+of the queue argument, then falls back to the broker's configured key when
+neither supplies one.
+[RabbitMQ 4.4.2 accepted scopes](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_policy.erl#L632-L650),
+[operator policy merge](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_quorum_queue.erl#L281-L284),
+[placement key resolution](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_queue_location.erl#L315-L324)
+
+The [4.4.2 replay](../tests/integration/quorum-configuration/4.4.2/README.md#member-placement-tag-replay)
+records `az` from the declaration, `region` from the selected regular policy,
+and `rack` from the selected operator and effective policies. It documents
+configuration on a single node. Verifying replica distribution requires
+node-tag values and observations from a multi-node cluster.
+
 ## Declare a queue
 
 This complete example requires a reachable RabbitMQ 4.3 or 4.4 Management API, a `/`

@@ -1,0 +1,144 @@
+{
+  "definitions": {
+    "bindings": [],
+    "exchanges": [],
+    "parameters": [
+      {
+        "component": "operator_policy",
+        "name": "placement-operator",
+        "value": {
+          "apply-to": "queues",
+          "definition": {
+            "member-placement-tag": "rack"
+          },
+          "pattern": "^configured$",
+          "priority": 10
+        },
+        "vhost": "captured"
+      }
+    ],
+    "policies": [
+      {
+        "apply-to": "all",
+        "definition": {
+          "member-placement-tag": "region"
+        },
+        "name": "placement-regular",
+        "pattern": "^configured$",
+        "priority": 10,
+        "vhost": "captured"
+      }
+    ],
+    "queues": [
+      {
+        "arguments": {
+          "x-member-placement-tag": "az",
+          "x-queue-type": "quorum"
+        },
+        "auto_delete": false,
+        "durable": true,
+        "name": "configured",
+        "vhost": "captured"
+      }
+    ],
+    "rabbitmq_version": "4.4.2",
+    "vhosts": [
+      {
+        "name": "captured"
+      }
+    ]
+  },
+  "exchanges": [
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "",
+      "type": "direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "amq.direct",
+      "type": "direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "amq.fanout",
+      "type": "fanout",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "amq.headers",
+      "type": "headers",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "amq.match",
+      "type": "headers",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": true,
+      "name": "amq.rabbitmq.trace",
+      "type": "topic",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "internal": false,
+      "name": "amq.topic",
+      "type": "topic",
+      "vhost": "captured"
+    }
+  ],
+  "queues": [
+    {
+      "arguments": {
+        "x-member-placement-tag": "az",
+        "x-queue-type": "quorum"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "effective_policy_definition": {
+        "member-placement-tag": "rack"
+      },
+      "exclusive": false,
+      "leader": "rabbit@captured-node",
+      "members": [
+        "rabbit@captured-node"
+      ],
+      "name": "configured",
+      "node": "rabbit@captured-node",
+      "online": [
+        "rabbit@captured-node"
+      ],
+      "operator_policy": "placement-operator",
+      "policy": "placement-regular",
+      "state": "running",
+      "type": "quorum",
+      "vhost": "captured"
+    }
+  ]
+}

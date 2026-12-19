@@ -73,6 +73,7 @@ class QuorumQueueRequest(RabbitMQRequest):
         message_ttl: Message expiration in milliseconds.
         expires: Expiry in milliseconds for the unused queue.
         initial_cluster_size: Number of nodes the queue should be hosted on.
+        member_placement_tag: Node tag key used for quorum member placement (4.4+).
         delayed_retry_type: RabbitMQ 4.3 retry selector; omitted by default.
         delayed_retry_min: Positive retry delay in milliseconds (4.3+).
         delayed_retry_max: Positive retry delay cap in milliseconds (4.3+).
@@ -93,6 +94,7 @@ class QuorumQueueRequest(RabbitMQRequest):
     message_ttl: int | None = Field(None, alias="x-message-ttl", ge=0, le=_MAX_QUEUE_EXPIRY_MS, strict=True)
     expires: int | None = Field(None, alias="x-expires", gt=0, le=_MAX_QUEUE_EXPIRY_MS, strict=True)
     initial_cluster_size: int | None = Field(None, alias="x-quorum-initial-group-size")
+    member_placement_tag: str | None = Field(None, alias="x-member-placement-tag", min_length=1, strict=True)
     delayed_retry_type: DelayedRetryType | None = Field(None, alias="x-delayed-retry-type")
     delayed_retry_min: int | None = Field(None, alias="x-delayed-retry-min", gt=0, strict=True)
     delayed_retry_max: int | None = Field(None, alias="x-delayed-retry-max", gt=0, strict=True)

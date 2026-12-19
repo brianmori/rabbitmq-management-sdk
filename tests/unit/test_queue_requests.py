@@ -194,3 +194,26 @@ def test_queue_arguments_do_not_enforce_policy_cross_field_constraints() -> None
     assert QuorumQueueRequest(consumer_disconnected_timeout=0).consumer_disconnected_timeout == 0
     with pytest.raises(ValidationError):
         QuorumQueueRequest.model_validate({"x-delayed-retry-type": "exponential"})
+
+
+@pytest.mark.unit
+def test_quorum_member_placement_tag_preserves_exact_spelling() -> None:
+    tag = " AZ-é "
+    arguments = QuorumQueueRequest(member_placement_tag=tag)
+    wire = {"x-queue-type": "quorum", "x-member-placement-tag": tag}
+    assert QueueRequest.model_validate({"arguments": wire}).arguments == arguments
+    assert arguments.member_placement_tag == tag
+    assert arguments.model_dump(by_alias=True, exclude_none=True)["x-member-placement-tag"] == tag
+    for model in (ClassicQueueRequest, StreamQueueRequest):
+        assert "member_placement_tag" not in model.model_fields
+        assert "x-member-placement-tag" not in model.model_validate(
+            wire | {"x-queue-type": model().queue_type}
+        ).model_dump(by_alias=True, exclude_none=True)
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["member_placement_tag", "x-member-placement-tag"])
+@pytest.mark.parametrize("value", ["", 0, False, 1.5, b"az", {"key": "az"}])
+def test_quorum_member_placement_tag_requires_nonempty_string(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        QuorumQueueRequest.model_validate({field: value})
