@@ -39,6 +39,19 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(
+    params=[
+        ("4.3.9", None),
+        ("4.4.2", None),
+        ("4.4.2", RabbitMQVersion.parse("4.4.2")),
+    ],
+    ids=["4.3.9-discovered", "4.4.2-discovered", "4.4.2-override"],
+)
+def supported_broker(request: pytest.FixtureRequest) -> tuple[str, RabbitMQVersion | None]:
+    version, override = request.param
+    return version, override
+
+
 @contextmanager
 def _client(
     version: str, strict: bool, *, version_override: RabbitMQVersion | None = None
@@ -83,30 +96,50 @@ def _assert_blocked(error: UnsupportedBrokerFeatureError, feature: str) -> None:
         ("x-delayed-retry-min", 1_000),
         ("x-delayed-retry-max", 30_000),
         ("x-consumer-disconnected-timeout", 0),
+        ("x-consumer-timeout", 120_000),
     ],
 )
-def test_queue_manager_rejects_43_arguments_on_42(strict: bool, feature: str, value: str | int) -> None:
+def test_versioned_quorum_arguments(
+    strict: bool, feature: str, value: str | int, supported_broker: tuple[str, RabbitMQVersion | None]
+) -> None:
     request = QueueRequest(arguments=QuorumQueueRequest.model_validate({feature: value}))
 
+    version, override = supported_broker
+    with _client(version, strict, version_override=override) as (client, calls):
+        assert str(client.version) == version
+        client.queues.create("versioned", request)
+        assert [call.method for call in calls] == (["GET", "PUT"] if override is None else ["PUT"])
+        assert calls[-1].url.raw_path == b"/api/queues/%2F/versioned"
+        arguments = {"x-queue-type": "quorum", feature: value}
+        if strict:
+            arguments.update({"x-delivery-limit": 20, "x-overflow": "drop-head"})
+        assert json.loads(calls[-1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize(
+    ("feature", "value"),
+    [
+        ("x-delayed-retry-type", "disabled"),
+        ("x-delayed-retry-min", 1_000),
+        ("x-delayed-retry-max", 30_000),
+        ("x-consumer-disconnected-timeout", 0),
+    ],
+)
+def test_queue_manager_rejects_new_quorum_arguments_on_42(strict: bool, feature: str, value: str | int) -> None:
+    request = QueueRequest(arguments=QuorumQueueRequest.model_validate({feature: value}))
     with _client("4.2.9", strict) as (client, calls):
         with pytest.raises(UnsupportedBrokerFeatureError) as raised:
             client.queues.create("versioned", request)
         _assert_blocked(raised.value, feature)
-        assert [call.method for call in calls] == ["GET"]
-
-    with _client("4.3.8", strict) as (client, calls):
-        client.queues.create("versioned", request)
-        assert [call.method for call in calls] == ["GET", "PUT"]
-        assert calls[1].url.raw_path == b"/api/queues/%2F/versioned"
-        arguments = {"x-queue-type": "quorum", feature: value}
-        if strict:
-            arguments.update({"x-delivery-limit": 20, "x-overflow": "drop-head"})
-        assert json.loads(calls[1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
+        assert [(call.method, call.url.path) for call in calls] == [("GET", "/api/overview")]
 
 
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
 @pytest.mark.parametrize("kind", ["classic", "stream"])
-def test_legacy_queue_timeout_writes_on_42_and_is_rejected_on_43(strict: bool, kind: str) -> None:
+def test_legacy_queue_timeout_is_rejected_on_newer_brokers(
+    strict: bool, kind: str, supported_broker: tuple[str, RabbitMQVersion | None]
+) -> None:
     wire = {"x-queue-type": kind, "x-consumer-timeout": 120_000}
     request = QueueRequest.model_validate({"arguments": wire})
     with _client("4.2.9", strict) as (client, calls):
@@ -117,11 +150,13 @@ def test_legacy_queue_timeout_writes_on_42_and_is_rejected_on_43(strict: bool, k
     assert [call.method for call in calls] == ["GET", "PUT"]
     assert json.loads(calls[1].content) == {"durable": True, "auto_delete": False, "arguments": wire}
 
-    with _client("4.3.8", strict) as (client, calls):
+    version, override = supported_broker
+    with _client(version, strict, version_override=override) as (client, calls):
         with pytest.raises(UnsupportedBrokerFeatureError, match=rf"x-consumer-timeout.*{kind}") as raised:
             client.queues.create("timed", request)
+        assert raised.value.broker_version == version
         assert raised.value.removed_in == "4.3.0"
-    assert [call.url.path for call in calls] == ["/api/overview"]
+    assert [(call.method, call.url.path) for call in calls] == ([("GET", "/api/overview")] if override is None else [])
 
 
 def test_listing_queues_by_user_is_rejected_before_get_on_42() -> None:
@@ -133,7 +168,7 @@ def test_listing_queues_by_user_is_rejected_before_get_on_42() -> None:
     assert [call.url.path for call in calls] == ["/api/overview"]
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.9", "4.4.2"])
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
 @pytest.mark.parametrize(
     "limits",
@@ -156,7 +191,7 @@ def test_supported_brokers_receive_quorum_limits_in_exact_put_json(
     arguments["x-queue-type"] = "quorum"
     if strict:
         arguments.update({"x-delivery-limit": 20, "x-overflow": "drop-head"})
-    assert json.loads(calls[1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
+    assert json.loads(calls[-1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
 
 
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
@@ -206,25 +241,28 @@ def _write_policy(client: RabbitMQClient, definition: PolicyDefinition, *, opera
         ("delayed-retry-min", 1_000),
         ("delayed-retry-max", 30_000),
         ("consumer-disconnected-timeout", 0),
+        ("consumer-timeout", 120_000),
     ],
 )
-def test_policy_managers_reject_43_definitions_on_42(
-    strict: bool, operator: bool, feature: str, value: str | int
+def test_versioned_policy_definitions(
+    strict: bool, operator: bool, feature: str, value: str | int, supported_broker: tuple[str, RabbitMQVersion | None]
 ) -> None:
     definition = PolicyDefinition.model_validate({feature: value})
 
-    with _client("4.2.9", strict) as (client, calls):
-        with pytest.raises(UnsupportedBrokerFeatureError) as raised:
-            _write_policy(client, definition, operator=operator)
-        _assert_blocked(raised.value, feature)
-        assert [call.method for call in calls] == ["GET"]
+    if feature != "consumer-timeout":
+        with _client("4.2.9", strict) as (client, calls):
+            with pytest.raises(UnsupportedBrokerFeatureError) as raised:
+                _write_policy(client, definition, operator=operator)
+            _assert_blocked(raised.value, feature)
+            assert [call.method for call in calls] == ["GET"]
 
-    with _client("4.3.8", strict) as (client, calls):
+    version, override = supported_broker
+    with _client(version, strict, version_override=override) as (client, calls):
         _write_policy(client, definition, operator=operator)
-        assert [call.method for call in calls] == ["GET", "PUT"]
+        assert [call.method for call in calls] == (["GET", "PUT"] if override is None else ["PUT"])
         endpoint = "operator-policies" if operator else "policies"
-        assert calls[1].url.raw_path == f"/api/{endpoint}/%2F/versioned".encode()
-        assert json.loads(calls[1].content) == {
+        assert calls[-1].url.raw_path == f"/api/{endpoint}/%2F/versioned".encode()
+        assert json.loads(calls[-1].content) == {
             "pattern": "^work$",
             "definition": {feature: value},
             "priority": 1,
@@ -234,16 +272,28 @@ def test_policy_managers_reject_43_definitions_on_42(
 
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
 @pytest.mark.parametrize(
-    "source",
+    ("source", "expected_endpoint"),
     [
-        Amqp091ShovelSource(src_queue="source", src_consumer_name="archive-reader"),
-        Amqp10ShovelSource(src_address="/queues/source", src_consumer_name="archive-reader"),
-        LocalShovelSource(src_queue="source", src_consumer_name="archive-reader"),
+        (
+            Amqp091ShovelSource(src_queue="source", src_consumer_name="archive-reader"),
+            {"src-protocol": "amqp091", "src-queue": "source", "src-predeclared": False},
+        ),
+        (
+            Amqp10ShovelSource(src_address="/queues/source", src_consumer_name="archive-reader"),
+            {"src-protocol": "amqp10", "src-address": "/queues/source"},
+        ),
+        (
+            LocalShovelSource(src_queue="source", src_consumer_name="archive-reader"),
+            {"src-protocol": "local", "src-queue": "source", "src-predeclared": False},
+        ),
     ],
     ids=["amqp091", "amqp10", "local"],
 )
-def test_shovel_manager_rejects_named_consumers_on_42(
-    strict: bool, source: Amqp091ShovelSource | Amqp10ShovelSource | LocalShovelSource
+def test_versioned_shovel_consumer_name(
+    strict: bool,
+    source: Amqp091ShovelSource | Amqp10ShovelSource | LocalShovelSource,
+    expected_endpoint: dict[str, object],
+    supported_broker: tuple[str, RabbitMQVersion | None],
 ) -> None:
     request = ShovelRequest(
         src_uri="amqp://source",
@@ -258,11 +308,28 @@ def test_shovel_manager_rejects_named_consumers_on_42(
         _assert_blocked(raised.value, "src-consumer-name")
         assert [call.method for call in calls] == ["GET"]
 
-    with _client("4.3.8", strict) as (client, calls):
+    version, override = supported_broker
+    with _client(version, strict, version_override=override) as (client, calls):
         client.shovels.create("versioned", request)
-        assert [call.method for call in calls] == ["GET", "PUT"]
-        assert calls[1].url.raw_path == b"/api/parameters/shovel/%2F/versioned"
-        assert json.loads(calls[1].content) == {"value": request.to_api_value()}
+        assert [call.method for call in calls] == (["GET", "PUT"] if override is None else ["PUT"])
+        assert calls[-1].url.raw_path == b"/api/parameters/shovel/%2F/versioned"
+        assert json.loads(calls[-1].content) == {
+            "value": {
+                "src-uri": "amqp://source",
+                "dest-uri": "amqp://destination",
+                "ack-mode": "on-confirm",
+                "src-delete-after": "never",
+                "reconnect-delay": 1,
+                "src-prefetch-count": 1000,
+                "src-consumer-name": "archive-reader",
+                "dest-protocol": "amqp091",
+                "dest-queue": "archive",
+                "dest-predeclared": False,
+                "dest-add-forward-headers": False,
+                "dest-add-timestamp-header": False,
+                **expected_endpoint,
+            }
+        }
 
 
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])

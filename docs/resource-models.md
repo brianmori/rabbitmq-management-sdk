@@ -38,7 +38,7 @@ on a running stream, see the [management HTTP lifecycle example](stream-lifecycl
 ## Broker version checks on writes
 
 `RabbitMQClient` selects managers by API major version. The tested v4 brokers
-are RabbitMQ 4.2.9 and 4.3.9. Managers obtained from the client use its detected
+are RabbitMQ 4.2.9, 4.3.9, and 4.4.2. Managers obtained from the client use its detected
 broker version or configured `version_override` for write checks. Queue,
 regular policy, and operator-policy writes check delayed retry and
 disconnected-consumer timeout settings. Shovel writes check
@@ -54,7 +54,7 @@ Request dictionaries now send these previously ignored values on 4.2. For
 those two queue types, the SDK raises `UnsupportedBrokerFeatureError` before
 the PUT when this argument targets a known 4.3 or newer broker.
 The error exposes the first version without that behavior as `removed_in`.
-Quorum declarations accept the key on both versions. [4.2 timeout handling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_channel.erl#L2679-L2692) · [4.3 timeout changes](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.0#consumer-timeouts-are-no-longer-evaluated-for-classic-queues-and-streams)
+Quorum declarations accept the key on all three tested versions. [4.2 timeout handling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_channel.erl#L2679-L2692) · [4.3 timeout changes](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.0#consumer-timeouts-are-no-longer-evaluated-for-classic-queues-and-streams)
 
 Directly constructed queue, policy, operator-policy, and shovel managers can
 receive a `RabbitMQVersion` through `broker_version`. Without a version, those
@@ -143,7 +143,7 @@ queue expiry. Both fields accept integer durations or explicit nulls and
 reject booleans. A wire dump with `by_alias=True` and `exclude_unset=True`
 preserves explicit nulls and omits absent keys.
 
-`QueueResponse` exposes RabbitMQ 4.3 quorum runtime statistics when captured.
+`QueueResponse` exposes quorum runtime statistics introduced in RabbitMQ 4.3 when captured.
 `messages_by_priority` maps integer priorities to ready-message counts.
 `messages_active_priorities` counts occupied priority levels, and
 `messages_delayed` counts messages awaiting delayed retry. The optional
@@ -177,7 +177,7 @@ so they cannot prove an atomic snapshot.
 
 ## List queues by declaring user
 
-On RabbitMQ 4.3, call `client.queues.list_by_user("orders-service")` with the
+On RabbitMQ 4.3 or later, call `client.queues.list_by_user("orders-service")` with the
 raw username. The method fetches every matching page across virtual hosts and
 supports the same `name`, `use_regex`, `page_size`, and `disable_stats` options
 as `list_all()`. RabbitMQ filters by the user who originally declared each

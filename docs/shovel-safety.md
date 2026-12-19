@@ -19,7 +19,7 @@ rows in canonical identity order. The same evidence is available through
 | `unknown` | The available evidence does not establish a mode. |
 
 A recognized captured `ack-mode` has source `explicit`. When the key is
-absent, RabbitMQ 4.2 and 4.3 default to `on-confirm` for the built-in dynamic
+absent, RabbitMQ 4.2, 4.3, and 4.4 default to `on-confirm` for the built-in dynamic
 shovel protocols `amqp091`, `amqp10`, and `local`. The audit labels that
 inference `broker_default` when the capture supplies a supported version
 and both protocols are recognized. An omitted protocol uses `amqp091`.
@@ -27,7 +27,7 @@ An explicit null or invalid value yields mode `unknown` and source
 `invalid_value`. Missing version or protocol support leaves an omitted
 setting at `unknown`. [Dynamic acknowledgement settings](https://www.rabbitmq.com/docs/4.2/shovel-dynamic)
 and the pinned [4.2.9 parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbitmq_shovel/src/rabbit_shovel_parameters.erl#L174-L183)
-and [4.3.6 parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbitmq_shovel/src/rabbit_shovel_parameters.erl#L215-L224).
+[4.3.6 parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbitmq_shovel/src/rabbit_shovel_parameters.erl#L215-L224), and [4.4.2 parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbitmq_shovel/src/rabbit_shovel_parameters.erl#L217-L224).
 
 Confirmation-based acknowledgement waits for more evidence from the
 destination than the other modes. Recovery can still cause redelivery or
@@ -51,7 +51,7 @@ duplicates. Candidate classifications contain only enum values.
 For a recognized `local` leg, the broker uses URI information to select a
 user and vhost and accesses broker resources directly. For AMQP 0-9-1,
 hostless `amqp` without an explicit port uses the broker's direct client on
-4.2 and 4.3. Hostless `amqps` and AMQP 0-9-1 hostless URIs with explicit
+4.2, 4.3, and 4.4. Hostless `amqps` and AMQP 0-9-1 hostless URIs with explicit
 ports cannot establish a valid transport. AMQP 1.0 uses a network client,
 and the audit leaves hostless AMQP 1.0 unknown. This classification uses
 the supported URI forms of the SDK. [4.2.9 AMQP URI handling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/amqp_client/src/amqp_uri.erl#L107-L185),
@@ -59,6 +59,12 @@ the supported URI forms of the SDK. [4.2.9 AMQP URI handling](https://github.com
 [4.2.9 AMQP 1.0 client](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/amqp10_client/src/amqp10_client.erl#L434-L481),
 [4.3.6 AMQP 1.0 client](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/amqp10_client/src/amqp10_client.erl#L434-L481),
 and the [local shovel implementation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbitmq_shovel/src/rabbit_local_shovel.erl#L255-L291).
+
+RabbitMQ 4.4 validates the AMQP 0-9-1 URI query options `auth_mechanism`
+and `verify` at parse time. The audit derives transport and locality from
+the supported URI forms. It does not validate those connection options or
+retain them as evidence. [4.4.0 URI changes](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.4.0#erlang-amqp-0-9-1-client)
+· [4.4.2 direct client selection](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/amqp_client/src/amqp_uri.erl#L143-L170)
 
 A malformed failover entry has an `unknown` slot and leaves other entries
 visible. The endpoint can still establish `mixed` when two known kinds

@@ -71,9 +71,9 @@ See the [SDK guides](docs/README.md) for offline examples and reference material
 ## Requirements
 
 - **Python 3.12+**
-- **RabbitMQ 4.2 or 4.3** with the management plugin enabled
+- **RabbitMQ 4.2, 4.3, or 4.4** with the management plugin enabled
   (`rabbitmq-plugins enable rabbitmq_management`). The live test matrix uses
-  4.2.9 and 4.3.9.
+  4.2.9, 4.3.9, and 4.4.2.
 
 ## Installation
 
@@ -240,7 +240,7 @@ for policy in client.policies.list_by_vhost():
 Managers obtained from `RabbitMQClient` check the target broker version
 before sending delayed retry or disconnected-consumer timeout settings.
 Both require RabbitMQ 4.3.0 or later. The existing consumer timeout key keeps
-its RabbitMQ 4.2 semantics. RabbitMQ 4.4 support is deferred.
+its RabbitMQ 4.2 semantics.
 [Quorum queue and policy examples](docs/quorum-queue-configuration.md)
 
 For audit results with effective quorum delivery settings, sources, and explicit
@@ -297,13 +297,13 @@ Call `client.shovels.get_shovel_statuses_by_vhost()` when you need runtime state
 Display names and virtual hosts in inventory views because endpoint URIs can
 contain credentials.
 
-On RabbitMQ 4.3, `Amqp10ShovelSource.src_consumer_name` sets the AMQP 1.0
+On RabbitMQ 4.3 and 4.4, `Amqp10ShovelSource.src_consumer_name` sets the AMQP 1.0
 source **link name**. The same `src-consumer-name` wire setting identifies the
 consumer tag for AMQP 0-9-1 and `local` sources. If omitted or `None`, the SDK
 omits the setting and RabbitMQ chooses a random name. Setting a source name
 on any of these protocols requires RabbitMQ 4.3.0 or later. [4.3 dynamic shovel settings](https://www.rabbitmq.com/docs/4.3/shovel-dynamic) · [4.3.0 release notes](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.0#shovel-plugin)
 
-This complete example requires RabbitMQ 4.3 with `rabbitmq_shovel` and
+This complete example requires RabbitMQ 4.3 or 4.4 with `rabbitmq_shovel` and
 `rabbitmq_shovel_management` enabled, an existing `orders` source queue, and an
 existing `orders-archive` destination queue. Set `RABBIT_HOST`, `RABBIT_USER`,
 and `RABBIT_PASS` for a management user allowed to configure shovels in `/`.
@@ -604,9 +604,10 @@ automatically:
 
 ```bash
 just test                # runs unit and integration tests without a broker
-just test-live           # runs live tests against RabbitMQ 4.2.9 and 4.3.9
+just test-live           # runs live tests against RabbitMQ 4.2.9, 4.3.9, and 4.4.2
 just test-live-rmq42     # spins up RabbitMQ 4.2.9 via Docker, runs live tests, tears down
 just test-live-rmq43     # same, for RabbitMQ 4.3.9
+just test-live-rmq44     # same, for RabbitMQ 4.4.2
 ```
 
 To run the live tests directly against an existing broker, copy
@@ -614,7 +615,7 @@ To run the live tests directly against an existing broker, copy
 run `uv run pytest -m live`.
 
 See [known broker limitations](docs/known-broker-limitations.md) for the
-non-ASCII virtual-host definitions-export failure observed on RabbitMQ 4.2/4.3.
+non-ASCII virtual-host definitions-export failure observed on RabbitMQ 4.2.9, 4.3.9, and 4.4.2.
 
 ## Contributing
 

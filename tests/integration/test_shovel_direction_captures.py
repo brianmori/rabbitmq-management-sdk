@@ -37,14 +37,15 @@ def _assert_captured_safety(auditor: ClusterAuditor, case_name: str) -> None:
     assert safety.destination_transport.candidates == (expected_dest,)
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8", "4.4.2"])
 @pytest.mark.parametrize("case_name", _CASES)
 def test_directional_shovel_capture(version: str, case_name: str, tmp_path: Path) -> None:
     evidence = json.loads((_CAPTURE_ROOT / f"{version}.json").read_text(encoding="utf-8"))
     assert evidence["broker_version"] == version
     assert evidence["legacy_address_v1_permitted"] is True
-    case = next(case for case in evidence["cases"] if case["name"] == case_name)
+    (case,) = [case for case in evidence["cases"] if case["name"] == case_name]
     value = case["value"]
+    assert "ack-mode" not in value
     observations = case["observations"]
     definitions_path = tmp_path / "definitions.json"
     definitions_path.write_text(

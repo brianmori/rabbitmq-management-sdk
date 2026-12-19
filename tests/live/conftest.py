@@ -19,18 +19,21 @@ if TYPE_CHECKING:
     from tests.conftest import RabbitSettings
 
 
-def _delete_vhost(client: RabbitMQClient, name: str) -> None:
-    with suppress(NotFoundError):
+def _delete_vhost(rabbit_config: RabbitSettings, name: str) -> None:
+    # The provisioning connection may have gone idle while the test ran.
+    with RabbitMQClient(rabbit_config.client_config()) as client, suppress(NotFoundError):
         client.admin.delete_vhost(name)
 
 
 @pytest.fixture
-def vhost_factory(rabbitmq_client_compatibility: RabbitMQClient) -> Iterator[Callable[[VhostRequest | None], str]]:
+def vhost_factory(
+    rabbitmq_client_compatibility: RabbitMQClient, rabbit_config: RabbitSettings
+) -> Iterator[Callable[[VhostRequest | None], str]]:
     with ExitStack() as stack:
 
         def create(request: VhostRequest | None = None) -> str:
             name = f"sdk-test-{uuid4().hex}"
-            stack.callback(_delete_vhost, rabbitmq_client_compatibility, name)
+            stack.callback(_delete_vhost, rabbit_config, name)
             rabbitmq_client_compatibility.admin.create_vhost(name, request or VhostRequest())
             return name
 

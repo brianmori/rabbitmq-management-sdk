@@ -34,7 +34,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 - [Construct requests and parse responses](resource-models.md).
 - [Create, list, configure, and delete streams over management HTTP](stream-lifecycle.md).
 - [List configured dynamic shovels by virtual host](../README.md#shovels).
-- [Configure quorum queues on RabbitMQ 4.3](quorum-queue-configuration.md).
+- [Configure quorum queues on RabbitMQ 4.3 and 4.4](quorum-queue-configuration.md).
 - [Inspect queue limits](queue-limits.md) and [classify stream retention](queue-limits.md#classify-stream-retention).
 - [Inventory captured vhost permissions and limits](vhost-permissions.md) and [look up a principal across vhosts](vhost-permissions.md#look-up-a-principal-across-vhosts).
 - [Summarize captured grant scope and literal wildcard fields by principal](vhost-permissions.md#summarize-captured-permission-exposure).
@@ -53,5 +53,6 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 - [Collect, save, and replay a sanitized audit capture](capture-contract.md#collect-save-and-replay-an-audit-capture).
 - [Replay and benchmark the 1,000-node and 5,000-node topology fixtures](../tests/integration/topology_profiles/README.md).
 - [See how the SDK builds a topology graph](topology-graph-construction.md).
+- [Reproduce the focused RabbitMQ 4.4.2 capture evidence](../tests/integration/quorum-configuration/4.4.2/README.md).
 - [Read known broker limitations](known-broker-limitations.md).
 - [Find implemented audit capabilities and their tests](topology-auditing.md#implemented-capabilities-and-evidence).

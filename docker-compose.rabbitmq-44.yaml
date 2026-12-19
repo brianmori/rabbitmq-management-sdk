@@ -1,0 +1,31 @@
+name: rabbitmq-test-sa-4.4
+
+services:
+  rabbitmq-44:
+    image: rabbitmq:4.4.2-management
+    hostname: rabbitmq-test-44
+    container_name: rabbitmq-test-44
+    environment:
+      RABBITMQ_DEFAULT_USER: sdk_test
+      RABBITMQ_DEFAULT_PASS: sdk_test
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+      - "127.0.0.1:15692:15692"
+    configs:
+      - source: rabbitmq-plugins
+        target: /etc/rabbitmq/enabled_plugins
+      - source: rabbitmq-test-config
+        target: /etc/rabbitmq/conf.d/90-sdk-tests.conf
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+      start_period: 10s
+
+configs:
+  rabbitmq-plugins:
+    file: ./rabbitmq-plugins
+  rabbitmq-test-config:
+    file: ./tests/live/rabbitmq.conf

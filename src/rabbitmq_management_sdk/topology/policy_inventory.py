@@ -71,7 +71,7 @@ _TIE_SETTING_RESOURCE_TYPES = {
     "overflow": _CLASSIC_AND_QUORUM,
 }
 # A queue rejects the entire policy when its definition contains any of the
-# queue type's unsupported keys. These exclusions are shared by 4.2 and 4.3.
+# queue type's unsupported keys. These are the exclusions for the modeled policy keys.
 _STREAM_POLICY_KEYS = frozenset({"max-age", "stream-max-segment-size-bytes", "initial-cluster-size"})
 _QUORUM_POLICY_KEYS = frozenset(
     {"delivery-limit", "dead-letter-strategy", "max-in-memory-length", "max-in-memory-bytes", "target-group-size"}

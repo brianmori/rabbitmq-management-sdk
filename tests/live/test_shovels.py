@@ -127,8 +127,8 @@ def test_amqp10_source_consumer_name_is_configured_and_used_by_link(
     management_api: ManagementAPI,
 ) -> None:
     version = live_client.version
-    if (version.major, version.minor) != (4, 3):
-        pytest.skip("shovel source consumer names require RabbitMQ 4.3; 4.4 is deferred")
+    if (version.major, version.minor) not in {(4, 3), (4, 4)}:
+        pytest.skip("shovel source consumer names are covered on RabbitMQ 4.3 and 4.4")
 
     live_client.queues.create("source", QueueRequest(arguments=QuorumQueueRequest()))
     live_client.queues.create("destination", QueueRequest(arguments=QuorumQueueRequest()))

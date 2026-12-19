@@ -32,8 +32,9 @@ membership. Sequential API calls are not an atomic snapshot. This one-node
 capture has a replication factor of **one** for its quorum queues; it does not
 demonstrate replicated availability across several brokers.
 
-Runtime tests separately verify healthy routing cases against an isolated
-import on both RabbitMQ 4.2.9 and 4.3.8 [live test targets](../../../../README.md).
+Runtime tests verify healthy routing cases after importing this seed into an
+isolated test topology on RabbitMQ 4.2.9, 4.3.9, and 4.4.2.
+[Live test targets](../../../../README.md)
 
 ## Scenario map
 

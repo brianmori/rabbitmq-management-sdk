@@ -23,8 +23,9 @@ pytestmark = pytest.mark.unit
 @pytest.mark.parametrize("retry_type", list(DelayedRetryType))
 @pytest.mark.parametrize("source", ["arguments", "policy"])
 @pytest.mark.parametrize("has_dlx", [False, True], ids=["no-dlx", "dlx-cycle"])
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
 def test_quorum_retry_and_timeouts_preserve_routes_and_cycle_findings(
-    retry_type: DelayedRetryType, source: str, has_dlx: bool
+    retry_type: DelayedRetryType, source: str, has_dlx: bool, version: str
 ) -> None:
     route_settings: dict[str, object] = (
         {"dead-letter-exchange": "retry", "dead-letter-routing-key": "work"} if has_dlx else {}
@@ -33,7 +34,7 @@ def test_quorum_retry_and_timeouts_preserve_routes_and_cycle_findings(
     if source == "arguments":
         arguments.update({f"x-{key}": value for key, value in route_settings.items()})
     baseline = _response(
-        rabbit_version="4.3.8",
+        rabbit_version=version,
         vhosts=[_vhost("v")],
         queues=[_queue("work", "v", **arguments)],
         exchanges=[_exchange("retry", "v")] if has_dlx else [],

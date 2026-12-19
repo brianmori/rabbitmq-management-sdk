@@ -6,13 +6,13 @@ from pathlib import Path
 import pytest
 
 from rabbitmq_management_sdk import ClusterAuditor
-from rabbitmq_management_sdk.topology import BindingDurabilityKind, QueueDeclarationStatus
+from rabbitmq_management_sdk.topology import BindingDurabilityKind, EdgeKind, QueueDeclarationStatus
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent / "declaration-compatibility"
 
 
-@pytest.mark.parametrize(("version", "shared_accepted"), [("4.2.9", True), ("4.3.8", False)])
+@pytest.mark.parametrize(("version", "shared_accepted"), [("4.2.9", True), ("4.3.8", False), ("4.4.2", False)])
 def test_declaration_capture(version: str, shared_accepted: bool, tmp_path: Path) -> None:
     capture = json.loads((_CAPTURES / f"rmq-{version}.json").read_text(encoding="utf-8"))
     for section in ("definitions", "queues", "exchanges"):
@@ -24,11 +24,14 @@ def test_declaration_capture(version: str, shared_accepted: bool, tmp_path: Path
     )
 
     assert auditor.definitions.rabbitmq_version == version
-    assert capture["observations"] == {
+    observations: dict[str, str | bool] = {
         "private_declaration": "accepted",
         "private_exported": False,
         "shared_declaration": "accepted" if shared_accepted else "denied_by_transient_nonexcl_rule",
     }
+    if version == "4.4.2":
+        observations["private_binding_exported"] = False
+    assert capture["observations"] == observations
     assert "private" not in {queue.id.name for queue in auditor.topology.queues}
     results = {(item.source.name, item.target.name): item for item in auditor.binding_durability()}
     assert len(results) == (8 if shared_accepted else 6)
@@ -54,3 +57,32 @@ def test_declaration_capture(version: str, shared_accepted: bool, tmp_path: Path
         assert without_observations.status is QueueDeclarationStatus.INDETERMINATE
     else:
         assert auditor.queue_declaration_compatibility() == ()
+
+
+def test_44_does_not_drop_dangling_bindings_present_in_the_capture(tmp_path: Path) -> None:
+    capture = json.loads((_CAPTURES / "rmq-4.4.2.json").read_text(encoding="utf-8"))
+    path = tmp_path / "definitions.json"
+    definitions = capture["definitions"]
+    assert all(binding["destination"] != "private" for binding in definitions["bindings"])
+    path.write_text(json.dumps(definitions), encoding="utf-8")
+    assert not ClusterAuditor.from_files(path).dangling_edges()
+
+    # An offline export can still contain a dangling binding. Model one explicitly.
+    definitions["bindings"].append(
+        {
+            "vhost": "captured",
+            "source": "source.durable",
+            "destination": "missing",
+            "destination_type": "queue",
+            "routing_key": "route",
+            "arguments": {},
+        }
+    )
+    path.write_text(json.dumps(definitions), encoding="utf-8")
+    (binding,) = ClusterAuditor.from_files(path).dangling_edges()
+    assert (binding.kind, binding.source.name, binding.target.name, binding.routing_key) == (
+        EdgeKind.BINDING,
+        "source.durable",
+        "missing",
+        "route",
+    )

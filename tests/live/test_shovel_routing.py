@@ -177,6 +177,7 @@ class _Broker:
             for key, item in parameter.value.items()
             if key
             in {
+                "ack-mode",
                 "src-protocol",
                 "src-queue",
                 "src-exchange",

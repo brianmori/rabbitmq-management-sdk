@@ -7,14 +7,14 @@ UV_PYTHON=3.12 just check
 UV_PYTHON=3.12 just test
 ```
 
-Run the complete live suite on disposable RabbitMQ 4.2.9 and 4.3.9 brokers:
+Run the complete live suite on disposable RabbitMQ 4.2.9, 4.3.9, and 4.4.2 brokers:
 
 ```bash
 UV_PYTHON=3.12 just test-live
 ```
 
-The version-specific recipes are `just test-live-rmq42` and
-`just test-live-rmq43`. They supply test credentials and remove their broker,
+The version-specific recipes are `just test-live-rmq42`,
+`just test-live-rmq43`, and `just test-live-rmq44`. They supply test credentials and remove their broker,
 network, and volumes afterward. Direct live pytest runs use the environment
 and `.env`; use a disposable broker. The live tests publish and consume test
 messages and create and remove resources.
@@ -54,27 +54,27 @@ mock success or a live call without result assertions adds little coverage.
 
 Quorum retry and timeout configuration is covered by the queue/policy model
 and manager suites, `integration/test_quorum_configuration_captures.py`, and
-`live/test_quorum_configuration.py`. The live module gates 4.3-only cases by
-the detected broker version; the rest of the live suite still runs on 4.2.
-The [4.3.8 evidence bundle](integration/quorum-configuration/4.3.8/README.md)
-documents the opt-in capture process and sanitization. Configuration read-back
-does not test retry timing or partition recovery.
+`live/test_quorum_configuration.py`. The retry and queue-owned timeout cases
+run on 4.3.9 and 4.4.2.
+The [historical 4.3.8 bundle](integration/quorum-configuration/4.3.8/README.md)
+and [4.4.2 evidence guide](integration/quorum-configuration/4.4.2/README.md)
+document capture scope, sanitization, and the opt-in capture hooks.
 
 `unit/test_parser_topology.py` checks every retry selector through queue
 arguments and selected policy, with and without a DLX cycle. The settings
 preserve graph identities, route edges, and cycle paths while retaining the
 new configuration attributes. They do not create redelivery self-edges or
 suppress cycle candidates. The focused capture suite also loads
-the unmodified 4.3.8 definitions projection through `ClusterAuditor.from_files()`
-and verifies retained configuration without invented routes or unnecessary
-policy-selection evidence.
+the 4.3.8 and 4.4.2 definitions projections through
+`ClusterAuditor.from_files()` and verifies graph identity, routes, and cycles.
 
 Quorum delivery audit values and resolution are covered by `unit/test_models.py`
-and `unit/test_quorum_configuration.py`. The focused 4.3.8 bundle includes
-selected regular/operator policies and effective policy definitions; replay
-tests check source evidence and resolved settings through the auditor facade.
-`live/test_quorum_audit.py` runs on both 4.2 and 4.3. The 4.3-only configuration
-module also verifies argument/policy precedence. Global timeout defaults remain
+and `unit/test_quorum_configuration.py`. Both focused bundles include
+selected regular and operator policies and effective policy definitions.
+Replay tests check source evidence and resolved settings through the auditor facade.
+`live/test_quorum_audit.py` runs on all three brokers and checks when the limit
+counts acquisitions or failures. The 4.3 and 4.4 configuration cases also
+verify argument and policy precedence. Global timeout defaults remain
 unknown when not captured, and queue settings do not imply consumer activity.
 
 Mocked tests call the manager method under test and inspect the exact HTTP
@@ -97,7 +97,8 @@ create broker resources.
 `live/conftest.py` provides explicit fixtures:
 
 - `vhost_factory(request)` creates a uniquely named vhost, registering its
-  cleanup before creation. Pass `None` for the default `VhostRequest`.
+  cleanup before creation. Teardown opens a fresh admin client to delete the
+  vhost. Pass `None` for the default `VhostRequest`.
 - `live_vhost` provides one such vhost.
 - `live_client` owns a client scoped to `live_vhost` and closes it before the
   vhost is removed.
@@ -112,8 +113,8 @@ during cleanup; other cleanup failures should remain visible.
 ## Topology fixtures
 
 The [cross-version topology profiles](integration/topology_profiles/README.md)
-provide complete sanitized 1,000-node and 5,000-node captures on both pinned
-versions, a shared offline benchmark, and separate quorum failover evidence.
+provide complete sanitized 1,000-node and 5,000-node captures on RabbitMQ
+4.2.9 and the historical 4.3.8 pin, a shared offline benchmark, and separate quorum failover evidence.
 Load the standalone definitions, queues, and exchanges directly from the
 same profile folder. The benchmark and tests also use the stored manifest
 to verify and replay each capture. The same directory's

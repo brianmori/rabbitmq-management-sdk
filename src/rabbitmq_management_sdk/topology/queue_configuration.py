@@ -74,10 +74,10 @@ def captured_broker_versions(definitions: ClusterDefinitionsResponse) -> tuple[s
 
 
 def captured_broker_version(definitions: ClusterDefinitionsResponse) -> tuple[str | None, int | None]:
-    """Return the unambiguous captured version and a supported 4.2/4.3 minor number."""
+    """Return the unambiguous captured version and a supported 4.2, 4.3, or 4.4 minor number."""
     versions = captured_broker_versions(definitions)
     version = versions[0] if len(versions) == 1 else None
-    match = re.fullmatch(r"4\.([23])\.\d+(?:[-+].*)?", version or "")
+    match = re.fullmatch(r"4\.([234])\.\d+(?:[-+].*)?", version or "")
     return version, int(match[1]) if match else None
 
 

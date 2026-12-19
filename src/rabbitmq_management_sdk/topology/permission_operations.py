@@ -27,7 +27,7 @@ _MAX_QUESTIONS = 100
 _MAX_PATTERN_LENGTH = 512
 _MAX_SHORTSTR_LENGTH = 255
 # Stable releases within the broker-verified ranges in the permission guide.
-_SUPPORTED_VERSION = re.compile(r"4\.[23]\.[0-9]")
+_SUPPORTED_VERSION = re.compile(r"4\.(?:[23]\.[0-9]|4\.[0-2])")
 _EXCHANGE_TYPES = {"direct", "fanout", "headers", "topic"}
 _REPLY_TO = "amq.rabbitmq.reply-to"
 _REGEX_SYNTAX = frozenset(r".^$*+?{}[]\|()")

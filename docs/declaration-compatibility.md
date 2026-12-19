@@ -3,7 +3,7 @@
 Use `ClusterAuditor.binding_durability()` to read the endpoint flags of
 captured bindings. Use `ClusterAuditor.queue_declaration_compatibility()`
 to check non-durable classic queue declarations against the RabbitMQ 4.3
-default. Both work offline on 4.2 or 4.3 captures, including through
+default. Both work offline on 4.2, 4.3, or 4.4 captures, including through
 `ClusterAuditor.from_topology()`. The aggregate `audit()` report includes both.
 
 ## Read the findings together
@@ -105,10 +105,13 @@ any other declaration constraint would apply.
 
 ## Disposable broker evidence
 
-RabbitMQ 4.2.9 and 4.3.8 both accepted an exclusive non-durable classic
+RabbitMQ 4.2.9, 4.3.8, and 4.4.2 accepted an exclusive non-durable classic
 queue and omitted it from definitions while its connection was open. 4.2.9
-accepted a non-exclusive non-durable classic declaration. 4.3.8 rejected
-that declaration under the default rule. Both accepted exchange-to-exchange
+accepted a non-exclusive non-durable classic declaration. 4.3.8 and 4.4.2 rejected
+that declaration under the default rule. All three accepted exchange-to-exchange
 bindings for all four endpoint durability combinations, including two
 transient exchanges, and bindings from either source durability to a durable
-queue. These observations cover creation and capture. [Sanitized captures and reproduction](../tests/integration/declaration-compatibility/README.md).
+queue. The native probe on 4.4.2 and 4.3.9 found that the export also omitted
+the explicit binding to the open exclusive queue. 4.2.9 included that binding.
+The public compatibility finding still evaluates the RabbitMQ 4.3 default.
+[Sanitized captures and reproduction](../tests/integration/declaration-compatibility/README.md).

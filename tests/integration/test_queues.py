@@ -22,7 +22,8 @@ from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 
 
 @pytest.mark.integration
-def test_user_queue_listing_encodes_username_and_reads_every_page() -> None:
+@pytest.mark.parametrize("version", ["4.3.9", "4.4.2"])
+def test_user_queue_listing_encodes_username_and_reads_every_page(version: str) -> None:
     calls: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -62,7 +63,7 @@ def test_user_queue_listing_encodes_username_and_reads_every_page() -> None:
         )
 
     with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
-        manager = QueueManager(adapter, "%2F", False, broker_version=RabbitMQVersion.parse("4.3.8"))
+        manager = QueueManager(adapter, "%2F", False, broker_version=RabbitMQVersion.parse(version))
         queues = manager.list_by_user(
             "owner/eu?#% café", page_size=1, name="^orders$", use_regex=True, disable_stats=True
         )

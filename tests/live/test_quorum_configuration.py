@@ -1,4 +1,4 @@
-"""RabbitMQ 4.3 configuration round trips; no message timing assumptions."""
+"""RabbitMQ 4.3 and 4.4 configuration round trips."""
 
 from __future__ import annotations
 
@@ -34,10 +34,10 @@ pytestmark = pytest.mark.live
 
 
 @pytest.fixture(autouse=True)
-def require_rabbitmq43(rabbitmq_client_compatibility: RabbitMQClient) -> None:
+def require_versioned_quorum_configuration(rabbitmq_client_compatibility: RabbitMQClient) -> None:
     version = rabbitmq_client_compatibility.version
-    if (version.major, version.minor) != (4, 3):
-        pytest.skip("quorum retry and timeout configuration requires RabbitMQ 4.3; 4.4 is deferred")
+    if (version.major, version.minor) not in {(4, 3), (4, 4)}:
+        pytest.skip("quorum retry and timeout configuration is covered on RabbitMQ 4.3 and 4.4")
 
 
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
@@ -103,7 +103,12 @@ def test_quorum_queue_and_policy_configuration_round_trip(
             queues=client.queues.list_all(disable_stats=True),
             exchanges=client.exchanges.list_all(disable_stats=True),
         )
-        results = {item.queue.name: item.configuration for item in auditor.quorum_delivery_configuration()}
+        results = {
+            item.queue.name: item.configuration
+            for item in auditor.quorum_delivery_configuration()
+            if item.queue.vhost == live_vhost
+        }
+        assert set(results) == {"configured", "policy-queue"}
         configured = results["configured"]
         assert configured.delayed_retry_type.value == retry_type
         assert configured.consumer_timeout.value == 120_000
@@ -185,12 +190,16 @@ def test_audit_resolves_regular_operator_policy_and_arguments(
             ),
         )
         wait_for(lambda: client.queues.get("configured").operator_policy == "operator", "operator policy selection")
+        wait_for(
+            lambda: client.queues.get("configured").delayed_retry == "returned (min: 1000ms, max: 8000ms)",
+            "broker-resolved delayed retry configuration",
+        )
         auditor = ClusterAuditor(
             client.admin.export_definitions(),
             queues=client.queues.list_all(disable_stats=True),
             exchanges=client.exchanges.list_all(disable_stats=True),
         )
-        (result,) = auditor.quorum_delivery_configuration()
+        (result,) = (item for item in auditor.quorum_delivery_configuration() if item.queue.vhost == live_vhost)
         config = result.configuration
         assert config.delayed_retry_type.value == "returned"
         assert config.delayed_retry_min.value == 1000

@@ -1,7 +1,7 @@
 # Sanitized vhost permissions and limits captures
 
-These are offline replay tests. The [current live test suite](../../README.md)
-uses **RabbitMQ 4.2.9 and 4.3.8**.
+These fixtures are for offline replay. The current live test suite uses
+**RabbitMQ 4.2.9, 4.3.9, and 4.4.2**. [Live test suite](../../README.md)
 
 ## Saved fixture provenance
 

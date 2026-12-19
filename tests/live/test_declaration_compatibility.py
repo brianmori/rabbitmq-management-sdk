@@ -21,7 +21,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.live
 
 
-def _check_classic_declarations(vhost: str) -> str:
+def _check_classic_declarations(vhost: str) -> tuple[str, bool]:
     container = os.getenv("RABBIT_TEST_CONTAINER")
     if container is None:
         pytest.skip("Native declarations require the disposable Compose live-test recipe")
@@ -35,18 +35,26 @@ def _check_classic_declarations(vhost: str) -> str:
     )
     if completed.returncode != 0:
         pytest.fail("Disposable broker could not run the declaration probe", pytrace=False)
-    outcome = completed.stdout.strip().split("\n")[-1]
-    if outcome not in {"accepted", "denied_by_transient_nonexcl_rule"}:
+    binding, outcome = completed.stdout.strip().splitlines()[-2:]
+    if outcome not in {"accepted", "denied_by_transient_nonexcl_rule"} or binding not in {
+        "private_binding_exported=true",
+        "private_binding_exported=false",
+    }:
         pytest.fail("Disposable broker returned an unexpected declaration result", pytrace=False)
-    return outcome
+    return outcome, binding == "private_binding_exported=true"
 
 
 def test_binding_durability_and_default_classic_declaration_behavior(
     live_client: RabbitMQClient, live_vhost: str
 ) -> None:
-    outcome = _check_classic_declarations(live_vhost)
-    expected = "accepted" if live_client.version.minor == 2 else "denied_by_transient_nonexcl_rule"
-    assert outcome == expected
+    outcome, private_binding_exported = _check_classic_declarations(live_vhost)
+    version = str(live_client.version)
+    expected = {
+        "4.2.9": ("accepted", True),
+        "4.3.9": ("denied_by_transient_nonexcl_rule", False),
+        "4.4.2": ("denied_by_transient_nonexcl_rule", False),
+    }
+    assert (outcome, private_binding_exported) == expected[version]
     for role in ("source", "target"):
         live_client.exchanges.create(f"{role}.durable", ExchangeRequest(type="direct", durable=True))
         live_client.exchanges.create(f"{role}.transient", ExchangeRequest(type="direct", durable=False))
@@ -84,7 +92,7 @@ def test_binding_durability_and_default_classic_declaration_behavior(
         assert shared.status == QueueDeclarationStatus.REJECTED_BY_DEFAULT
     else:
         assert not compatibility
-    _capture(auditor, live_vhost, queues, exchanges, outcome)
+    _capture(auditor, live_vhost, queues, exchanges, outcome, private_binding_exported)
 
 
 def _capture(
@@ -93,6 +101,7 @@ def _capture(
     queues: list[QueueResponse],
     exchanges: list[ExchangeResponse],
     outcome: str,
+    private_binding_exported: bool,
 ) -> None:
     output = os.getenv("RABBIT_DECLARATION_EVIDENCE_DIR")
     if output is None:
@@ -146,7 +155,12 @@ def _capture(
             for exchange in exchanges
             if exchange.vhost == vhost
         ],
-        "observations": {"private_declaration": "accepted", "private_exported": False, "shared_declaration": outcome},
+        "observations": {
+            "private_declaration": "accepted",
+            "private_exported": False,
+            "private_binding_exported": private_binding_exported,
+            "shared_declaration": outcome,
+        },
     }
     path = Path(output)
     path.mkdir(parents=True, exist_ok=True)

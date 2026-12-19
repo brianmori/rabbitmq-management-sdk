@@ -134,7 +134,7 @@ preserves the recorded manifest and branding metadata.
 The retained claim is product provenance. Concrete permission checks
 report `broker_version_not_captured` when that is the only version claim,
 even if the product version resembles a supported release such as
-`4.3.8`. Newly collected branded captures use the broker version rules
+`4.3.8` or `4.4.2`. Newly collected branded captures use the broker version rules
 above.
 
 ### Sanitization in the supported collector
@@ -189,6 +189,11 @@ Capture all inputs in one broker/window, preferably while configuration is
 quiescent. Sequential HTTP calls are not an atomic snapshot. Account permissions,
 filters, pagination, and concurrent changes can limit what was observed. The
 SDK validates shapes and selected consistency rules, not those capture claims.
+
+RabbitMQ 4.4.2 omits bindings to exclusive queues and bindings whose destination
+queue no longer exists when the exporter checks it. An omitted binding supplies
+no topology edge. The SDK preserves dangling binding records present in a capture.
+[4.4.2 binding export source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_definitions.erl#L1164-L1174)
 Disabling statistics does not remove the need for complete resource lists.
 
 Filtered observations still need the fields required by their response schemas.
@@ -232,7 +237,7 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | Queue argument map or policy sections are omitted | The limits audit leaves affected settings unknown unless other captured evidence resolves them. |
 | A quorum observation omits `x-message-ttl` or `x-expires` | Earlier serializers dropped these fields. If the definitions argument map was also omitted, the corresponding limit remains unknown. Replay can recover values from raw observations that still contain them. |
 | A current stream policy reports `stream-max-segment-size-bytes` | The stream retention audit preserves the policy value as evidence. The applied setting requires creation-time or runtime configuration evidence. |
-| Dynamic shovel `ack-mode` is omitted versus explicitly null | Omission can use the documented default for a captured 4.2 or 4.3 version and supported protocols. Explicit null is invalid evidence. |
+| Dynamic shovel `ack-mode` is omitted versus explicitly null | Omission can use the documented default for a captured 4.2, 4.3, or 4.4 version and supported protocols. Explicit null is invalid evidence. |
 
 These are field-specific meanings, not a universal null convention. Inspect the
 consumer of each field. The quorum resolver checks Pydantic field presence;
@@ -340,9 +345,10 @@ The [4.3 complex-topology demo](../tests/integration/topology_profiles/replay/4.
 uses a sanitized export from a disposable broker. Its documented import
 projects the topology onto the disposable broker's existing user accounts.
 
-The [quorum configuration bundle](../tests/integration/quorum-configuration/4.3.8/README.md)
-uses scoped projections and sanitized identities. It proves configuration
-acceptance and read-back, not retry timing or disconnected-consumer behavior.
+The [4.3.8 quorum configuration bundle](../tests/integration/quorum-configuration/4.3.8/README.md)
+and [4.4.2 evidence guide](../tests/integration/quorum-configuration/4.4.2/README.md)
+document scoped projections and sanitized identities. The quorum fixtures
+record configuration acceptance and read-back.
 Keep each bundle's stated scope and exceptions when reusing its evidence.
 
 ## Regenerate deliberately and verify the boundary

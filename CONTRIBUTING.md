@@ -50,14 +50,15 @@ artifacts when relevant to the change.
 | `integration` | `tests/integration/` | Mocked managers/adapters and captured broker evidence |
 | `live` | `tests/live/` | Round trips against disposable brokers |
 
-Changes to broker-dependent behavior should run against both supported live
+Changes to broker-dependent behavior should run against all three supported live
 targets, with version-specific cases explicitly gated:
 
 ```bash
-UV_PYTHON=3.12 just test-live          # RabbitMQ 4.2.9 and 4.3.9, sequentially
+UV_PYTHON=3.12 just test-live          # RabbitMQ 4.2.9, 4.3.9, and 4.4.2, sequentially
 # Or run each target separately:
 UV_PYTHON=3.12 just test-live-rmq42
 UV_PYTHON=3.12 just test-live-rmq43
+UV_PYTHON=3.12 just test-live-rmq44
 ```
 
 The live recipes supply disposable credentials and clean up their containers,
@@ -69,7 +70,9 @@ establish testing of RabbitMQ 4.0/4.1, every plugin, or enterprise variants.
 Report commands actually run, the versions exercised, and any failures or
 unverified behavior. Declaration/read-back tests are not evidence of message
 retry timing or failover. Follow the [capture contract](docs/capture-contract.md)
-and each bundle's README when adding or regenerating broker evidence.
+and each bundle's README when adding or regenerating broker evidence. The
+[4.4.2 evidence guide](tests/integration/quorum-configuration/4.4.2/README.md)
+documents the four focused capture hooks.
 
 ## Implementation checklist
 

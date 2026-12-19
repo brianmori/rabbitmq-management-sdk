@@ -1,8 +1,7 @@
 # RabbitMQ 4.3 quorum configuration evidence
 
-The live configuration tests run on **RabbitMQ 4.3.8** with
-`just test-live-rmq43`. The checked-in JSON records configuration acceptance
-and read-back. To refresh it, use the recapture command below.
+The checked-in JSON records configuration acceptance and read-back from
+**RabbitMQ 4.3.8**. The current `just test-live-rmq43` recipe runs 4.3.9.
 
 ## Saved fixture provenance
 
@@ -36,16 +35,18 @@ single-node broker. The definitions projection excludes users, permissions,
 non-operator runtime parameters, and other vhosts. No credentials or password hashes are
 retained. Argument dictionaries and policy definitions are unchanged.
 
-To recapture on the current disposable RabbitMQ 4.3.8 broker:
+To capture the same scenario on the current 4.3.9 pin, use a fresh temporary
+directory.
 
 ```bash
+rabbitmq_evidence=$(mktemp -d)
 UV_PYTHON=3.12 \
-RABBIT_QUORUM_CONFIG_EVIDENCE_DIR=/private/tmp/rmq-quorum-configuration \
-just test-live-rmq43
+  RABBIT_QUORUM_CONFIG_EVIDENCE_DIR="$rabbitmq_evidence" \
+  just test-live-rmq43
 ```
 
-Review the broker version and sanitization before replacing this evidence.
-Ordinary offline and live tests do not regenerate checked-in captures.
+Record fresh projections with their own source version and provenance.
+See the [4.4.2 evidence guide](../4.4.2/README.md) for the newer bundle.
 
 See [configuration documentation](../../../../docs/quorum-queue-configuration.md)
 for the versioned broker sources and the distinction between declaration and

@@ -370,8 +370,8 @@ and delivery require separate evidence.
 | `basic.consume` | Read on the exact named queue. | None. |
 | `queue.bind` | Write on the destination queue and read on the source exchange. | Read on the binding key when the source exchange is a topic exchange. |
 
-The supported captured versions are **RabbitMQ 4.2.0 through 4.2.9** and
-**4.3.0 through 4.3.9**, inclusive. Use the plain `major.minor.patch`
+The supported captured versions are **RabbitMQ 4.2.0 through 4.2.9**,
+**4.3.0 through 4.3.9**, and **4.4.0 through 4.4.2**, inclusive. Use the plain `major.minor.patch`
 release version. Later patches, other release series, and versions with
 prerelease or build suffixes leave the result `undetermined` with
 `unsupported_broker_version`.
@@ -441,11 +441,24 @@ under those modeled checks.
 
 ### Broker source references
 
-The permission checks were reviewed across all patch tags in both ranges.
-The live suite runs native AMQP checks on RabbitMQ 4.2.9 and 4.3.9.
-RabbitMQ 4.3.9 adds validation for substituted values during topic binding
-checks. Patterns using variable substitution are outside the evaluated subset.
-[4.3.9 internal backend](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbit/src/rabbit_auth_backend_internal.erl#L165-L237).
+The plain-pattern permission checks were reviewed in the tagged sources for
+the ranges above. The live suite runs the native AMQP examples on 4.2.9,
+4.3.9, and 4.4.2.
+
+RabbitMQ 4.3.9 validates substituted values during topic binding checks.
+The 4.4 series varies by patch in topic permission expansion and validation.
+Patterns with variable substitution remain undetermined on all these
+versions. [4.3.9 internal backend](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbit/src/rabbit_auth_backend_internal.erl#L165-L237)
+· [4.4.2 internal backend](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_auth_backend_internal.erl#L165-L242)
+
+The 4.4 source review covered ordinary and topic grant matching, dispatch
+for publish, consume and bind, and the exported permission and exchange
+fields used by the audit. [4.4.0 internal backend](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.0/deps/rabbit/src/rabbit_auth_backend_internal.erl)
+· [4.4.2 access control](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_access_control.erl)
+· [4.4.2 channel](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_channel.erl)
+· [4.4.2 definitions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_definitions.erl)
+· [4.4.0 to 4.4.1](https://github.com/rabbitmq/rabbitmq-server/compare/v4.4.0...v4.4.1)
+· [4.4.1 to 4.4.2](https://github.com/rabbitmq/rabbitmq-server/compare/v4.4.1...v4.4.2)
 
 | Evidence at the start of each range | RabbitMQ 4.2.0 | RabbitMQ 4.3.0 |
 | --- | --- | --- |

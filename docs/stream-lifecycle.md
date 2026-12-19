@@ -7,7 +7,7 @@ then checks the effective policy reported by RabbitMQ and cleans up.
 
 ## Run the example
 
-Use Python 3.12 or later and a disposable RabbitMQ 4.2 or 4.3 broker with the
+Use Python 3.12 or later and a disposable RabbitMQ 4.2, 4.3, or 4.4 broker with the
 management plugin enabled. Create the named virtual host first and give the
 management user permission to configure queues and regular policies there.
 From the SDK checkout, set `RABBIT_USER` and `RABBIT_PASS` in your environment.

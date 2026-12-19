@@ -373,7 +373,7 @@ use captured policy evidence, and quorum overflow is shared between them.
 Stream metadata retains resolved age and byte retention, and declaration or
 policy evidence for segment size. See the [queue limits guide](queue-limits.md)
 for per-type rules.
-The parser resolves captured 4.2/4.3 arguments and observed policy evidence,
+The parser resolves arguments captured on 4.2, 4.3, and 4.4 and observed policy evidence,
 retaining sources, nulls, and uncertainty. Missing global timeout defaults
 stay unknown. This metadata changes resource attributes without changing
 identities, route edges, or cycle paths. A delayed return stays within the
@@ -1065,12 +1065,12 @@ results for the sanitized capture are covered in `test_export_response.py`,
 
 Directional shovel endpoints and graph edges are covered in `test_shovel.py`
 and `test_parser_shovels.py`. `tests/live/test_shovel_routing.py` checks source
-bindings, rejected addresses, and actual message delivery; both disposable
-broker configurations load `tests/live/rabbitmq.conf` to permit the legacy
+bindings, rejected addresses, and actual message delivery. The disposable
+brokers load `tests/live/rabbitmq.conf` to permit the legacy
 cases. Credential-free projections of those runs are checked by
 `tests/integration/test_shovel_direction_captures.py`.
 
-The stored shovel evidence was reproduced on RabbitMQ 4.2.9 and 4.3.8, with
+The saved shovel evidence comes from RabbitMQ 4.2.9, 4.3.8, and 4.4.2, with
 21 cases per broker. It projects resource fields from exported parameters,
 renames the vhost, reconstructs credential-free URIs, and omits generated queue
 identifiers and raw failure reasons. Delivery observations retain the tested
@@ -1091,8 +1091,8 @@ Quorum configuration invariants and transfer behavior are covered in
 `tests/unit/test_models.py`, `tests/unit/test_quorum_configuration.py`, and
 `tests/unit/test_parser_topology.py`. Broker policy/argument conflicts are
 replayed in `tests/integration/test_quorum_configuration_captures.py`.
-`tests/live/test_quorum_audit.py` covers both 4.2 and 4.3;
-`tests/live/test_quorum_configuration.py` gates retry/timeout cases to 4.3.
+`tests/live/test_quorum_audit.py` covers 4.2.9, 4.3.9, and 4.4.2;
+`tests/live/test_quorum_configuration.py` runs retry and timeout cases on 4.3.9 and 4.4.2.
 See the [quorum guide](quorum-queue-auditing.md#verification-map) for evidence
 scope and the [audit capability map](topology-auditing.md#implemented-capabilities-and-evidence)
 for analysis suites beyond construction.
