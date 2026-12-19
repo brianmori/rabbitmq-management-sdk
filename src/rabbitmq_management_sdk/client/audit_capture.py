@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.resources.v4.admin.services import AdminManager
     from rabbitmq_management_sdk.resources.v4.exchanges.services import ExchangeManager
     from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
+    from rabbitmq_management_sdk.topology.models import QuorumPlacementDefault
 
 _MAX_PAGE_SIZE = 500
 type _Endpoint = Literal["/api/definitions", "/api/queues", "/api/exchanges"]
@@ -342,8 +343,12 @@ class AuditCapture:
         *,
         in_cluster_amqp_hosts: Collection[str] = (),
         cluster_label: str | None = None,
+        quorum_placement_default: QuorumPlacementDefault | None = None,
     ) -> ClusterAuditor:
-        """Build an auditor from the sanitized inputs and optional local AMQP host mapping.
+        """Build an auditor from sanitized inputs and separately captured broker evidence.
+
+        ``quorum_placement_default`` supplies a broker application setting from
+        the capture window, when available.
 
         Raises:
             AuditCaptureError: If the saved evidence cannot construct a topology.
@@ -356,6 +361,7 @@ class AuditCapture:
                 exchanges=self._bundle.exchanges,
                 in_cluster_amqp_hosts=in_cluster_amqp_hosts,
                 cluster_label=cluster_label,
+                quorum_placement_default=quorum_placement_default,
                 _exchange_listing_complete=exchange_page.total_count == exchange_page.filtered_count,
             )
             auditor._observations_scope_limited = any(

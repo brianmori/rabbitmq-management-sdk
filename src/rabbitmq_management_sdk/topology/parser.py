@@ -45,6 +45,7 @@ from rabbitmq_management_sdk.topology.models import (
     NodeKind,
     QueueNode,
     QuorumPlacement,
+    QuorumPlacementDefault,
     ResourceEndpoint,
     ShovelNode,
     TopologyEdge,
@@ -68,6 +69,7 @@ from rabbitmq_management_sdk.topology.queue_configuration import (
 )
 from rabbitmq_management_sdk.topology.queue_limits import resolve_queue_limits
 from rabbitmq_management_sdk.topology.quorum_configuration import resolve_quorum_delivery
+from rabbitmq_management_sdk.topology.quorum_placement import resolve_quorum_placement_tag
 from rabbitmq_management_sdk.topology.shovel import (
     confirmed_local_resource_id,
     parse_shovel_acknowledgement,
@@ -130,6 +132,7 @@ class _TopologyBuilder:
     observed_exchanges: tuple[ExchangeResponse, ...]
     observed_queues: tuple[QueueResponse, ...]
     exchange_listing_complete: bool
+    quorum_placement_default: QuorumPlacementDefault | None
     cluster_id: str | None = field(init=False)
     default_queue_types: Mapping[str, str | None] = field(init=False, repr=False)
     queues_by_id: Mapping[NodeId, QueueResponse] = field(init=False, repr=False)
@@ -296,6 +299,11 @@ class _TopologyBuilder:
             durable=queue.durable,
             quorum_placement=self._quorum_placement(queue_id, observed) if queue_type == "quorum" else None,
             quorum_delivery=quorum_delivery,
+            quorum_member_placement_tag=(
+                resolve_quorum_placement_tag(resolver, self.quorum_placement_default)
+                if quorum_delivery is not None
+                else None
+            ),
             queue_limits=resolve_queue_limits(resolver, quorum_delivery),
             exclusive=observed.exclusive if observed is not None and observed.durable == queue.durable else None,
             dead_letter_route_unknown=route.route_unknown,
@@ -607,6 +615,7 @@ def parse_cluster_topology(
     observed_exchanges: Collection[ExchangeResponse] = (),
     observed_queues: Collection[QueueResponse] = (),
     exchange_listing_complete: bool = False,
+    quorum_placement_default: QuorumPlacementDefault | None = None,
 ) -> ClusterTopology:
     """Build a configuration graph for the cluster represented by ``response``.
 
@@ -659,6 +668,8 @@ def parse_cluster_topology(
             settings; missing global timeout defaults remain unknown.
         exchange_listing_complete: Whether observations represent a complete
             exchange listing for the captured cluster scope.
+        quorum_placement_default: Separately captured broker application setting
+            for the fallback quorum placement tag key.
 
     Returns:
         The parsed immutable configuration graph.
@@ -668,6 +679,8 @@ def parse_cluster_topology(
             translated into a consistent topology.
     """
     try:
+        if quorum_placement_default is not None and not isinstance(quorum_placement_default, QuorumPlacementDefault):
+            raise TopologyValidationError("quorum_placement_default must be a QuorumPlacementDefault or None")
         return _TopologyBuilder(
             response,
             in_cluster_amqp_hosts=frozenset(host.casefold() for host in in_cluster_amqp_hosts),
@@ -678,6 +691,7 @@ def parse_cluster_topology(
             observed_exchanges=tuple(observed_exchanges),
             observed_queues=tuple(observed_queues),
             exchange_listing_complete=exchange_listing_complete,
+            quorum_placement_default=quorum_placement_default,
         ).build()
     except TopologyError:
         raise

@@ -175,6 +175,13 @@ the vhost queue listing with `disable_stats=true` during the same test window.
 A captured argument alone cannot establish support, since older brokers can
 echo unfamiliar queue arguments. [4.4.2 replay provenance](../tests/integration/quorum-configuration/4.4.2/README.md#member-placement-tag-replay)
 
+If captured separately, provide the broker's `quorum_queue_member_placement_tag`
+application setting as `QuorumPlacementDefault` when building the auditor.
+Supply this setting and node tags alongside the bundle. Pass node-tag
+observations from the same time window to the resilience audit.
+Identify synthetic node tags as such when demonstrating modeled domain loss.
+[Offline placement example](quorum-resilience.md#group-members-by-the-configured-placement-tag)
+
 Treat the sanitized bundle as internal evidence. Deployment names, grants,
 patterns, and custom payloads can be sensitive, and application-specific
 secrets can be stored under arbitrary names. Review any bundle before sharing
@@ -190,6 +197,8 @@ for broker backup and restore.
 | Exchange observations | Complete exchange array from the same broker/window | Selected policies when reported, exchanges omitted from definitions, and target presence for declared policy references |
 | Local host mapping | Caller-supplied `in_cluster_amqp_hosts` | Which hosted shovel endpoint candidates belong to this cluster |
 | Failure-domain mapping | Optional `failure_domains` on the resilience or aggregate audit | Caller-defined broker assignments for failure scenarios |
+| Quorum placement tag observations | Optional `node_tags` on the resilience or aggregate audit | Exact broker, tag key, and tag value evidence independent of caller-defined scenario domains |
+| Broker quorum placement fallback | Optional `quorum_placement_default` on auditor construction or replay | Separately captured RabbitMQ 4.4 application setting, including established absence |
 
 Supply queue and exchange observations together or omit both. The public facade
 requires the pair; policy-dependent routes may require it even when quorum

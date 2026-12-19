@@ -97,6 +97,7 @@ if TYPE_CHECKING:
         PolicyCoverage,
         PolicyExchangeReference,
         QueueNode,
+        QuorumPlacementDefault,
         ShovelNode,
         TopologyEdge,
     )
@@ -114,7 +115,7 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.principal_permissions import PrincipalPermissions
     from rabbitmq_management_sdk.topology.publication_reachability import PublicationReachability
     from rabbitmq_management_sdk.topology.queue_limits import QueueLimits, StreamRetention
-    from rabbitmq_management_sdk.topology.quorum_resilience import QuorumFailureScenario
+    from rabbitmq_management_sdk.topology.quorum_resilience import QuorumFailureScenario, QuorumNodeTag
     from rabbitmq_management_sdk.topology.routing_contracts import RoutingContract, RoutingContractResult
     from rabbitmq_management_sdk.topology.shovel_audit import CompetingShovelConsumers, ShovelSafety
     from rabbitmq_management_sdk.topology.topic_bindings import RedundantTopicBinding
@@ -194,6 +195,8 @@ class ClusterAuditor:
         cluster_label: Optional human-readable label for reports. It does not
             replace the broker's retained cluster name or affect the
             ``internal_cluster_id`` used in node identity.
+        quorum_placement_default: Separately captured broker application setting
+            for the fallback quorum placement tag key.
     """
 
     def __init__(
@@ -204,6 +207,7 @@ class ClusterAuditor:
         exchanges: Collection[ExchangeResponse] | None = None,
         in_cluster_amqp_hosts: Collection[str] = (),
         cluster_label: str | None = None,
+        quorum_placement_default: QuorumPlacementDefault | None = None,
         _exchange_listing_complete: bool = True,
     ) -> None:
         if (queues is None) != (exchanges is None):
@@ -222,6 +226,7 @@ class ClusterAuditor:
             retained_definitions,
             in_cluster_amqp_hosts=in_cluster_amqp_hosts,
             cluster_label=cluster_label,
+            quorum_placement_default=quorum_placement_default,
             observed_exchanges=exchanges if exchanges is not None else (),
             observed_queues=queues if queues is not None else (),
             exchange_listing_complete=exchanges is not None and _exchange_listing_complete,
@@ -275,6 +280,7 @@ class ClusterAuditor:
         exchanges_path: Path | None = None,
         in_cluster_amqp_hosts: Collection[str] = (),
         cluster_label: str | None = None,
+        quorum_placement_default: QuorumPlacementDefault | None = None,
     ) -> ClusterAuditor:
         """Load the definitions export and optional resource snapshots from disk.
 
@@ -286,6 +292,8 @@ class ClusterAuditor:
         Definitions must contain at least one definitions section. Older or
         manual definitions may omit version and format metadata, but error
         responses and explicitly incompatible export formats are rejected.
+        Supply ``quorum_placement_default`` when the broker application setting
+        was captured separately from these files.
 
         Raises:
             TopologyDefinitionsError: If the definitions schema or envelope
@@ -312,6 +320,7 @@ class ClusterAuditor:
             exchanges=exchanges,
             in_cluster_amqp_hosts=in_cluster_amqp_hosts,
             cluster_label=cluster_label,
+            quorum_placement_default=quorum_placement_default,
         )
 
     @staticmethod
@@ -765,6 +774,7 @@ class ClusterAuditor:
         *,
         failure_domains: Mapping[str, str] | None = None,
         scenarios: Collection[QuorumFailureScenario] = (),
+        node_tags: Collection[QuorumNodeTag] = (),
     ) -> QuorumResilienceReport:
         """Return quorum majority evidence, broker concentration, and scenario impacts.
 
@@ -772,12 +782,15 @@ class ClusterAuditor:
             failure_domains: Optional mapping from exact broker node names to
                 caller-defined domain names.
             scenarios: Explicit sets of failed broker nodes and/or domains.
+            node_tags: Offline node tag observations for configured placement domains.
 
         Returns:
             Captured and hypothetical majority counts for declared quorum
             queues. Missing data can leave a result unknown.
         """
-        return quorum_resilience(self._topology, failure_domains=failure_domains, scenarios=scenarios)
+        return quorum_resilience(
+            self._topology, failure_domains=failure_domains, scenarios=scenarios, node_tags=node_tags
+        )
 
     def audit(
         self,
@@ -787,16 +800,17 @@ class ClusterAuditor:
         scenarios: Collection[QuorumFailureScenario] = (),
         routing_contracts: Sequence[RoutingContract] = (),
         policy_contracts: Sequence[PolicyContract] = (),
+        node_tags: Collection[QuorumNodeTag] = (),
     ) -> TopologyAuditReport:
         """Return all supported findings for this definitions snapshot.
 
         The report is immutable and each sequence is deterministically
         ordered, making it suitable for comparisons, policy evaluation, and
-        reproducible CI output. Failure domains and scenarios are forwarded to
+        reproducible CI output. Failure domains, scenarios, and node tags are forwarded to
         :meth:`quorum_resilience`. Supply routing or policy contracts to evaluate them
         in one batch and include their results in the report.
         """
-        resilience = self.quorum_resilience(failure_domains=failure_domains, scenarios=scenarios)
+        resilience = self.quorum_resilience(failure_domains=failure_domains, scenarios=scenarios, node_tags=node_tags)
         structural_cycles = self.structural_cycles(max_cycles=max_cycles)
         message_loop_candidates = (
             self.message_loop_candidates(max_cycles=max_cycles)

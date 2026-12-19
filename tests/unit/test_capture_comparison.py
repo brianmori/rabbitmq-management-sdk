@@ -39,6 +39,7 @@ from rabbitmq_management_sdk.topology import (
     PolicySelectionStatus,
     QuorumFailureDomainChange,
     QuorumFailureScenario,
+    QuorumNodeTag,
     QuorumQueueDeclarationChange,
     QuorumResilienceComparison,
     QuorumResilienceComparisonRequest,
@@ -158,6 +159,67 @@ def test_compare_quorum_member_move_with_unchanged_declarations() -> None:
     (reversed_impact,) = reverse.scenarios[0].queues
     assert (reversed_impact.before, reversed_impact.after) == (impact.after, impact.before)
     assert not reversed_impact.member_majority_lost and not reversed_impact.observed_online_majority_lost
+
+
+def test_placement_policy_change_keeps_quorum_comparison_and_member_locations_independent() -> None:
+    members = ("a", "b", "c")
+
+    def auditor(key: str) -> ClusterAuditor:
+        return ClusterAuditor(
+            _capture(
+                rabbitmq_version="4.4.2",
+                queues=[_queue("worker", _VHOST, **{"x-queue-type": "quorum"})],
+                exchanges=[],
+                bindings=[],
+                policies=[
+                    _policy(
+                        "placement",
+                        "^worker$",
+                        "quorum_queues",
+                        1,
+                        vhost=_VHOST,
+                        definition={"member-placement-tag": key},
+                    )
+                ],
+            ),
+            queues=[
+                _observed_queue(
+                    "worker",
+                    _VHOST,
+                    members=members,
+                    leader="a",
+                    online=members,
+                    policy="placement",
+                    operator_policy=None,
+                )
+            ],
+            exchanges=[],
+        )
+
+    before, after = auditor("az"), auditor("rack")
+    tags = [
+        QuorumNodeTag(node, key, value)
+        for key, domains in (("az", ("west", "west", "east")), ("rack", ("r1", "r2", "r3")))
+        for node, value in zip(members, domains, strict=True)
+    ]
+    (old,) = before.quorum_resilience(node_tags=tags).queues
+    (new,) = after.quorum_resilience(node_tags=tags).queues
+    assert old.member_placement_tag.value == "az" and new.member_placement_tag.value == "rack"
+    assert old.queue.quorum_placement == new.queue.quorum_placement
+    assert old.queue.replication_factor == new.queue.replication_factor == 3
+    assert old.placement_domains is not None and new.placement_domains is not None
+    assert sorted(group.member_count for group in old.placement_domains.groups) == [1, 2]
+    assert [group.member_count for group in new.placement_domains.groups] == [1, 1, 1]
+    assert before.topology.all_node_ids == after.topology.all_node_ids and before.topology.edges == after.topology.edges
+    assert before.structural_cycles() == after.structural_cycles()
+
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[_ZONE_LOSS], before_failure_domains=_ZONES, after_failure_domains=_ZONES
+    )
+    comparison = compare_captures(before, after, quorum_resilience=request).quorum_resilience
+    assert comparison is not None and comparison.queues == () and comparison.failure_domains == ()
+    (scenario,) = comparison.scenarios
+    assert scenario.queues == ()
 
 
 def test_compare_quorum_failure_domain_edit_independently_of_placement() -> None:

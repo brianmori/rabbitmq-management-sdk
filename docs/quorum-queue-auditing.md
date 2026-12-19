@@ -11,6 +11,11 @@ and exposes queue delivery evidence alongside it.
 The `configuration` is also retained on `QueueNode.quorum_delivery` as an
 optional, frozen `QuorumDeliveryConfiguration`.
 
+For RabbitMQ 4.4 member placement tags and shared failure domains, use
+`quorum_resilience()`. It records current placement intent and groups captured
+members with separately supplied node-tag observations.
+[Quorum placement domains](quorum-resilience.md#group-members-by-the-configured-placement-tag)
+
 Configuration survives trusted same-version pickle transfer and
 `ClusterAuditor.from_topology()`. It changes resource attributes, equality, and
 hashing without changing `NodeId`, edges, or cycle paths. A manually constructed

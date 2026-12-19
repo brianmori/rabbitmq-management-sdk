@@ -50,6 +50,7 @@ _POLICY_MERGES: dict[str, _Merge] = {
     "max-length-bytes": "min",
     "message-ttl": "min",
     "expires": "min",
+    "member-placement-tag": "right",
 }
 _MAX_DECLARED_EXPIRY_MS = 315_360_000_000
 _OBSERVED_ARGUMENT_KEYS = {
@@ -138,9 +139,14 @@ def _entry(
     evidence = (ConfigurationEvidence(source, key, scalar, name),)
     if scalar is None:
         return _unknown(ConfigurationUncertainty.CAPTURED_NULL, evidence)
-    if minimum is not None and (type(scalar) is not int or scalar < minimum):
-        return _unknown(ConfigurationUncertainty.INVALID_VALUE, evidence)
-    if key in {"x-message-ttl", "x-expires"} and type(scalar) is int and scalar > _MAX_DECLARED_EXPIRY_MS:
+    invalid_number = minimum is not None and (type(scalar) is not int or scalar < minimum)
+    invalid_duration = (
+        key in {"x-message-ttl", "x-expires"} and type(scalar) is int and scalar > _MAX_DECLARED_EXPIRY_MS
+    )
+    invalid_tag = key in {"x-member-placement-tag", "member-placement-tag", "quorum_queue_member_placement_tag"} and (
+        type(scalar) is not str or not scalar or _is_opaque_capture_text(scalar)
+    )
+    if invalid_number or invalid_duration or invalid_tag:
         return _unknown(ConfigurationUncertainty.INVALID_VALUE, evidence)
     return _known(scalar, evidence)
 
@@ -251,7 +257,10 @@ class _Resolver:
             return merged
         effective = self.observed.effective_policy_definition
         if effective is None:
-            return _unknown(ConfigurationUncertainty.CAPTURED_NULL, merged.evidence)
+            evidence = merged.evidence
+            if key == "member-placement-tag":
+                evidence = (*evidence, ConfigurationEvidence(ConfigurationSource.EFFECTIVE_POLICY, key, None))
+            return _unknown(ConfigurationUncertainty.CAPTURED_NULL, evidence)
         captured = _entry(effective.root, key, ConfigurationSource.EFFECTIVE_POLICY, minimum=minimum)
         if (
             minimum is not None
@@ -262,10 +271,19 @@ class _Resolver:
             )
         ):
             return _unknown(ConfigurationUncertainty.CONFLICTING_EVIDENCE, (*merged.evidence, *captured.evidence))
-        if merged.status != ConfigurationStatus.UNKNOWN and (
-            captured.status != merged.status or captured.value != merged.value
+        if (
+            merged.status != ConfigurationStatus.UNKNOWN
+            and (captured.status != merged.status or captured.value != merged.value)
+        ) or (
+            key == "member-placement-tag"
+            and regular.status == ConfigurationStatus.KNOWN
+            and captured.status == ConfigurationStatus.UNSET
         ):
-            return _unknown(ConfigurationUncertainty.CONFLICTING_EVIDENCE, (*merged.evidence, *captured.evidence))
+            return _unknown(
+                ConfigurationUncertainty.CONFLICTING_EVIDENCE,
+                (*merged.evidence, *captured.evidence),
+                captured.uncertainties if key == "member-placement-tag" else (),
+            )
         return ConfigurationValue(
             captured.value, captured.status, (*merged.evidence, *captured.evidence), captured.uncertainties
         )
@@ -278,18 +296,36 @@ class _Resolver:
 
     def _argument(self, key: str, *, minimum: int | None) -> _Value:
         if "arguments" in self.queue.model_fields_set:
-            return _entry(self.queue.arguments.root, key, ConfigurationSource.QUEUE_ARGUMENT, minimum=minimum)
+            setting = _entry(self.queue.arguments.root, key, ConfigurationSource.QUEUE_ARGUMENT, minimum=minimum)
+            return self._check_placement_argument(setting) if key == "x-member-placement-tag" else setting
         observed = self._observed_arguments
         if observed is None or key not in _OBSERVED_ARGUMENT_KEYS.get(self.queue_type, ()):
             return _unknown(ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED)
-        # Earlier serializers discarded these quorum durations. An omitted key leaves the argument unknown.
-        if self.queue_type == "quorum" and key in {"x-message-ttl", "x-expires"} and key not in observed:
+        # Earlier serializers discarded these fields, so an omitted key leaves the argument unknown.
+        if (
+            self.queue_type == "quorum"
+            and key in {"x-message-ttl", "x-expires", "x-member-placement-tag"}
+            and key not in observed
+        ):
             return _unknown(ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED)
         setting = _entry(observed, key, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, minimum=minimum)
         choices = _OBSERVED_QUORUM_ARGUMENT_CHOICES.get(key) if self.queue_type == "quorum" else None
         if choices is not None and setting.status == ConfigurationStatus.KNOWN and setting.value not in choices:
             return _unknown(ConfigurationUncertainty.INVALID_VALUE, setting.evidence)
         return setting
+
+    def _check_placement_argument(self, setting: _Value) -> _Value:
+        key = "x-member-placement-tag"
+        observed = self._observed_arguments
+        if observed is None or key not in observed:
+            return setting
+        captured = _entry(observed, key, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT)
+        evidence = (*setting.evidence, *captured.evidence)
+        declared = self.queue.arguments.root
+        declared_value = declared.get(key)
+        if key not in declared or type(declared_value) is not type(observed[key]) or declared_value != observed[key]:
+            return _unknown(ConfigurationUncertainty.CONFLICTING_EVIDENCE, evidence)
+        return replace(setting, evidence=evidence)
 
     def setting(self, key: str, mode: _Merge = "min", *, minimum: int | None = None) -> _Value:
         return _merge(self._argument(f"x-{key}", minimum=minimum), self._policy(key, minimum=minimum), mode)

@@ -239,7 +239,7 @@ separate configuration issue:
 | `policy_exchange_references` | Captured policies' dead-letter and alternate exchange targets and their presence in the same vhost. | Review missing targets and replay captures with incomplete exchange listings. |
 | `policy_contracts` | Optional verdicts for required policy selections, effective byte ceilings, and configured dead-letter exchanges. | Inspect each condition's evidence before deciding how to handle violations or uncertainty. |
 | `quorum_delivery_configuration` | Per-quorum delivery settings, evidence, uncertainty, and advisory facts. | Review retry behavior, counted-delivery limits, timeouts, and dead-letter strategy alongside cycle findings. |
-| `quorum_resilience` | Quorum majority thresholds, reported online margins, broker placement, and explicit failure scenarios. | Review captured member and leader concentration and which queues would lose a majority under the supplied scenario. |
+| `quorum_resilience` | Quorum majority thresholds, reported online margins, broker placement, RabbitMQ 4.4 tag groups, and explicit failure scenarios. | Review member concentration and the remaining configured and reported-online majorities after a modeled loss. |
 | `shovels_with_unconfirmed_endpoints` | A shovel endpoint was not confirmed local. | Check `in_cluster_amqp_hosts`, URI support, and whether the endpoint belongs to another broker. |
 | `shovels_with_unresolved_vhost` | The auditor could not determine a shovel endpoint's virtual host. | Inspect the shovel URI and address settings. |
 
@@ -303,7 +303,7 @@ pagination, publication, sanitization, and audit replay with saved evidence.
 | `compare_captures(before, after).vhost_capacity` | Retained vhost limits, distinct queue declarations, and queue section presence | Changes use the shared vhost scope. The signed difference uses a finite queue cap and captured declarations. Topology-only replay retains limits and reports a count gap. | [Offline example](capture-comparison.md#compare-vhost-limits-and-captured-queue-counts), [implementation](../src/rabbitmq_management_sdk/client/_vhost_capacity_comparison.py), [unit tests](../tests/unit/test_capture_comparison.py), [replay and trusted transfer](../tests/integration/test_audit_capture.py) |
 | `compare_captures(before, after, policy_contracts=...).policy_contracts` | Caller-supplied queue contracts and each graph's retained policy selections and effective settings | Each side evaluates its own capture scope. An excluded vhost yields an undetermined outcome with a scope gap. Evaluated outcomes retain condition evidence, including after trusted topology transfer. | [Offline example](capture-comparison.md#compare-policy-contract-outcomes), [unit tests](../tests/unit/test_capture_comparison.py), [bundle replay](../tests/integration/test_audit_capture.py) |
 | `quorum_delivery_configuration` | Declared quorum queues; captured 4.2, 4.3, or 4.4 version, arguments, and selected/effective policy evidence | Known/unset/unknown/inapplicable differ; missing global defaults stay unknown; retry/timeouts inapplicable on 4.2 | [Resolver](../src/rabbitmq_management_sdk/topology/quorum_configuration.py), [advisories](../src/rabbitmq_management_sdk/topology/quorum.py), [unit tests](../tests/unit/test_quorum_configuration.py), [captures](../tests/integration/test_quorum_configuration_captures.py), [live audit](../tests/live/test_quorum_audit.py), [live configuration](../tests/live/test_quorum_configuration.py) |
-| `quorum_resilience` | Declared quorum queues, captured member/leader/online identities, and optional caller domain assignments and failure scenarios | Missing placement or domain data can leave conclusions unknown; reported online majority describes the capture | [Resilience analysis](../src/rabbitmq_management_sdk/topology/quorum_resilience.py), [unit tests](../tests/unit/test_quorum_resilience.py), [captures](../tests/integration/test_quorum_resilience_captures.py) |
+| `quorum_resilience` | Declared quorum queues, captured member/leader/online identities, RabbitMQ 4.4 placement-tag configuration and optional offline node-tag observations, and independent caller scenarios | Missing placement or domain data can leave conclusions unknown. Domain loss uses the original majority. Reported online evidence describes the capture. | [Tag resolver](../src/rabbitmq_management_sdk/topology/quorum_placement.py), [resilience analysis](../src/rabbitmq_management_sdk/topology/quorum_resilience.py), [unit tests](../tests/unit/test_quorum_resilience.py), [captures](../tests/integration/test_quorum_resilience_captures.py) |
 | `compare_captures(before, after, quorum_resilience=...).quorum_resilience` | Optional request with shared scenarios, independent domain assignments, and each capture's retained quorum placement | Compares within the shared vhost scope. Queue lifecycle changes require declarations. Only a known majority-to-minority transition establishes modeled loss. | [Offline example](capture-comparison.md#compare-quorum-resilience-across-captures), [implementation](../src/rabbitmq_management_sdk/client/_quorum_resilience_comparison.py), [unit tests](../tests/unit/test_capture_comparison.py), [capture replay](../tests/integration/test_quorum_resilience_captures.py), [saved bundles and trusted transfer](../tests/integration/test_audit_capture.py) |
 
 Shared checks belong in [public model tests](../tests/unit/test_models.py),
@@ -615,8 +615,10 @@ complete example and the versioned resolution rules.
 Use `auditor.quorum_resilience()` or the identically named report field for
 per-queue majority and failure margins and per-broker member and leader
 concentration. Both `quorum_resilience()` and `audit()` accept
-`failure_domains` and `scenarios` for evaluating explicit losses. See the
-[RabbitMQ 4.2 and 4.3 resilience guide](quorum-resilience.md).
+`failure_domains` and `scenarios` for evaluating explicit losses. Pass
+`node_tags` to group RabbitMQ 4.4 quorum members by the resolved tag key and
+evaluate loss of each observed domain independently.
+[Quorum resilience guide](quorum-resilience.md)
 
 ### Effective dead-letter coverage
 

@@ -1,4 +1,4 @@
-# Audit quorum resilience on RabbitMQ 4.2 and 4.3
+# Audit quorum resilience on RabbitMQ 4.2, 4.3, and 4.4
 
 An `orders` queue with three members needs two for a majority. If all three
 are reported online, the observed failure margin is one. If two members share
@@ -47,6 +47,87 @@ queue identities and counts. Counts can be partial when evidence is missing
 for any queue. The optional `failure_domains` map uses exact broker node names
 as keys and caller-defined zone, rack, or other shared-failure labels as values.
 A broker without a map entry has `failure_domain=None`.
+
+## Group members by the configured placement tag
+
+On RabbitMQ 4.4, `QuorumQueueResilience.member_placement_tag` exposes the
+current tag key and its `ConfigurationValue` evidence. The selected operator
+policy takes precedence over the selected regular policy, and the merged
+policy takes precedence over `x-member-placement-tag`. A captured effective
+policy can fill in missing selection evidence. A contradiction with resolved
+policy evidence leaves the key unknown. The SDK uses the broker's selected
+policy names to resolve the declarations.
+[RabbitMQ 4.4.2 policy merge](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_quorum_queue.erl#L281-L284),
+[placement key lookup](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_queue_location.erl#L315-L324)
+
+If neither policy nor argument supplies a key, RabbitMQ checks its
+`quorum_queue_member_placement_tag` application setting. Supply
+`quorum_placement_default=QuorumPlacementDefault("az")` when building or
+loading an auditor if you captured that setting for this placement context.
+`QuorumPlacementDefault(None)` records that the captured setting was unset.
+Omitting the evidence leaves the fallback unknown. Supply this setting
+separately from the standard definitions export. The resolved evidence lives
+on `QueueNode.quorum_member_placement_tag` and survives trusted topology
+transfer. RabbitMQ 4.2 and 4.3 mark this setting inapplicable.
+[4.4.2 application setting lookup](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_queue_location.erl#L315-L324)
+
+Pass `node_tags` to `quorum_resilience()` or `audit()` as
+`QuorumNodeTag(broker, key, value)` observations from the same capture window.
+The audit matches the exact broker name from `members` and the exact resolved
+tag key. These observations are independent of the `failure_domains` map
+used by explicit caller scenarios. Repeating an identical observation has
+no effect. Missing values, explicit nulls, and conflicting observations leave
+members unmapped. `placement_domains` retains the relevant observations,
+the unmapped and conflicting member names, and known groups in domain order.
+When membership is unavailable, `unmapped_members` is `None` and the group
+list is empty. For manually constructed nodes, grouping requires explicit
+placement configuration.
+
+Each group reports its member count, any captured leader in the group, and
+its reported online members when available. `remaining_member_count` and
+`remaining_online_count` describe loss of that single domain. The `loss`
+outcome tests the remaining configured and reported-online groups against
+the original majority. A result that depends on unmapped members or unavailable
+online evidence stays unknown. Members sharing a domain indicate concentration.
+Evaluating a policy violation requires a placement requirement and enough
+evidence to apply it. Current intent and tag data describe the capture window.
+RabbitMQ chooses initial members at declaration time. Establishing placement
+intent at creation requires evidence from that time.
+[RabbitMQ 4.4.2 declaration-time placement](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_quorum_queue.erl#L348-L371)
+
+Run this synthetic three-member example with the SDK installed. The two
+members tagged `west` leave one survivor when that domain is lost.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor, QueueResponse
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+from rabbitmq_management_sdk.topology import QuorumNodeTag
+
+arguments = {"x-queue-type": "quorum", "x-member-placement-tag": "az"}
+declaration = {"name": "orders", "vhost": "/", "durable": True, "auto_delete": False, "arguments": arguments}
+definitions = ClusterDefinitionsResponse.model_validate({
+    "rabbitmq_version": "4.4.2", "queues": [declaration], "policies": [], "parameters": [],
+})
+members = ["rabbit@a", "rabbit@b", "rabbit@c"]
+queue = QueueResponse.model_validate({
+    **declaration, "type": "quorum", "node": members[0], "state": "running",
+    "members": members, "online": members, "leader": members[0],
+})
+auditor = ClusterAuditor(definitions, queues=[queue], exchanges=[])
+(result,) = auditor.quorum_resilience(node_tags=[
+    QuorumNodeTag("rabbit@a", "az", "west"),
+    QuorumNodeTag("rabbit@b", "az", "west"),
+    QuorumNodeTag("rabbit@c", "az", "east"),
+]).queues
+assert result.required_majority == 2 and result.placement_domains is not None
+for group in result.placement_domains.groups:
+    print(group.domain, group.member_count, group.remaining_member_count, group.loss.member_majority_after_failure)
+```
+
+```text
+east 1 2 True
+west 2 1 False
+```
 
 ## Evaluate explicit failure scenarios
 
@@ -130,3 +211,7 @@ five-member groups, correlated zone loss, leader loss, incomplete placement,
 and trusted graph transfer using explicit multi-broker inputs. See the
 [capture tests](../tests/integration/test_quorum_resilience_captures.py) and
 [scenario tests](../tests/unit/test_quorum_resilience.py).
+
+The [4.4.2 placement replay](../tests/integration/quorum-configuration/4.4.2/README.md#member-placement-tag-replay)
+establishes configuration and observed membership on one broker. Synthetic
+tests provide the multi-broker tag layouts for the loss calculations.

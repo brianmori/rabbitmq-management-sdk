@@ -56,7 +56,9 @@ from rabbitmq_management_sdk.topology import (
     QueueTypeInventory,
     QuorumConfigurationIssue,
     QuorumDeliveryConfiguration,
+    QuorumNodeTag,
     QuorumPlacement,
+    QuorumPlacementDefault,
     QuorumQueueConfiguration,
     ResourceEndpoint,
     RoutingCondition,
@@ -545,6 +547,17 @@ class TestQueueLimitsConfiguration:
 
 
 class TestQueueNode:
+    def test_quorum_member_placement_tag_metadata_requires_a_quorum_queue(self) -> None:
+        tag = ConfigurationValue("az", ConfigurationStatus.KNOWN, (), ())
+        identifier = NodeId("v", "q", NodeKind.QUEUE)
+        with pytest.raises(TopologyValidationError, match="requires a quorum queue"):
+            QueueNode(identifier, "classic", True, quorum_member_placement_tag=tag)
+        node = QueueNode(identifier, "quorum", True, quorum_member_placement_tag=tag)
+        assert node.id == identifier and node.replication_factor is None
+        assert pickle.loads(pickle.dumps(node)) == node
+        with pytest.raises(TopologyValidationError, match="nonempty string"):
+            QueueNode(identifier, "quorum", True, quorum_member_placement_tag=replace(tag, value=""))
+
     def test_unresolved_dead_letter_exchange_requires_unknown_route(self) -> None:
         node = _queue("v", "q")
         unknown = replace(node, dead_letter_route_unknown=True, unresolved_dead_letter_exchange="")
@@ -652,6 +665,20 @@ class TestQueueNode:
 
 
 class TestQuorumConfigurationValues:
+    def test_node_tag_and_broker_default_keep_exact_spelling(self) -> None:
+        tag = QuorumNodeTag("rabbit@West", " AZ ", " us-west-1a ")
+        assert pickle.loads(pickle.dumps(tag)) == tag
+        assert (tag.broker, tag.key, tag.value) == ("rabbit@West", " AZ ", " us-west-1a ")
+        assert QuorumPlacementDefault(" AZ ").tag_key == tag.key
+        assert QuorumPlacementDefault(None).tag_key is QuorumNodeTag("rabbit@West", " AZ ", None).value is None
+        with pytest.raises(FrozenInstanceError):
+            tag.value = "east"  # type: ignore[misc]
+        with pytest.raises(TopologyValidationError, match="nonempty string"):
+            QuorumPlacementDefault("")
+        for broker, key, value in (("", "az", "east"), ("a", "", "east"), ("a", "az", "")):
+            with pytest.raises(TopologyValidationError, match="nonempty string"):
+                QuorumNodeTag(broker, key, value)
+
     @pytest.mark.parametrize(
         "values",
         [
