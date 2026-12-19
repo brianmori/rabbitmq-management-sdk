@@ -474,6 +474,9 @@ kind, routing key, and normalized arguments. When duplicate rows normalize to
 the same edge, an explicitly supplied map retains its evidence regardless of
 row order. The [topic binding audit](exchange-routing-coverage.md#find-redundant-literal-topic-bindings)
 uses both fields to require explicit empty maps.
+The [topic binding redeclaration check](declaration-compatibility.md#check-topic-binding-redeclarations)
+uses the same original edges with a separate target release. Captured keys
+stay in the graph even when they exceed the target limit.
 
 Only binding edges may carry `arguments`. Alternate-exchange edges cannot
 carry a configured routing key because the message retains its existing key.

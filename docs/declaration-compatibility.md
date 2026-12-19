@@ -1,10 +1,11 @@
-# Binding durability and RabbitMQ 4.3 queue declarations
+# Binding durability and redeclaration compatibility
 
 Use `ClusterAuditor.binding_durability()` to read the endpoint flags of
 captured bindings. Use `ClusterAuditor.queue_declaration_compatibility()`
 to check non-durable classic queue declarations against the RabbitMQ 4.3
-default. Both work offline on 4.2, 4.3, or 4.4 captures, including through
-`ClusterAuditor.from_topology()`. The aggregate `audit()` report includes both.
+default. Use `ClusterAuditor.topic_binding_compatibility()` to check the
+standalone `#` wildcard limit on a target release. All three work offline,
+including through `ClusterAuditor.from_topology()`, and appear in `audit()`.
 
 ## Read the findings together
 
@@ -102,6 +103,75 @@ declared-queue report. The capture can omit temporary queues. [Capture contract]
 The status addresses a declaration request under one default setting. It
 does not assess whether a captured queue is currently operating or whether
 any other declaration constraint would apply.
+
+## Check topic binding redeclarations
+
+A topic exchange captured on 4.2.9 can have a binding with key `a.#.b.#.#`.
+Recreating it on 4.3.9 or 4.4.2 fails because it has three standalone `#`
+words and those releases allow two. The audit splits the key at literal
+dots. Adjacent `#` words count individually. An embedded `#` such as `c#`,
+an asterisk, and an empty word contribute zero. For example, `a.#.b.#.c#`
+counts two. Both queue and exchange destinations use the same rule.
+[4.2.9 validator](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_exchange_type_topic.erl#L45-L48),
+[4.3.9 validator](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbit/src/rabbit_exchange_type_topic.erl#L30-L69),
+[4.4.2 validator](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_exchange_type_topic.erl#L30-L69)
+
+The default target is `4.4.2`. Use `topic_binding_compatibility(target_version=...)`
+or `audit(topic_binding_target_version=...).topic_binding_compatibility` to
+select an exact stable release. The classic-queue check still uses the fixed
+4.3 default. `captured_broker_versions` retains the source version evidence.
+The target determines the rule independently of that evidence.
+
+| Target releases checked in source | Standalone `#` cap |
+| --- | --- |
+| 4.2.9 and 4.3.0 through 4.3.4 | No cap from this validator |
+| 4.3.5 through 4.3.9 and 4.4.0 through 4.4.2 | Two |
+
+The 4.3 patch boundary is 4.3.5. Other targets, including suffixed versions,
+have `target_verified=False`. A `limit` of `None` can indicate an unverified
+rule or a verified target without this cap. Check `target_verified` to tell
+which applies. The live suite exercises 4.2.9, 4.3.9, and 4.4.2.
+[4.3.4 validator](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.4/deps/rabbit/src/rabbit_exchange_type_topic.erl#L49-L50),
+[4.3.5 validator](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.5/deps/rabbit/src/rabbit_exchange_type_topic.erl#L30-L69)
+
+`TopicBindingCompatibilityReport.bindings` retains each original edge in
+`edge_sort_key` order. Parallel arguments and dangling destinations remain
+visible. A confirmed topic source with a known key yields `within_limit` or
+`exceeds_limit` for a verified target. A missing or conflicting source type
+yields `source_type_unknown`. An unavailable key on a normalized binding gives
+`routing_key_not_captured`. An unverified target gives `target_unverified` when
+the source and key are known. Use `indeterminate_bindings` to inspect those gaps and
+`incompatible_bindings` for confirmed excesses. `bindings_captured` records
+whether the definitions supplied the binding section. Direct exchanges can
+use the same key text and fall outside the topic check. Routing and cycle
+analysis still use the original capture.
+
+Run this example from the repository root with the SDK installed. It replays
+accepted 4.2.9 binding declarations against two later targets.
+
+```python
+from pathlib import Path
+
+from rabbitmq_management_sdk import ClusterAuditor
+
+path = Path("tests/integration/declaration-compatibility/rmq-4.2.9-topic-bindings.json")
+auditor = ClusterAuditor.from_files(path)
+for target in ("4.2.9", "4.3.9", "4.4.2"):
+    result = auditor.topic_binding_compatibility(target_version=target)
+    print(result.captured_broker_versions[0], result.target_version, len(result.incompatible_bindings))
+```
+
+```text
+4.2.9 4.2.9 0
+4.2.9 4.3.9 2
+4.2.9 4.4.2 2
+```
+
+The two incompatibilities are the same three-wildcard key on the two topic
+bindings, one to a queue and one to an exchange. Each result describes the
+standalone wildcard rule. Destination existence and other declaration
+constraints are separate considerations.
+[Topic binding replay provenance](../tests/integration/declaration-compatibility/README.md#topic-binding-wildcard-limit-replay)
 
 ## Disposable broker evidence
 

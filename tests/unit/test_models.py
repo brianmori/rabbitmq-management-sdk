@@ -73,6 +73,7 @@ from rabbitmq_management_sdk.topology import (
     ShovelEndpointTransport,
     ShovelNode,
     ShovelTransport,
+    TopicBindingCompatibility,
     TopologyEdge,
     TopologyNode,
     VhostLimit,
@@ -1004,6 +1005,23 @@ class TestShovelNode:
 # ---------------------------------------------------------------------------
 # TopologyEdge
 # ---------------------------------------------------------------------------
+
+
+class TestTopicBindingCompatibility:
+    def test_requires_captured_binding_edge_and_is_frozen(self) -> None:
+        source = NodeId("v", "source", NodeKind.EXCHANGE)
+        target = NodeId("v", "target", NodeKind.EXCHANGE)
+        edge = TopologyEdge(source, target, EdgeKind.BINDING, "")
+        row = TopicBindingCompatibility(edge, "4.4.2", True)
+        assert row.routing_key == "" and row.hash_wildcard_count == 0 and row.limit == 2
+        assert pickle.loads(pickle.dumps(row)) == row
+        with pytest.raises(FrozenInstanceError):
+            row.target_version = "4.2.9"  # type: ignore[misc]
+        with pytest.raises(TopologyValidationError, match="nonempty string"):
+            replace(row, target_version="")
+        alternate = TopologyEdge(source, target, EdgeKind.ALTERNATE_EXCHANGE)
+        with pytest.raises(TopologyValidationError, match="binding TopologyEdge"):
+            replace(row, binding=alternate)
 
 
 class TestTopologyEdge:
