@@ -121,13 +121,17 @@ during cleanup; other cleanup failures should remain visible.
 
 The [cross-version topology profiles](integration/topology_profiles/README.md)
 provide complete sanitized 1,000-node and 5,000-node captures on RabbitMQ
-4.2.9 and the historical 4.3.8 pin, a shared offline benchmark, and separate quorum failover evidence.
+4.2.9, 4.3.8, and 4.4.2, a shared offline benchmark, and separate three-node
+quorum failover evidence. The 4.3.8 capture pin and replay seed are historical.
+The disposable live suite uses 4.3.9.
 Load the standalone definitions, queues, and exchanges directly from the
 same profile folder. The benchmark and tests also use the stored manifest
 to verify and replay each capture. The same directory's
 [replay fixtures](integration/topology_profiles/replay) supply fixed API
 responses for focused regressions and the small definitions export that seeds
 the profile generator. General audit examples use the `complex-topology` profile.
+Profile replay and benchmarking run without Docker. Generation is opt-in and
+uses a fresh output directory for review before promotion.
 
 Other captures are grouped by the evidence they supply.
 

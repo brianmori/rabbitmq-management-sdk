@@ -380,10 +380,20 @@ Keep each bundle's stated scope and exceptions when reusing its evidence.
 ## Regenerate deliberately and verify the boundary
 
 The [cross-version topology profiles](../tests/integration/topology_profiles/README.md)
-store definitions, queues, and exchanges as standalone JSON. The repository's
-replay tools combine those files with the stored manifest to verify the original
-bundle hash and exercise the saved-bundle API. A separate provenance file records
-the broker image, enabled plugins, and live probe results.
+store definitions, queues, and exchanges as standalone JSON for RabbitMQ
+4.2.9, 4.3.8, and 4.4.2. The repository's replay tools combine those files
+with the stored manifest to verify the original bundle hash and exercise the
+saved-bundle API. A separate provenance file records the broker image,
+enabled plugins, and live probe results. The 4.3.8 seed and historical
+captures retain their original bytes. The 4.3.9 live pin is validated separately.
+
+The three-node quorum profiles record a separate capture window for each
+side of a graceful application stop. The before and after observations retain
+the same queue members and the reported change in leader and online members.
+Default cluster names can differ when the collector switches to a surviving
+broker. The live probe identifies the stopped broker and the two delivered
+payloads in the 4.4.2 provenance.
+[Quorum failover evidence](quorum-resilience.md#verification)
 
 Ordinary tests should replay checked-in evidence, not regenerate it. Follow the
 bundle's explicit recapture procedure against a disposable broker, review the

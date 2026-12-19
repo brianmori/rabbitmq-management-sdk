@@ -1,0 +1,60 @@
+{
+  "broker_version": "4.4.2",
+  "docker_image_id": "sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5",
+  "enabled_plugins": [
+    "rabbitmq_consistent_hash_exchange",
+    "rabbitmq_jms_topic_exchange",
+    "rabbitmq_management",
+    "rabbitmq_management_agent",
+    "rabbitmq_prometheus",
+    "rabbitmq_random_exchange",
+    "rabbitmq_recent_history_exchange",
+    "rabbitmq_shovel",
+    "rabbitmq_shovel_management",
+    "rabbitmq_web_dispatch"
+  ],
+  "source_profile": "complex-topology",
+  "nodes": 1000,
+  "edges": 770,
+  "shovels_running": 24,
+  "transient_queue_outcome": "denied_by_transient_nonexcl_rule",
+  "live_probes": {
+    "cross_vhost_delivery": true,
+    "alternate_delivery": true,
+    "dead_letter_delivery": true,
+    "internal_relay_delivery": true,
+    "internal_direct_publish_refused": true,
+    "permission_outcomes": [
+      "accepted",
+      "refused",
+      "accepted",
+      "accepted",
+      "refused"
+    ],
+    "delayed_retry_observed": true,
+    "fanout_deliveries": {
+      "profile": 32
+    },
+    "topic_deliveries": {
+      "orders.eu.created": 3,
+      "orders": 1,
+      "orders.us.eu.created": 1,
+      "billing.eu.created": 0
+    },
+    "competing_deliveries": {
+      "two_cross_vhost": {
+        "consumers": 2,
+        "delivered": 24
+      },
+      "two_local": {
+        "consumers": 2,
+        "delivered": 24
+      },
+      "three_cross_vhost": {
+        "consumers": 3,
+        "delivered": 24
+      }
+    }
+  },
+  "sha256": "bc92576050cf5ecef94eb2b5b513717f32150e2375230304ffa9339557c00111"
+}

@@ -205,8 +205,8 @@ empty scenario list compares placement without modeling a failure.
 ## Verification
 
 Capture tests replay the RabbitMQ 4.2.9 queue listings with and without
-statistics and the [RabbitMQ 4.3.8 complex profile](../tests/integration/topology_profiles/captures/4.3.8/complex-topology).
-These are single-broker captures. Unit tests exercise one- through
+statistics and the 4.3.8 and 4.4.2 complex profiles. These are single-broker
+captures. Unit tests exercise one- through
 five-member groups, correlated zone loss, leader loss, incomplete placement,
 and trusted graph transfer using explicit multi-broker inputs. See the
 [capture tests](../tests/integration/test_quorum_resilience_captures.py) and
@@ -215,3 +215,15 @@ and trusted graph transfer using explicit multi-broker inputs. See the
 The [4.4.2 placement replay](../tests/integration/quorum-configuration/4.4.2/README.md#member-placement-tag-replay)
 establishes configuration and observed membership on one broker. Synthetic
 tests provide the multi-broker tag layouts for the loss calculations.
+
+The separate three-node 4.4.2 probe declares a quorum queue with an explicit
+initial group size of three and verifies the broker echoes the argument.
+It stops the RabbitMQ application on the observed disposable leader with
+`rabbitmqctl stop_app`, then takes a capture from a survivor. The new leader
+is one of the other two online members. The required majority stays at two
+and the observed margin falls from one to zero. Live reads verify messages
+published before and after the stop. Offline replay checks the recorded
+placement and majority from each bundle.
+[Captures and provenance](../tests/integration/topology_profiles/captures/4.4.2/quorum-failover)
+· [Reproduction commands](../tests/integration/topology_profiles/README.md#replay-benchmark-and-recapture)
+· [RabbitMQ CLI reference](https://www.rabbitmq.com/docs/man/rabbitmqctl.8#stop_app).

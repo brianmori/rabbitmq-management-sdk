@@ -55,7 +55,10 @@ class ClusterMember:
 
 
 def _docker(*args: str, timeout: int = 120) -> str:
-    result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
+    try:
+        result = subprocess.run(["docker", *args], capture_output=True, text=True, timeout=timeout, check=False)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Disposable broker command timed out: docker {args[0]}") from None
     if result.returncode:
         raise RuntimeError(f"Disposable broker command failed: docker {args[0]} ({result.returncode})")
     return result.stdout.strip()
@@ -106,7 +109,7 @@ def _broker(version: str, member: ClusterMember | None = None) -> Iterator[tuple
         )
         port = int(_docker("port", container, "15672/tcp").removeprefix("127.0.0.1:"))
         image_id = _docker("inspect", "--format", "{{.Image}}", container)
-        enabled = _docker("exec", container, "rabbitmq-plugins", "list", "-e", "-m").splitlines()
+        enabled = _docker("exec", container, "rabbitmq-plugins", "-q", "list", "-e", "-m").splitlines()
         yield container, port, image_id, sorted(enabled)
     finally:
         _docker("stop", container, timeout=45)
@@ -166,7 +169,7 @@ def _provision(api: ManagementAPI, scenario: Scenario, version: str, container: 
     expected = "accepted" if version == "4.2.9" else "denied_by_transient_nonexcl_rule"
     if declaration != expected:
         raise RuntimeError("Unexpected transient classic declaration result")
-    if version == "4.3.8":
+    if declaration == "denied_by_transient_nonexcl_rule":
         _request(
             api,
             "PUT",
@@ -351,7 +354,7 @@ def _probe(api: ManagementAPI, container: str, version: str, profile: str) -> di
         "internal_relay_delivery": True,
         "internal_direct_publish_refused": True,
         "permission_outcomes": outcomes,
-        "delayed_retry_observed": _probe_retry(api) if version == "4.3.8" else None,
+        "delayed_retry_observed": _probe_retry(api) if version != "4.2.9" else None,
         "fanout_deliveries": fanout,
         "topic_deliveries": _probe_topic(api),
         "competing_deliveries": _probe_competition(api),

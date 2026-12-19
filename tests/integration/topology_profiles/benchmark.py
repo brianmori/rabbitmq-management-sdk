@@ -1,4 +1,4 @@
-"""Measure saved topology profiles on either RabbitMQ version without a broker."""
+"""Measure saved topology profiles on each pinned RabbitMQ version without a broker."""
 
 from __future__ import annotations
 
