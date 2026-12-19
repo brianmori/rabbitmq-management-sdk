@@ -51,6 +51,34 @@ def test_stream_max_age_rejects_invalid_durations(age: str) -> None:
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("offset", [0, 42, 2**62 - 1])
+def test_stream_initial_offset_accepts_python_and_wire_names(offset: int) -> None:
+    request = QueueRequest(arguments=StreamQueueRequest(initial_offset=offset))
+    wire = {"arguments": {"x-queue-type": "stream", "x-stream-initial-offset": offset}}
+
+    assert QueueRequest.model_validate(wire) == request
+    assert QueueRequest.model_validate({"arguments": {"queue_type": "stream", "initial_offset": offset}}) == request
+    assert request.model_dump(by_alias=True, exclude_none=True)["arguments"] == wire["arguments"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["initial_offset", "x-stream-initial-offset"])
+@pytest.mark.parametrize("value", [True, False, 0.0, 42.5, "42", -1, 2**62])
+def test_stream_initial_offset_rejects_invalid_values(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        QueueRequest.model_validate({"arguments": {"x-queue-type": "stream", field: value}})
+
+
+@pytest.mark.unit
+def test_stream_initial_offset_is_a_stream_declaration_field() -> None:
+    for model in (ClassicQueueRequest, QuorumQueueRequest, PolicyDefinition):
+        assert "initial_offset" not in model.model_fields
+    assert "x-stream-offset" not in StreamQueueRequest.model_validate({"x-stream-offset": 42}).model_dump(
+        by_alias=True, exclude_none=True
+    )
+
+
+@pytest.mark.unit
 def test_classic_queue_accepts_shared_reject_publish_dlx_behaviour() -> None:
     request = ClassicQueueRequest(overflow=OverflowBehaviour.REJECT_PUBLISH_DLX)
 

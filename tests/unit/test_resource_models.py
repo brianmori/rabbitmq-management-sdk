@@ -120,6 +120,16 @@ def test_explicit_wire_alias_keeps_a_same_named_python_key_as_custom_data(
     assert arguments.model_dump() == fields
 
 
+def test_export_stream_initial_offset_keeps_literal_keys_and_legacy_values() -> None:
+    assert ExportQueueArguments.from_fields(initial_offset=0).model_dump() == {"x-stream-initial-offset": 0}
+    for value in (None, False, 42.0, "42", {"legacy": [None]}):
+        wire = {"x-stream-initial-offset": value, "initial_offset": 42}
+        arguments = ExportQueueArguments.from_wire(wire)
+        assert arguments.initial_offset is None
+        assert arguments.model_dump(by_alias=True, exclude_unset=True) == wire
+        assert type(arguments.root["x-stream-initial-offset"]) is type(value)
+
+
 @pytest.mark.parametrize("invalid", [None, [], "text", {"plugin": object()}])
 def test_captured_arguments_require_a_json_object(invalid: object) -> None:
     with pytest.raises(ValidationError):

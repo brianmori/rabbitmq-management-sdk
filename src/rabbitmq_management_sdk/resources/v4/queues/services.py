@@ -8,7 +8,7 @@ from rabbitmq_management_sdk.resources._pagination import _iter_resource_pages
 from rabbitmq_management_sdk.resources.base import Page, parse_one, parse_page
 from rabbitmq_management_sdk.resources.v4._write_version import (
     _RABBITMQ_43,
-    QUORUM_QUEUE_WRITE_VERSIONS,
+    QUEUE_WRITE_VERSIONS,
     require_broker_feature,
     validate_write_version,
 )
@@ -179,7 +179,7 @@ class QueueManager:
     def create(self, name: str, request: QueueRequest) -> None:
         payload = self._to_http_payload(request)
         arguments = payload["arguments"]
-        validate_write_version(arguments, self._broker_version, QUORUM_QUEUE_WRITE_VERSIONS)
+        validate_write_version(arguments, self._broker_version, QUEUE_WRITE_VERSIONS)
         queue_type = request.arguments.queue_type
         if queue_type in ("classic", "stream") and "x-consumer-timeout" in arguments:
             require_broker_feature(

@@ -158,6 +158,14 @@ transfer settings are masked, with distinct replacements for distinct masked
 binding values. See [sanitization code](../src/rabbitmq_management_sdk/client/_capture_sanitization.py)
 for the retained components and recognized credential fields.
 
+Stream observations and definitions retain the captured `x-stream-initial-offset`
+key and value, including explicit zero, null, and unfamiliar values echoed by
+older brokers. An omitted offset stays absent when saving and replaying the
+bundle. Definitions retain literal custom argument keys and the original
+`x-max-age` spelling. When two captures of the same queue contain different
+offset declarations, `compare_captures()` reports `arguments` as a changed
+queue attribute. [Capture comparison](capture-comparison.md)
+
 Treat the sanitized bundle as internal evidence. Deployment names, grants,
 patterns, and custom payloads can be sensitive, and application-specific
 secrets can be stored under arbitrary names. Review any bundle before sharing

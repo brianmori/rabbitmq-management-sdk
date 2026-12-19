@@ -23,6 +23,32 @@ pattern. `client.queues.list_streams(page_size=1)` fetches all queue pages in th
 configured virtual host and returns only entries whose type is `stream`.
 `page_size` counts queues per HTTP request.
 
+## Set the initial log offset at creation
+
+On RabbitMQ 4.4 or later, declare a new stream with `initial_offset` to set
+the starting offset of its log. This partial example uses a `client` connected
+to a disposable broker with the `rabbitmq_4.4.0` feature flag enabled and an
+unused queue name in the configured virtual host.
+
+```python
+from rabbitmq_management_sdk import QueueRequest, StreamQueueRequest
+
+request = QueueRequest(arguments=StreamQueueRequest(initial_offset=42))
+client.queues.create("archive", request)
+stream = client.queues.get("archive", disable_stats=True)
+assert stream.arguments.model_dump(by_alias=True, exclude_unset=True)["x-stream-initial-offset"] == 42
+```
+
+The argument accepts integers from `0` through `2**62 - 1`. Redeclaring the
+same offset succeeds. A different offset causes a broker refusal and the
+stream retains its original value. The initial offset belongs to the stream
+declaration. Retention policies set age and size, while the consumer argument
+`x-stream-offset` selects where a consumer starts reading.
+[RabbitMQ 4.4.2 validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_stream_queue.erl#L199-L221),
+[offset bound](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/include/rabbit_stream_queue.hrl#L8-L10),
+[creation-time configuration](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_stream_queue.erl#L1281-L1310),
+[declaration and consumer arguments](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_stream_queue.erl#L1543-L1550)
+
 ## Change the retention of an existing stream
 
 Call `client.policies.set_stream_retention(policy_name, stream_name=stream_name,
@@ -70,11 +96,20 @@ effective values. The example waits briefly for the expected values and reports
 the selected regular and operator policies if verification fails.
 `QueueResponse.arguments` continues to show the original declaration.
 
-On both pinned brokers, age accepts a positive integer followed by one
-case-sensitive unit from `Y`, `M`, `D`, `h`, `m`, and `s`. Both the declaration
-argument and the regular policy accept `7D` and reject `7d`.
-[RabbitMQ 4.2.9 age parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_amqqueue.erl#L990-L1006)
-· [RabbitMQ 4.3.8 age parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_amqqueue.erl#L1008-L1024)
+On RabbitMQ 4.2.9, 4.3.9, and 4.4.2, age accepts a positive integer followed
+by one case-sensitive unit from `Y`, `M`, `D`, `h`, `m`, and `s`. Both the
+declaration argument and the regular policy accept `7D` and reject `7d`.
+[RabbitMQ 4.2.9 age parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_amqqueue.erl#L1059-L1085),
+[RabbitMQ 4.3.9 age parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbit/src/rabbit_amqqueue.erl#L1079-L1109),
+[RabbitMQ 4.4.2 age parser](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_amqqueue.erl#L1118-L1148)
+
+For a stream declared with `x-max-age` set to `1D`, RabbitMQ 4.2.9 rejects
+a redeclaration with `24h` as inequivalent. RabbitMQ 4.3.9 and 4.4.2 accept
+the redeclaration by comparing duration in milliseconds. In either case,
+queue reads and definitions retain the original `1D` spelling.
+[RabbitMQ 4.2.9 argument comparison](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_amqqueue.erl#L870-L875),
+[RabbitMQ 4.3.9 argument comparison](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbit/src/rabbit_amqqueue.erl#L872-L894),
+[RabbitMQ 4.4.2 argument comparison](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_amqqueue.erl#L909-L931)
 
 ## Clean up
 

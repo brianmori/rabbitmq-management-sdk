@@ -19,6 +19,7 @@ from rabbitmq_management_sdk.resources.v4.common import (
 
 # RabbitMQ applies this ten-year ceiling to declaration TTL and expiry.
 _MAX_QUEUE_EXPIRY_MS = 315_360_000_000
+_MAX_STREAM_INITIAL_OFFSET = 2**62 - 1
 
 
 class QuorumQueueOverflow(StrEnum):
@@ -133,6 +134,7 @@ class StreamQueueRequest(RabbitMQRequest):
             Older data is truncated.
         stream_max_segment_size: Size in bytes for individual segment files on disk.
         initial_cluster_size: Number of cluster nodes used for replication (must be odd).
+        initial_offset: Starting log offset when creating the stream on RabbitMQ 4.4 or later.
         consumer_timeout: Legacy channel acknowledgement timeout in milliseconds (4.2).
     """
 
@@ -141,6 +143,9 @@ class StreamQueueRequest(RabbitMQRequest):
     max_age: StreamMaxAge | None = Field(None, alias="x-max-age")
     stream_max_segment_size: int | None = Field(None, alias="x-stream-max-segment-size-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-initial-cluster-size")
+    initial_offset: int | None = Field(
+        None, alias="x-stream-initial-offset", ge=0, le=_MAX_STREAM_INITIAL_OFFSET, strict=True
+    )
     consumer_timeout: int | None = Field(None, alias="x-consumer-timeout", ge=0, strict=True)
 
 

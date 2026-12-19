@@ -18,7 +18,10 @@ QUORUM_POLICY_WRITE_VERSIONS = dict.fromkeys(
     ("delayed-retry-type", "delayed-retry-min", "delayed-retry-max", "consumer-disconnected-timeout"),
     _RABBITMQ_43,
 )
-QUORUM_QUEUE_WRITE_VERSIONS = {f"x-{key}": minimum for key, minimum in QUORUM_POLICY_WRITE_VERSIONS.items()}
+QUEUE_WRITE_VERSIONS = {
+    **{f"x-{key}": minimum for key, minimum in QUORUM_POLICY_WRITE_VERSIONS.items()},
+    "x-stream-initial-offset": (4, 4, 0),
+}
 SHOVEL_WRITE_VERSIONS = {"src-consumer-name": _RABBITMQ_43}
 
 

@@ -35,6 +35,11 @@ Stream declarations and new policy definitions share RabbitMQ's case-sensitive
 retention age format. Use `7D` for seven days. To change age and byte retention
 on a running stream, see the [management HTTP lifecycle example](stream-lifecycle.md).
 
+`StreamQueueRequest` accepts `initial_offset` or `x-stream-initial-offset` as
+a strict integer from `0` through `2**62 - 1`, inclusive. Both serialization
+modes send explicit zero and omit the argument when its value is `None`.
+[Declare a stream with an initial offset](stream-lifecycle.md#set-the-initial-log-offset-at-creation)
+
 ## Broker version checks on writes
 
 `RabbitMQClient` selects managers by API major version. The tested v4 brokers
@@ -55,6 +60,13 @@ those two queue types, the SDK raises `UnsupportedBrokerFeatureError` before
 the PUT when this argument targets a known 4.3 or newer broker.
 The error exposes the first version without that behavior as `removed_in`.
 Quorum declarations accept the key on all three tested versions. [4.2 timeout handling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_channel.erl#L2679-L2692) · [4.3 timeout changes](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.0#consumer-timeouts-are-no-longer-evaluated-for-classic-queues-and-streams)
+
+When the serialized stream arguments include `x-stream-initial-offset`, the
+SDK raises `UnsupportedBrokerFeatureError` before the PUT on a known broker
+below 4.4.0. RabbitMQ checks the `rabbitmq_4.4.0` feature flag at declaration
+time. An HTTP 400 refusal from the broker surfaces as `BadRequestError` with
+the broker's reason.
+[RabbitMQ 4.4.2 stream declaration validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_stream_queue.erl#L199-L221)
 
 Directly constructed queue, policy, operator-policy, and shovel managers can
 receive a `RabbitMQVersion` through `broker_version`. Without a version, those
@@ -142,6 +154,15 @@ including zero. `QuorumQueueResponse.expires` retains the observed `x-expires`
 queue expiry. Both fields accept integer durations or explicit nulls and
 reject booleans. A wire dump with `by_alias=True` and `exclude_unset=True`
 preserves explicit nulls and omits absent keys.
+
+`StreamQueueResponse.initial_offset` preserves the echoed JSON value in
+queue reads with or without statistics. A supported declaration echoes an
+integer. Older brokers can echo other JSON under the same key. In
+definitions, `ExportQueueArguments.initial_offset` returns the captured
+integer if present. Use `arguments.root` to inspect the literal wire key,
+distinguish an explicit null from absence, or read a historical value of a
+different type. The Python name `initial_offset` stays a literal custom key
+when it appears in an exported argument map.
 
 `QueueResponse` exposes quorum runtime statistics introduced in RabbitMQ 4.3 when captured.
 `messages_by_priority` maps integer priorities to ready-message counts.
