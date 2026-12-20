@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support `x-stream-initial-offset` on RabbitMQ 4.4 stream declarations and
   retain it in queue reads and saved captures. Writes with the argument reject
   known older brokers before sending the declaration.
+- Support quorum member placement tag keys on RabbitMQ 4.4 queue declarations
+  and regular and operator policies. Typed reads and captures retain the tag
+  keys, and known older brokers are rejected before a write.
 
 ### Fixed
 

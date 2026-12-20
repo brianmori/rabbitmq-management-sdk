@@ -43,6 +43,8 @@ class QuorumQueueResponse(RabbitMQResponse):
     max_length: int | None = Field(None, alias="x-max-length")
     max_length_bytes: _CapturedMaxLengthBytes | None = Field(None, alias="x-max-length-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-quorum-initial-group-size")
+    # Older brokers can echo arbitrary JSON for this formerly unknown argument.
+    member_placement_tag: JsonValue = Field(None, alias="x-member-placement-tag")
     delayed_retry_type: DelayedRetryType | None = Field(None, alias="x-delayed-retry-type")
     delayed_retry_min: int | None = Field(None, alias="x-delayed-retry-min")
     delayed_retry_max: int | None = Field(None, alias="x-delayed-retry-max")

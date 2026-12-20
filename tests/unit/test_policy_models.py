@@ -53,6 +53,27 @@ def test_policy_request_serializes_wire_aliases_and_plugin_keys() -> None:
 
 
 @pytest.mark.unit
+def test_policy_member_placement_tag_accepts_raw_dictionary_and_preserves_plugin_entries() -> None:
+    wire = {"member-placement-tag": " AZ-é ", "plugin-setting": {"keep": [None]}}
+    definition = PolicyDefinition.model_validate(wire)
+
+    assert definition.member_placement_tag == " AZ-é "
+    assert PolicyDefinition(member_placement_tag=" AZ-é ").model_dump(by_alias=True, exclude_none=True) == {
+        "member-placement-tag": " AZ-é "
+    }
+    assert definition.model_dump(by_alias=True, exclude_none=True) == wire
+    assert "member-placement-tag" not in (definition.model_extra or {})
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("field", ["member_placement_tag", "member-placement-tag"])
+@pytest.mark.parametrize("value", ["", 0, False, 1.5, b"az", {"key": "az"}])
+def test_policy_member_placement_tag_requires_nonempty_string(field: str, value: object) -> None:
+    with pytest.raises(ValidationError):
+        PolicyDefinition.model_validate({field: value})
+
+
+@pytest.mark.unit
 def test_policy_request_requires_all_rabbitmq_payload_fields() -> None:
     with pytest.raises(ValidationError):
         PolicyRequest.model_validate(

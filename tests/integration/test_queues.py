@@ -22,6 +22,44 @@ from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize(
+    "wire",
+    [{}, {"x-member-placement-tag": None}, {"x-member-placement-tag": " AZ-é "}, {"x-member-placement-tag": [False]}],
+    ids=["omitted", "explicit-null", "string", "legacy-echo"],
+)
+def test_queue_read_preserves_member_placement_tag_and_effective_policy(wire: dict[str, object]) -> None:
+    arguments = {"x-queue-type": "quorum", **wire}
+    effective = {"member-placement-tag": "rack", "member_placement_tag": {"literal": None}, "plugin-null": None}
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET" and request.url.raw_path == b"/api/queues/%2F/work?disable_stats=true"
+        return httpx2.Response(
+            200,
+            json={
+                "name": "work",
+                "vhost": "/",
+                "durable": True,
+                "auto_delete": False,
+                "type": "quorum",
+                "node": "rabbit@node",
+                "state": "running",
+                "arguments": {**arguments, "member_placement_tag": "literal"},
+                "effective_policy_definition": effective,
+            },
+        )
+
+    with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        queue = QueueManager(adapter, "%2F", False).get("work", disable_stats=True)
+
+    assert isinstance(queue.arguments, QuorumQueueResponse)
+    assert queue.arguments.member_placement_tag == wire.get("x-member-placement-tag")
+    assert queue.arguments.model_dump(by_alias=True, exclude_unset=True) == arguments
+    assert queue.effective_policy_definition is not None
+    assert queue.effective_policy_definition.member_placement_tag == "rack"
+    assert queue.effective_policy_definition.model_dump() == effective
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("disable_stats", [False, True], ids=["stats", "no-stats"])
 def test_stream_initial_offset_in_get_and_paginated_lists(disable_stats: bool) -> None:
     arguments = {"x-queue-type": "stream", "x-stream-initial-offset": 0}

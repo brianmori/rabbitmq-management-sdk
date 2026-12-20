@@ -27,6 +27,16 @@ now validate and send values that earlier SDK releases ignored. Both
 serialization modes send configured values, including zero where allowed.
 [Quorum declaration example](quorum-queue-configuration.md#declare-byte-limits-message-ttl-and-queue-expiry)
 
+`QuorumQueueRequest` and `PolicyDefinition` accept `member_placement_tag`, a
+nonempty string preserved exactly. Use `x-member-placement-tag` in raw queue
+arguments and `member-placement-tag` in raw regular or operator policy
+definitions. A raw policy dictionary continues to accept the wire key, which
+previously passed through as an extra. It now validates as a known field.
+For a manual wire dump, use `model_dump(by_alias=True, exclude_none=True)`
+to emit the hyphenated key. Unknown policy plugin keys still pass through,
+and an unset tag is omitted in both serialization modes.
+[Quorum member placement example](quorum-queue-configuration.md#choose-a-member-placement-tag-key)
+
 Pass a finite `int` or `float` as the priority for a regular or operator
 policy. For example, `priority=1.5` is sent to RabbitMQ as `1.5` and preserved
 in the response. This also applies to the stream retention helper.
@@ -67,6 +77,11 @@ below 4.4.0. RabbitMQ checks the `rabbitmq_4.4.0` feature flag at declaration
 time. An HTTP 400 refusal from the broker surfaces as `BadRequestError` with
 the broker's reason.
 [RabbitMQ 4.4.2 stream declaration validation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_stream_queue.erl#L199-L221)
+
+For `x-member-placement-tag` in a quorum declaration or `member-placement-tag`
+in a regular or operator policy, the SDK raises `UnsupportedBrokerFeatureError`
+before the PUT on a known broker below 4.4.0. The version check reads the
+serialized wire key, regardless of the spelling used to construct the request.
 
 Directly constructed queue, policy, operator-policy, and shovel managers can
 receive a `RabbitMQVersion` through `broker_version`. Without a version, those
@@ -133,6 +148,16 @@ Custom keys are not renamed, absent keys are not invented, and ordinary dumps
 retain explicit nulls. Known values follow Pydantic's usual validation and
 coercion rules. Queue observations continue to use their separate, typed
 per-queue-type response models.
+
+`QuorumQueueResponse.member_placement_tag` retains the echoed JSON. Older
+brokers can echo unfamiliar queue arguments, including values other than
+strings. In definitions, `ExportQueueArguments.member_placement_tag` exposes
+the captured string and its `root` retains the exact wire key and raw JSON.
+Regular, operator, and effective policy definitions, including the exported
+operator runtime-parameter view, expose the string through the same Python
+attribute. In response maps, a literal `member_placement_tag` key remains
+custom data. Use `model_dump(by_alias=True, exclude_unset=True)` to preserve
+explicit nulls and distinguish them from omission.
 
 Policy responses and definitions exports preserve the legacy
 `queue-leader-locator` values `random` and `least-leaders` exactly as captured.

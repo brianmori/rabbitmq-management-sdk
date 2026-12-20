@@ -121,6 +121,15 @@ settings for tie comparisons, exchange references, and selection facts. The
 [quorum audit](quorum-queue-auditing.md) and [queue limits audit](queue-limits.md)
 report effective settings.
 
+For quorum member placement on RabbitMQ 4.4, the selected regular and
+operator policies can each declare `member-placement-tag`. Read the captured
+values from the exported regular policy and operator runtime parameter, and
+the merged value from the queue's `effective_policy_definition` when the
+broker includes it. Use the queue's reported policy names for selection.
+A tag key in an effective definition
+cannot identify the selected policy by itself.
+[Quorum member placement configuration](quorum-queue-configuration.md#choose-a-member-placement-tag-key)
+
 ## Review observed coverage of a catch-all policy
 
 `catch_all_policy_scopes()` recognizes the exact pattern text `.*`. Each

@@ -21,6 +21,7 @@ A native broker query confirmed that `amqp_address_v1` was permitted.
 | --- | --- |
 | [configuration.json](configuration.json) | Quorum argument and regular-policy read-back, a cluster definitions projection, and matching queue and exchange observations from one vhost. |
 | [operator-configuration.json](operator-configuration.json) | The selected regular and operator policies and the broker's effective policy definition in one vhost. The auditor resolves retry to `returned`, minimum 1,000 ms, maximum 8,000 ms, and delivery limit 25. The live broker also reports those retry bounds. |
+| [placement-tags.json](placement-tags.json) | The declared quorum argument, both selected policies, the effective policy tag key, and one observed quorum member. |
 | [Queue limits and retention](../../queue-limits/rmq-4.4.2.json) | The queue, exchange, binding, policy, and runtime parameter definitions and paired observations for the scenario vhost. Live probes verify classic overflow and the broker's quorum and stream configuration. |
 | [Declarations and bindings](../../declaration-compatibility/rmq-4.4.2.json) | Definitions and observations scoped to one vhost. A native AMQP probe verified an active exclusive queue and binding while the connection was open. The broker exported neither and rejected the non-exclusive, non-durable declaration under its default restriction. |
 | [Directional shovels](../../shovel-direction/4.4.2.json) | Twenty-one projected dynamic parameters with binding keys, observed delivery or source-address rejection, and the observed legacy-address setting. |
@@ -35,6 +36,41 @@ They exclude accounts, password hashes, unrelated runtime parameters, and
 statistics outside each experiment. The shovel projection replaces URI
 userinfo and runtime connection details with sanitized URI forms that
 retain the transport and vhost evidence used by the test.
+
+## Member placement tag replay
+
+The placement scenario was recorded on the same pinned Linux arm64 image
+with Python 3.12.13 on 2026-12-19 at 20:01:59 UTC. The test created one quorum
+queue, `configured`, in a disposable vhost. Its declaration supplies `az`.
+A regular `all` policy supplies `region`, and an operator `queues` policy
+supplies `rack`. The broker reported both selected policies and `rack` in
+`effective_policy_definition`.
+
+The SDK collected a sanitized bundle using `GET /api/definitions` and the
+complete queue and exchange listings with `page_size=100`. The projection
+keeps the queue argument, declarations, and paired observations for one
+vhost. The default cluster queue listing omitted the selected and effective
+policy fields. The projection uses those three fields from the matching queue
+in `GET /api/queues/{vhost}?page=1&page_size=100&disable_stats=true`, read
+during the same quiet test window. It retains literal wire keys and removes
+accounts, password hashes, grants, and unrelated cluster metadata. The vhost
+and node are consistently renamed to `captured` and `rabbit@captured-node`.
+The replay records configuration and membership on one node. Node-tag values
+and multi-node replica distribution were outside this experiment.
+
+To regenerate this projection, run the placement test in isolation against
+the disposable 4.4.2 broker. The hook writes a new file in the scratch directory.
+
+```bash
+rabbitmq_placement_evidence=$(mktemp -d)
+COMPOSE_PROJECT_NAME="rabbitmq-placement-$(date +%s)-$$" \
+  UV_PYTHON=3.12 RABBIT_PLACEMENT_TAG_EVIDENCE_DIR="$rabbitmq_placement_evidence" \
+  PYTEST_ADDOPTS="-ra -k test_member_placement_tag_policy_and_capture_round_trip tests/live/test_member_placement_tags.py" \
+  just test-live-rmq44
+```
+
+The [offline replay test](../../test_quorum_configuration_captures.py)
+validates the checked-in projection and confirms the captured selections.
 
 ## Repeat the capture
 

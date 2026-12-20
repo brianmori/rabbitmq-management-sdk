@@ -12,7 +12,7 @@ from rabbitmq_management_sdk import ClusterAuditor, DelayedRetryType
 from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
 from rabbitmq_management_sdk.resources.v4.admin.services import AdminManager
 from rabbitmq_management_sdk.resources.v4.policies.services import PolicyManager
-from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QuorumQueueResponse
+from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse, QuorumQueueResponse
 from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 from rabbitmq_management_sdk.topology import (
     ConfigurationEvidence,
@@ -26,6 +26,39 @@ from rabbitmq_management_sdk.topology import (
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent / "quorum-configuration"
+
+
+def test_member_placement_tag_capture_retains_declared_selected_and_effective_settings(tmp_path: Path) -> None:
+    replay = json.loads((_CAPTURES / "4.4.2/placement-tags.json").read_text(encoding="utf-8"))
+    paths = {section: tmp_path / f"{section}.json" for section in ("definitions", "queues", "exchanges")}
+    for section, path in paths.items():
+        path.write_text(json.dumps(replay[section]), encoding="utf-8")
+    auditor = ClusterAuditor.from_files(
+        paths["definitions"], queues_path=paths["queues"], exchanges_path=paths["exchanges"]
+    )
+
+    (declaration,) = auditor.definitions.queues
+    assert auditor.definitions.rabbitmq_version == "4.4.2"
+    assert declaration.arguments.member_placement_tag == "az"
+    (regular,) = auditor.definitions.policies
+    assert regular.definition.member_placement_tag == "region"
+    (parameter,) = auditor.definitions.parameters
+    operator = parameter.as_operator_policy()
+    assert operator is not None and operator.definition.member_placement_tag == "rack"
+
+    (row,) = replay["queues"]
+    queue = QueueResponse.model_validate(row)
+    assert isinstance(queue.arguments, QuorumQueueResponse) and queue.arguments.member_placement_tag == "az"
+    assert queue.effective_policy_definition is not None
+    assert queue.effective_policy_definition.model_dump() == {"member-placement-tag": "rack"}
+    assert queue.members == queue.online == [queue.leader] == ["rabbit@captured-node"]
+    assert queue.policy == "placement-regular" and queue.operator_policy == "placement-operator"
+    for kind, name in ((PolicyKind.REGULAR, regular.name), (PolicyKind.OPERATOR, parameter.name)):
+        coverage = auditor.policy_lookup(PolicyId(queue.vhost, name, kind, auditor.topology.cluster_id))
+        assert coverage is not None
+        assert coverage.selected_resources == (
+            NodeId(queue.vhost, queue.name, NodeKind.QUEUE, auditor.topology.cluster_id),
+        )
 
 
 @pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])

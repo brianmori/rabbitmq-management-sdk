@@ -93,7 +93,7 @@ def test_regular_policy_manager_crud_and_listing() -> None:
         "vhost": "/",
         "name": policy_name,
         "pattern": "^orders\\.q$",
-        "definition": {"dead-letter-exchange": "orders.dlx"},
+        "definition": {"dead-letter-exchange": "orders.dlx", "member-placement-tag": "region", "plugin-null": None},
         "priority": 10,
         "apply-to": "queues",
     }
@@ -120,9 +120,11 @@ def test_regular_policy_manager_crud_and_listing() -> None:
         apply_to=PolicyApplyTo.QUEUES,
     )
 
-    assert manager.get(policy_name).name == policy_name
-    assert [policy.name for policy in manager.list_by_vhost()] == [policy_name]
-    assert [policy.name for policy in manager.list_all()] == [policy_name]
+    policy = manager.get(policy_name)
+    assert policy.name == policy_name
+    assert policy.definition.member_placement_tag == "region"
+    assert policy.definition.model_dump() == wire_policy["definition"]
+    assert manager.list_by_vhost() == manager.list_all() == [policy]
     manager.create(policy_name, request)
     manager.delete(policy_name)
 
@@ -152,7 +154,7 @@ def test_operator_policy_manager_uses_operator_endpoints() -> None:
         "vhost": "policy",
         "name": policy_name,
         "pattern": ".*",
-        "definition": {"max-length": 1000},
+        "definition": {"max-length": 1000, "member-placement-tag": "rack", "member_placement_tag": {"literal": None}},
         "priority": 20,
         "apply-to": "queues",
     }
@@ -179,9 +181,11 @@ def test_operator_policy_manager_uses_operator_endpoints() -> None:
         apply_to=OperatorPolicyApplyTo.QUEUES,
     )
 
-    assert manager.get(policy_name).definition.max_length == 1000
-    assert [policy.name for policy in manager.list_by_vhost()] == [policy_name]
-    assert [policy.name for policy in manager.list_all()] == [policy_name]
+    policy = manager.get(policy_name)
+    assert policy.definition.max_length == 1000
+    assert policy.definition.member_placement_tag == "rack"
+    assert policy.definition.model_dump() == wire_policy["definition"]
+    assert manager.list_by_vhost() == manager.list_all() == [policy]
     manager.create(policy_name, request)
     manager.delete(policy_name)
 

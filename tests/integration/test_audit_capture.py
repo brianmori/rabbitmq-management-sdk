@@ -191,6 +191,68 @@ _OTHER_CLUSTER = "synthetic-other-cluster"
 _OTHER_VERSION = "synthetic-other-version"
 
 
+@pytest.mark.parametrize("tag_fields", [{}, {"member-placement-tag": None}, {"member-placement-tag": " AZ-é "}])
+def test_placement_tag_sanitization_preserves_presence_and_literal_keys(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tag_fields: dict[str, object]
+) -> None:
+    arguments = {"x-queue-type": "quorum", **{f"x-{name}": value for name, value in tag_fields.items()}}
+    policy = {**tag_fields, "member_placement_tag": {"literal": [None]}, "plugin-null": None}
+    worker = _queue("worker", "v", **arguments)
+    exported_worker = _queue("worker", "v", **arguments, member_placement_tag={"literal": None})
+    policy_row = {"name": "placement", "vhost": "v", "pattern": "^worker$", "apply-to": "queues", "priority": 1}
+    definitions = {
+        "rabbitmq_version": "4.4.2",
+        "vhosts": [_vhost("v")],
+        "queues": [exported_worker],
+        "policies": [{**policy_row, "definition": policy}],
+        "parameters": [
+            {
+                "component": "operator_policy",
+                "name": "operator",
+                "vhost": "v",
+                "value": {
+                    "pattern": "^worker$",
+                    "apply-to": "queues",
+                    "priority": 1,
+                    "definition": policy,
+                },
+            }
+        ],
+    }
+    observation = {
+        **worker,
+        "node": "rabbit@a",
+        "state": "running",
+        "type": "quorum",
+        "policy": "placement",
+        "operator_policy": "operator",
+        "effective_policy_definition": policy,
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=definitions)
+        assert request.url.path in {"/api/queues", "/api/exchanges"}
+        return httpx2.Response(200, json=_page(request, [observation] if request.url.path == "/api/queues" else []))
+
+    path = tmp_path / "placement.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    loaded = AuditCapture.load(path)
+    replay_path = tmp_path / "replay.json"
+    loaded.save(replay_path)
+    saved = json.loads(replay_path.read_text(encoding="utf-8"))
+    (row,) = saved["queues"]
+    assert row["arguments"] == arguments
+    assert row["effective_policy_definition"] == policy
+    assert saved["definitions"]["queues"] == [exported_worker]
+    replay = loaded.to_auditor().definitions
+    assert replay.queues[0].arguments.member_placement_tag == tag_fields.get("member-placement-tag")
+    assert replay.policies[0].definition.model_dump() == policy
+    operator = replay.parameters[0].as_operator_policy()
+    assert operator is not None and operator.definition.model_dump() == policy
+
+
 def _collect_with_identity(monkeypatch: pytest.MonkeyPatch, *ids: str | None) -> AuditCapture:
     definitions = {
         "vhosts": [],

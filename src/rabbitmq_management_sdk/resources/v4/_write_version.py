@@ -14,10 +14,13 @@ if TYPE_CHECKING:
 type _Version = tuple[int, int, int]
 
 _RABBITMQ_43 = (4, 3, 0)
-QUORUM_POLICY_WRITE_VERSIONS = dict.fromkeys(
-    ("delayed-retry-type", "delayed-retry-min", "delayed-retry-max", "consumer-disconnected-timeout"),
-    _RABBITMQ_43,
-)
+QUORUM_POLICY_WRITE_VERSIONS = {
+    "delayed-retry-type": _RABBITMQ_43,
+    "delayed-retry-min": _RABBITMQ_43,
+    "delayed-retry-max": _RABBITMQ_43,
+    "consumer-disconnected-timeout": _RABBITMQ_43,
+    "member-placement-tag": (4, 4, 0),
+}
 QUEUE_WRITE_VERSIONS = {
     **{f"x-{key}": minimum for key, minimum in QUORUM_POLICY_WRITE_VERSIONS.items()},
     "x-stream-initial-offset": (4, 4, 0),

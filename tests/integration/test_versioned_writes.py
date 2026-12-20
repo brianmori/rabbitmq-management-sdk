@@ -33,6 +33,7 @@ from rabbitmq_management_sdk import (
     UnsupportedBrokerFeatureError,
 )
 from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
+from rabbitmq_management_sdk.resources.v4.policies.services import OperatorPolicyManager, PolicyManager
 from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 
 if TYPE_CHECKING:
@@ -316,6 +317,102 @@ def _write_policy(client: RabbitMQClient, definition: PolicyDefinition, *, opera
             "versioned",
             PolicyRequest(pattern="^work$", definition=definition, priority=1, apply_to=PolicyApplyTo.QUORUM_QUEUES),
         )
+
+
+def _write_placement_tag(client: RabbitMQClient, endpoint: str, fields: dict[str, object]) -> None:
+    if endpoint == "queues":
+        queue_request = QueueRequest.model_validate({"arguments": {"x-queue-type": "quorum", **fields}})
+        client.queues.create("versioned", queue_request)
+    else:
+        _write_policy(client, PolicyDefinition.model_validate(fields), operator=endpoint == "operator-policies")
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize("endpoint", ["queues", "policies", "operator-policies"])
+@pytest.mark.parametrize("wire_input", [False, True], ids=["python-name", "wire-alias"])
+@pytest.mark.parametrize(
+    ("version", "discover"),
+    [("4.2.9", True), ("4.3.9", True), ("4.3.9", False), ("4.4.2", True), ("4.4.0", False)],
+    ids=["4.2-discovered", "4.3-discovered", "4.3-override", "4.4-discovered", "4.4-minimum-override"],
+)
+def test_member_placement_tag_version_check_and_exact_put(
+    strict: bool, endpoint: str, wire_input: bool, version: str, discover: bool
+) -> None:
+    wire_key = "x-member-placement-tag" if endpoint == "queues" else "member-placement-tag"
+    tag = " AZ-é "
+    field = wire_key if wire_input else "member_placement_tag"
+    extras = {} if endpoint == "queues" else {"plugin-setting": {"keep": [None]}}
+    supported = version.startswith("4.4.")
+    override = None if discover else RabbitMQVersion.parse(version)
+    # Let discovery and override disagree so the path that supplies the version is observable.
+    reported = version if discover else ("4.3.9" if supported else "4.4.2")
+    with _client(reported, strict, version_override=override) as (client, calls):
+        if supported:
+            _write_placement_tag(client, endpoint, {field: tag, **extras})
+        else:
+            with pytest.raises(UnsupportedBrokerFeatureError) as raised:
+                _write_placement_tag(client, endpoint, {field: tag, **extras})
+            assert raised.value.feature == wire_key
+            assert raised.value.broker_version == version
+            assert raised.value.minimum_version == "4.4.0"
+        assert [call.method for call in calls] == [*(["GET"] if discover else []), *(["PUT"] if supported else [])]
+        _write_placement_tag(client, endpoint, {field: None, **extras})
+
+    payload: dict[str, object]
+    if endpoint == "queues":
+        arguments: dict[str, object] = {"x-queue-type": "quorum"}
+        if strict:
+            arguments.update({"x-delivery-limit": 20, "x-overflow": "drop-head"})
+        payload = {"durable": True, "auto_delete": False, "arguments": arguments}
+        if supported:
+            assert json.loads(calls[-2].content) == {**payload, "arguments": {**arguments, wire_key: tag}}
+    else:
+        payload = {"pattern": "^work$", "priority": 1, "apply-to": "quorum_queues", "definition": extras}
+        if supported:
+            assert json.loads(calls[-2].content) == {**payload, "definition": {**extras, wire_key: tag}}
+    assert json.loads(calls[-1].content) == payload
+    assert all(call.url.raw_path == f"/api/{endpoint}/%2F/versioned".encode() for call in calls if call.method == "PUT")
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize("endpoint", ["queues", "policies", "operator-policies"])
+def test_invalid_member_placement_tag_never_puts(strict: bool, endpoint: str) -> None:
+    with _client("4.4.2", strict) as (client, calls), pytest.raises(ValidationError):
+        _write_placement_tag(client, endpoint, {"member_placement_tag": ""})
+    assert [call.method for call in calls] == ["GET"]
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+def test_unversioned_direct_managers_forward_member_placement_tag(strict: bool) -> None:
+    calls: list[httpx2.Request] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        return httpx2.Response(201)
+
+    with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        QueueManager(adapter, "%2F", strict).create(
+            "versioned", QueueRequest(arguments=QuorumQueueRequest(member_placement_tag="az"))
+        )
+        definition = PolicyDefinition(member_placement_tag="az")
+        PolicyManager(adapter, "%2F", strict).create(
+            "versioned",
+            PolicyRequest(pattern="^work$", definition=definition, priority=1, apply_to=PolicyApplyTo.QUEUES),
+        )
+        OperatorPolicyManager(adapter, "%2F", strict).create(
+            "versioned",
+            OperatorPolicyRequest(
+                pattern="^work$", definition=definition, priority=1, apply_to=OperatorPolicyApplyTo.QUEUES
+            ),
+        )
+
+    assert [(call.method, call.url.raw_path) for call in calls] == [
+        ("PUT", b"/api/queues/%2F/versioned"),
+        ("PUT", b"/api/policies/%2F/versioned"),
+        ("PUT", b"/api/operator-policies/%2F/versioned"),
+    ]
+    assert json.loads(calls[0].content)["arguments"]["x-member-placement-tag"] == "az"
+    assert all(json.loads(call.content)["definition"] == {"member-placement-tag": "az"} for call in calls[1:])
 
 
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])

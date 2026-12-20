@@ -244,6 +244,7 @@ _QueueArgumentFields = TypedDict(
         "x-stream-initial-offset": JsonValue,
         "x-quorum-initial-group-size": int | None,
         "x-quorum-target-group-size": int | None,
+        "x-member-placement-tag": JsonValue,
     },
     total=False,
 )
@@ -276,6 +277,7 @@ class ExportQueueArguments(ResponseArgumentMap[_QueueArgumentValues]):
         "initial_offset": "x-stream-initial-offset",
         "quorum_initial_group_size": "x-quorum-initial-group-size",
         "quorum_target_group_size": "x-quorum-target-group-size",
+        "member_placement_tag": "x-member-placement-tag",
     }
 
     @property
@@ -343,6 +345,12 @@ class ExportQueueArguments(ResponseArgumentMap[_QueueArgumentValues]):
         """Return the captured integer offset, preserving other JSON values in ``root``."""
         value = self.root.get("x-stream-initial-offset")
         return value if type(value) is int else None
+
+    @property
+    def member_placement_tag(self) -> str | None:
+        """Return the captured string tag key, preserving other JSON values in ``root``."""
+        value = self.root.get("x-member-placement-tag")
+        return value if isinstance(value, str) else None
 
     @property
     def single_active_consumer(self) -> bool | None:

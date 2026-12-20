@@ -2,7 +2,7 @@
 
 from typing import ClassVar
 
-from pydantic import StrictInt
+from pydantic import StrictInt, StrictStr
 from typing_extensions import TypedDict
 
 from rabbitmq_management_sdk.resources._argument_map import JsonArgumentEntries, ResponseArgumentMap
@@ -36,6 +36,7 @@ _PolicyFields = TypedDict(
         "max-in-memory-length": StrictInt | None,
         "max-in-memory-bytes": StrictInt | None,
         "target-group-size": StrictInt | None,
+        "member-placement-tag": StrictStr | None,
         "alternate-exchange": str | None,
     },
     total=False,
@@ -68,6 +69,7 @@ class _PolicyDefinitionMap(ResponseArgumentMap[_PolicyValues]):
         "max_in_memory_length": "max-in-memory-length",
         "max_in_memory_bytes": "max-in-memory-bytes",
         "target_group_size": "target-group-size",
+        "member_placement_tag": "member-placement-tag",
         "alternate_exchange": "alternate-exchange",
     }
 
@@ -150,6 +152,11 @@ class _PolicyDefinitionMap(ResponseArgumentMap[_PolicyValues]):
     @property
     def target_group_size(self) -> int | None:
         return self.root.get("target-group-size")
+
+    @property
+    def member_placement_tag(self) -> str | None:
+        """Return the captured node tag key used for quorum member placement."""
+        return self.root.get("member-placement-tag")
 
     @property
     def alternate_exchange(self) -> str | None:

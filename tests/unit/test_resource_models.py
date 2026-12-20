@@ -26,6 +26,8 @@ pytestmark = pytest.mark.unit
 @pytest.fixture(
     params=[
         (ExportQueueArguments, "x-dead-letter-exchange", "dead_letter_exchange", "dlx"),
+        (ExportPolicySettings, "member-placement-tag", "member_placement_tag", " AZ-é "),
+        (PolicyDefinitionResponse, "member-placement-tag", "member_placement_tag", " AZ-é "),
         (ExportExchangeArguments, "alternate-exchange", "alternate_exchange", "fallback"),
         (ExportBindingArguments, "x-match", "x_match", "any"),
         (ExchangeArgumentsResponse, "alternate-exchange", "alternate_exchange", "fallback"),
@@ -128,6 +130,21 @@ def test_export_stream_initial_offset_keeps_literal_keys_and_legacy_values() -> 
         assert arguments.initial_offset is None
         assert arguments.model_dump(by_alias=True, exclude_unset=True) == wire
         assert type(arguments.root["x-stream-initial-offset"]) is type(value)
+
+
+def test_export_queue_placement_tag_preserves_unfamiliar_values_and_custom_keys() -> None:
+    assert ExportQueueArguments.from_fields(member_placement_tag=" AZ-é ").model_dump() == {
+        "x-member-placement-tag": " AZ-é "
+    }
+    literal = {"member_placement_tag": "plugin", "plugin-null": None}
+    arguments = ExportQueueArguments.from_wire(literal)
+    assert arguments.member_placement_tag is None
+    assert arguments.model_dump() == literal
+    for value in (None, False, 42, {"historical": [None]}):
+        wire = {**literal, "x-member-placement-tag": value}
+        arguments = ExportQueueArguments.from_wire(wire)
+        assert arguments.member_placement_tag is None
+        assert arguments.model_dump(by_alias=True, exclude_unset=True) == wire
 
 
 @pytest.mark.parametrize("invalid", [None, [], "text", {"plugin": object()}])
