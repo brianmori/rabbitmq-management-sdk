@@ -22,6 +22,60 @@ from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager
 
 
 @pytest.mark.integration
+@pytest.mark.parametrize("disable_stats", [False, True], ids=["stats", "no-stats"])
+def test_stream_initial_offset_in_get_and_paginated_lists(disable_stats: bool) -> None:
+    arguments = {"x-queue-type": "stream", "x-stream-initial-offset": 0}
+    row = {
+        "name": "offset",
+        "vhost": "/",
+        "durable": True,
+        "auto_delete": False,
+        "type": "stream",
+        "node": "rabbit@node",
+        "state": "running",
+        "arguments": arguments,
+        **({} if disable_stats else {"messages": 0}),
+    }
+    paths: list[bytes] = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert request.method == "GET"
+        path = request.url.raw_path.partition(b"?")[0]
+        paths.append(path)
+        params = {"disable_stats": "true"} if disable_stats else {}
+        if path == b"/api/queues/%2F/offset":
+            assert dict(request.url.params) == params
+            return httpx2.Response(200, json=row)
+        assert dict(request.url.params) == {**params, "page": "1", "page_size": "1"}
+        return httpx2.Response(
+            200,
+            json={
+                "page": 1,
+                "page_size": 1,
+                "page_count": 1,
+                "item_count": 1,
+                "total_count": 1,
+                "filtered_count": 1,
+                "items": [row],
+            },
+        )
+
+    with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        manager = QueueManager(adapter, "%2F", False)
+        (vhost_queue,) = manager.list_by_vhost(page_size=1, disable_stats=disable_stats)
+        (cluster_queue,) = manager.list_all(page_size=1, disable_stats=disable_stats)
+        (stream,) = manager.list_streams(page_size=1, disable_stats=disable_stats)
+        found = manager.get("offset", disable_stats=disable_stats)
+
+    assert paths == [b"/api/queues/%2F", b"/api/queues", b"/api/queues/%2F", b"/api/queues/%2F/offset"]
+    assert found == vhost_queue == cluster_queue == stream
+    assert found.messages == (None if disable_stats else 0)
+    assert isinstance(found.arguments, StreamQueueResponse)
+    assert found.arguments.initial_offset == 0
+    assert found.arguments.model_dump(by_alias=True, exclude_unset=True) == arguments
+
+
+@pytest.mark.integration
 @pytest.mark.parametrize("version", ["4.3.9", "4.4.2"])
 def test_user_queue_listing_encodes_username_and_reads_every_page(version: str) -> None:
     calls: list[str] = []

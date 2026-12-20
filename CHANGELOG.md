@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   disposable live matrix alongside 4.2.9 and 4.3.9.
 - Add sanitized RabbitMQ 4.4.2 replays for quorum configuration, queue limits
   and stream retention, declarations and bindings, and directional shovels.
+- Support `x-stream-initial-offset` on RabbitMQ 4.4 stream declarations and
+  retain it in queue reads and saved captures. Writes with the argument reject
+  known older brokers before sending the declaration.
 
 ### Fixed
 

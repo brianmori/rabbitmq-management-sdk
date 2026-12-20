@@ -119,6 +119,73 @@ def _page(request: httpx2.Request, rows: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+@pytest.mark.parametrize(
+    ("version", "offsets", "typed_offset"),
+    [
+        pytest.param("4.4.2", {"x-stream-initial-offset": 42}, 42, id="configured"),
+        pytest.param("4.4.2", {"x-stream-initial-offset": 0}, 0, id="zero"),
+        pytest.param("4.3.9", {"x-stream-initial-offset": {"arbitrary": [True, "42"]}}, None, id="legacy-echo"),
+        pytest.param("4.3.9", {"x-stream-initial-offset": None}, None, id="captured-null"),
+        pytest.param("4.2.9", {}, None, id="absent"),
+    ],
+)
+def test_stream_initial_offset_round_trips_sanitized_captures(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str, offsets: dict[str, Any], typed_offset: int | None
+) -> None:
+    vhost = "/streams"
+    password_hash = "synthetic-stream-capture-hash"
+    observed_arguments = {"x-queue-type": "stream", "x-max-age": "1D", **offsets}
+    exported_arguments = {**observed_arguments, "initial_offset": {"literal": [None]}, "plugin-null": None}
+
+    def save(name: str, declaration: dict[str, Any], observation: dict[str, Any]) -> AuditCapture:
+        definitions = {
+            "rabbitmq_version": version,
+            "global_parameters": [{"name": "internal_cluster_id", "value": "broker"}],
+            "vhosts": [_vhost(vhost)],
+            "queues": [_queue("archive", vhost, **declaration)],
+            "users": [{"name": "tester", "tags": [], "password_hash": password_hash, "hashing_algorithm": "sha256"}],
+        }
+        row = {**_queue("archive", vhost, **observation), "type": "stream", "node": "rabbit@a", "state": "running"}
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/api/definitions":
+                return httpx2.Response(200, json=definitions)
+            assert request.url.path in {"/api/queues", "/api/exchanges"}
+            return httpx2.Response(200, json=_page(request, [row] if request.url.path == "/api/queues" else []))
+
+        path = tmp_path / f"{name}.json"
+        with _client(monkeypatch, handler) as client:
+            capture = client.collect_audit_capture()
+        capture.save(path)
+        saved = path.read_text(encoding="utf-8")
+        assert password_hash not in saved
+        data = json.loads(saved)
+        assert data["definitions"]["queues"][0]["arguments"] == declaration
+        assert data["queues"][0]["arguments"] == observation
+        loaded = AuditCapture.load(path)
+        assert loaded.manifest.broker_version == version
+        assert compare_captures(capture, loaded).queues.attributes == ()
+        replay_path = tmp_path / f"{name}-replay.json"
+        loaded.save(replay_path)
+        assert json.loads(replay_path.read_text(encoding="utf-8")) == data
+        return loaded
+
+    before = save("before", exported_arguments, observed_arguments)
+    (queue,) = before.to_auditor().definitions.queues
+    assert queue.arguments.initial_offset == typed_offset
+    assert queue.arguments.root == exported_arguments
+
+    after = save(
+        "after",
+        {**exported_arguments, "x-stream-initial-offset": 43},
+        {**observed_arguments, "x-stream-initial-offset": 43},
+    )
+    (change,) = compare_captures(before, after).queues.attributes
+    assert change.identity == NodeId(vhost, "archive", NodeKind.QUEUE, "broker")
+    assert change.changed_fields == ("arguments",)
+    assert change.indeterminate_fields == ()
+
+
 _PROVENANCE_CLUSTER = "synthetic-definitions-cluster"
 _OTHER_CLUSTER = "synthetic-other-cluster"
 _OTHER_VERSION = "synthetic-other-version"

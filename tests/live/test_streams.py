@@ -24,10 +24,14 @@ from rabbitmq_management_sdk import (
     RabbitMQClient,
     RabbitMQError,
     StreamQueueRequest,
+    compare_captures,
 )
+from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import StreamQueueResponse
 from rabbitmq_management_sdk.topology import (
     ConfigurationEvidence,
     ConfigurationSource,
+    NodeId,
+    NodeKind,
     StreamRetentionStatus,
 )
 
@@ -41,6 +45,146 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology import StreamRetention
 
 pytestmark = pytest.mark.live
+
+
+@pytest.mark.parametrize("disable_stats", [False, True], ids=["stats", "no-stats"])
+def test_raw_stream_initial_offset_survives_typed_reads(
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI, disable_stats: bool
+) -> None:
+    if live_client.version.minor < 4:
+        pytest.skip("stream initial offsets require RabbitMQ 4.4 or later")
+
+    name = "raw-offset"
+    path = f"queues/{quote(live_vhost, safe='')}/{name}"
+    arguments = {"x-queue-type": "stream", "x-stream-initial-offset": 42}
+    management_api.request("PUT", path, {"durable": True, "arguments": arguments})
+    raw = management_api.request("GET", path)
+    assert isinstance(raw, dict)
+    assert raw["arguments"] == arguments
+    exported = next(
+        queue
+        for queue in live_client.admin.export_definitions().queues
+        if (queue.vhost, queue.name) == (live_vhost, name)
+    )
+    assert exported.arguments.root == arguments
+    assert exported.arguments.initial_offset == 42
+
+    queues = live_client.queues
+    (in_vhost,) = queues.list_by_vhost(page_size=1, disable_stats=disable_stats)
+    (in_cluster,) = [
+        queue
+        for queue in queues.list_all(page_size=1, name=name, disable_stats=disable_stats)
+        if (queue.vhost, queue.name) == (live_vhost, name)
+    ]
+    (in_streams,) = queues.list_streams(page_size=1, disable_stats=disable_stats)
+    for row in (queues.get(name, disable_stats=disable_stats), in_vhost, in_cluster, in_streams):
+        observed = row.arguments
+        assert isinstance(observed, StreamQueueResponse)
+        assert observed.model_dump(by_alias=True, exclude_unset=True) == arguments
+        assert observed.initial_offset == 42
+
+
+def test_older_broker_echo_of_initial_offset_remains_readable(
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI
+) -> None:
+    if live_client.version.minor >= 4:
+        pytest.skip("tests the unfamiliar argument echoed by older RabbitMQ brokers")
+
+    name = "legacy-offset"
+    arguments = {"x-queue-type": "stream", "x-stream-initial-offset": "42"}
+    management_api.request(
+        "PUT", f"queues/{quote(live_vhost, safe='')}/{name}", {"durable": True, "arguments": arguments}
+    )
+    exported = next(
+        queue
+        for queue in live_client.admin.export_definitions().queues
+        if (queue.vhost, queue.name) == (live_vhost, name)
+    )
+    assert exported.arguments.root == arguments
+    assert exported.arguments.initial_offset is None
+    observed = live_client.queues.get(name).arguments
+    assert isinstance(observed, StreamQueueResponse)
+    assert observed.initial_offset == "42"
+    assert observed.model_dump(by_alias=True, exclude_unset=True) == arguments
+
+
+def test_stream_initial_offset_redeclaration_is_immutable(live_client: RabbitMQClient, live_vhost: str) -> None:
+    if live_client.version.minor < 4:
+        pytest.skip("stream initial offsets require RabbitMQ 4.4 or later")
+
+    queues = live_client.queues
+    name = "immutable-offset"
+    original = QueueRequest(arguments=StreamQueueRequest(initial_offset=42))
+    queues.create(name, original)
+    queues.create(name, original)
+    with pytest.raises(BadRequestError, match=r"inequivalent arg 'x-stream-initial-offset'") as raised:
+        queues.create(name, QueueRequest(arguments=StreamQueueRequest(initial_offset=43)))
+    assert raised.value.status_code == 400
+
+    observed = queues.get(name).arguments
+    assert isinstance(observed, StreamQueueResponse)
+    assert observed.initial_offset == 42
+    exported = next(
+        queue
+        for queue in live_client.admin.export_definitions().queues
+        if (queue.vhost, queue.name) == (live_vhost, name)
+    )
+    assert exported.arguments.initial_offset == 42
+
+
+@pytest.mark.parametrize(
+    ("offset", "outside", "reason"),
+    [(0, -1, r"\{value_negative,-1\}"), (2**62 - 1, 2**62, "Exceeded max value for x-stream-initial-offset")],
+)
+def test_stream_initial_offset_boundaries(
+    live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI, offset: int, outside: int, reason: str
+) -> None:
+    if live_client.version.minor < 4:
+        pytest.skip("stream initial offsets require RabbitMQ 4.4 or later")
+
+    queues = live_client.queues
+    queues.create("boundary-offset", QueueRequest(arguments=StreamQueueRequest(initial_offset=offset)))
+    observed = queues.get("boundary-offset").arguments
+    assert isinstance(observed, StreamQueueResponse)
+    assert observed.initial_offset == offset
+
+    with pytest.raises(BadRequestError, match=reason):
+        management_api.request(
+            "PUT",
+            f"queues/{quote(live_vhost, safe='')}/outside-offset",
+            {"durable": True, "arguments": {"x-queue-type": "stream", "x-stream-initial-offset": outside}},
+        )
+    with pytest.raises(NotFoundError):
+        queues.get("outside-offset")
+
+
+def test_stream_redeclaration_with_equivalent_max_age_preserves_original_spelling(
+    live_client: RabbitMQClient, live_vhost: str
+) -> None:
+    queues = live_client.queues
+    name = "equivalent-age"
+    queues.create(name, QueueRequest(arguments=StreamQueueRequest(max_age="1D")))
+    before = live_client.collect_audit_capture()
+    equivalent = QueueRequest(arguments=StreamQueueRequest(max_age="24h"))
+    if live_client.version.minor < 3:
+        with pytest.raises(BadRequestError, match=r"inequivalent arg 'x-max-age'"):
+            queues.create(name, equivalent)
+    else:
+        queues.create(name, equivalent)
+
+    arguments = queues.get(name).arguments
+    assert isinstance(arguments, StreamQueueResponse)
+    assert arguments.max_age == "1D"
+    after = live_client.collect_audit_capture()
+    (exported,) = [
+        queue for queue in after.to_auditor().definitions.queues if (queue.vhost, queue.name) == (live_vhost, name)
+    ]
+    assert exported.arguments.model_dump()["x-max-age"] == "1D"
+    cluster_id = after.manifest.cluster_id or "disposable-stream-broker"
+    queue_id = NodeId(live_vhost, name, NodeKind.QUEUE, cluster_id)
+    comparison = compare_captures(before, after, cluster_id=cluster_id)
+    assert not comparison.queues.evidence.indeterminate
+    assert queue_id not in {change.identity for change in comparison.queues.attributes}
 
 
 def test_stream_retention_age_syntax(

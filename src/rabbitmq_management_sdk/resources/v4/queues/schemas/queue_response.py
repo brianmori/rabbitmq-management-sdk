@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Annotated, Literal
 
-from pydantic import Field, StrictInt
+from pydantic import Field, JsonValue, StrictInt
 
 from rabbitmq_management_sdk.resources.base import RabbitMQResponse
 from rabbitmq_management_sdk.resources.v4.common import DelayedRetryType, _CapturedMaxLengthBytes
@@ -58,6 +58,8 @@ class StreamQueueResponse(RabbitMQResponse):
     max_age: str | None = Field(None, alias="x-max-age")
     stream_max_segment_size: int | None = Field(None, alias="x-stream-max-segment-size-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-initial-cluster-size")
+    # Older brokers can echo arbitrary JSON for this formerly unknown argument.
+    initial_offset: JsonValue = Field(None, alias="x-stream-initial-offset")
     consumer_timeout: int | None = Field(None, alias="x-consumer-timeout")
 
 

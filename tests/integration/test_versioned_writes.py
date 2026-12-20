@@ -15,6 +15,7 @@ from rabbitmq_management_sdk import (
     Amqp091ShovelDestination,
     Amqp091ShovelSource,
     Amqp10ShovelSource,
+    BadRequestError,
     Config,
     LocalShovelSource,
     OperatorPolicyApplyTo,
@@ -28,6 +29,7 @@ from rabbitmq_management_sdk import (
     RabbitMQError,
     RabbitMQVersion,
     ShovelRequest,
+    StreamQueueRequest,
     UnsupportedBrokerFeatureError,
 )
 from rabbitmq_management_sdk.http_adapter.httpx2 import Httpx2Adapter
@@ -212,6 +214,90 @@ def test_invalid_quorum_limits_fail_before_a_write(strict: bool) -> None:
         )
 
     assert [call.method for call in calls] == ["GET"]
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize("offset", [None, 0, 42, 2**62 - 1])
+@pytest.mark.parametrize(
+    ("reported_version", "override"),
+    [("4.4.2", None), ("4.3.9", RabbitMQVersion.parse("4.4.0"))],
+    ids=["discovered", "override-at-minimum"],
+)
+def test_stream_initial_offset_exact_put_payload(
+    strict: bool, offset: int | None, reported_version: str, override: RabbitMQVersion | None
+) -> None:
+    request = QueueRequest(arguments=StreamQueueRequest(initial_offset=offset))
+    arguments: dict[str, object] = {"x-queue-type": "stream"}
+    if offset is not None:
+        arguments["x-stream-initial-offset"] = offset
+
+    with _client(reported_version, strict, version_override=override) as (client, calls):
+        client.queues.create("offset", request)
+
+    assert [call.method for call in calls] == (["GET", "PUT"] if override is None else ["PUT"])
+    assert calls[-1].url.raw_path == b"/api/queues/%2F/offset"
+    assert json.loads(calls[-1].content) == {"durable": True, "auto_delete": False, "arguments": arguments}
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize(
+    ("version", "override"),
+    [("4.2.9", None), ("4.3.9", None), ("4.3.9", RabbitMQVersion.parse("4.3.9"))],
+    ids=["4.2-discovered", "4.3-discovered", "4.3-override"],
+)
+def test_stream_initial_offset_rejects_known_older_versions(
+    strict: bool, version: str, override: RabbitMQVersion | None
+) -> None:
+    request = QueueRequest(arguments=StreamQueueRequest(initial_offset=0))
+    with _client("4.4.2" if override else version, strict, version_override=override) as (client, calls):
+        with pytest.raises(UnsupportedBrokerFeatureError) as raised:
+            client.queues.create("offset", request)
+        assert raised.value.feature == "x-stream-initial-offset"
+        assert raised.value.broker_version == version
+        assert raised.value.minimum_version == "4.4.0"
+        assert [(call.method, call.url.path) for call in calls] == (
+            [("GET", "/api/overview")] if override is None else []
+        )
+
+        client.queues.create("offset", QueueRequest(arguments=StreamQueueRequest()))
+        assert json.loads(calls[-1].content)["arguments"] == {"x-queue-type": "stream"}
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+def test_invalid_stream_initial_offset_fails_before_put(strict: bool) -> None:
+    wire = {"arguments": {"x-queue-type": "stream", "x-stream-initial-offset": True}}
+    with _client("4.4.2", strict) as (client, calls), pytest.raises(ValidationError):
+        client.queues.create("offset", QueueRequest.model_validate(wire))
+    assert [call.method for call in calls] == ["GET"]
+
+
+@pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
+@pytest.mark.parametrize("version", [None, RabbitMQVersion.parse("4.4.2")], ids=["unversioned", "known-4.4"])
+def test_direct_stream_write_preserves_broker_feature_flag_refusal(
+    strict: bool, version: RabbitMQVersion | None
+) -> None:
+    calls: list[httpx2.Request] = []
+    reason = "Feature flag 'rabbitmq_4.4.0' is required to declare a stream with x-stream-initial-offset"
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(request)
+        return httpx2.Response(400, json={"error": "bad_request", "reason": reason})
+
+    with Httpx2Adapter(host="localhost", port=15672, transport=httpx2.MockTransport(handler)) as adapter:
+        manager = QueueManager(adapter, "%2F", strict, broker_version=version)
+        with pytest.raises(BadRequestError) as raised:
+            manager.create("offset", QueueRequest(arguments=StreamQueueRequest(initial_offset=42)))
+
+    assert isinstance(raised.value, RabbitMQError)
+    assert raised.value.status_code == 400
+    assert raised.value.reason == reason
+    (call,) = calls
+    assert (call.method, call.url.raw_path) == ("PUT", b"/api/queues/%2F/offset")
+    assert json.loads(call.content) == {
+        "durable": True,
+        "auto_delete": False,
+        "arguments": {"x-queue-type": "stream", "x-stream-initial-offset": 42},
+    }
 
 
 def _write_policy(client: RabbitMQClient, definition: PolicyDefinition, *, operator: bool) -> None:

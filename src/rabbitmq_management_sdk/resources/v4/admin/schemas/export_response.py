@@ -241,6 +241,7 @@ _QueueArgumentFields = TypedDict(
         "x-overflow": OverflowBehaviour | None,
         "x-queue-leader-locator": CapturedQueueLeaderLocator | None,
         "x-single-active-consumer": bool | None,
+        "x-stream-initial-offset": JsonValue,
         "x-quorum-initial-group-size": int | None,
         "x-quorum-target-group-size": int | None,
     },
@@ -272,6 +273,7 @@ class ExportQueueArguments(ResponseArgumentMap[_QueueArgumentValues]):
         "overflow": "x-overflow",
         "queue_leader_locator": "x-queue-leader-locator",
         "single_active_consumer": "x-single-active-consumer",
+        "initial_offset": "x-stream-initial-offset",
         "quorum_initial_group_size": "x-quorum-initial-group-size",
         "quorum_target_group_size": "x-quorum-target-group-size",
     }
@@ -335,6 +337,12 @@ class ExportQueueArguments(ResponseArgumentMap[_QueueArgumentValues]):
     @property
     def queue_leader_locator(self) -> CapturedQueueLeaderLocator | None:
         return self.root.get("x-queue-leader-locator")
+
+    @property
+    def initial_offset(self) -> int | None:
+        """Return the captured integer offset, preserving other JSON values in ``root``."""
+        value = self.root.get("x-stream-initial-offset")
+        return value if type(value) is int else None
 
     @property
     def single_active_consumer(self) -> bool | None:
