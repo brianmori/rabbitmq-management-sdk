@@ -2,13 +2,12 @@
 
 ## Non-ASCII virtual-host definitions exports
 
-Live verification against RabbitMQ 4.2.9 and 4.3.6 found that
+Live verification against RabbitMQ 4.2.9, 4.3.6, 4.3.8, and 4.3.9 found that
 `GET /api/definitions/{vhost}` can return HTTP 200 with incomplete JSON when the
 vhost name contains `é`. The response stops immediately after the `explanation`
 field's colon. Creating, reading, and deleting the same vhost work correctly.
 The SDK's URL path encoding is also verified independently with captured
-request paths. The same truncation appears on RabbitMQ 4.3.8 in the pinned
-live suite.
+request paths.
 
 The broker's [4.3.6 definitions export implementation](https://raw.githubusercontent.com/rabbitmq/rabbitmq-server/v4.3.6/deps/rabbitmq_management/src/rabbit_mgmt_wm_definitions.erl)
 streams the JSON response after sending status 200. The observed failure is
