@@ -38,6 +38,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Run the 4.3 live suite on RabbitMQ 4.3.9 and include that patch release in
   the verified range for concrete permission checks.
+- Verify running quorum delivery limits after policy changes and on-confirm
+  shovel behavior after destination rejection on RabbitMQ 4.2.9, 4.3.9, and
+  4.4.2. Cover both AMQP source protocols and record their broker-specific
+  parking outcomes.
 
 ## [0.9.0] - 2026-12-13
 

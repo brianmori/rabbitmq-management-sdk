@@ -2,6 +2,11 @@
 
 from __future__ import annotations
 
+import json
+import os
+import re
+import subprocess
+from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import quote
 
@@ -9,11 +14,15 @@ import pytest
 from tests.shared.live_broker import wait_for
 
 from rabbitmq_management_sdk import (
+    AckMode,
     Amqp091ShovelDestination,
     Amqp091ShovelSource,
     Amqp10ShovelDestination,
     Amqp10ShovelSource,
+    ClassicQueueRequest,
+    DelayedRetryType,
     NotFoundError,
+    OverflowBehaviour,
     QueueRequest,
     QuorumQueueRequest,
     RabbitMQClient,
@@ -117,6 +126,114 @@ def test_shovel_manager_runs_delivers_and_deletes(
         producer.shovels.delete("transfer")
         with pytest.raises(NotFoundError):
             producer.shovels.get("transfer")
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("protocol", ["amqp091", "amqp10"])
+def test_on_confirm_shovel_parks_after_destination_rejection(
+    rabbit_config: RabbitSettings,
+    live_client: RabbitMQClient,
+    live_vhost: str,
+    management_api: ManagementAPI,
+    protocol: Literal["amqp091", "amqp10"],
+) -> None:
+    container = os.getenv("RABBIT_TEST_CONTAINER")
+    if container is None:
+        pytest.skip("destination confirmation probe requires the disposable Compose live-test recipe")
+
+    version = str(live_client.version)
+    if version not in {"4.2.9", "4.3.9", "4.4.2"}:
+        pytest.skip("shovel rejection outcomes are pinned to RabbitMQ 4.2.9, 4.3.9, and 4.4.2")
+    has_delayed_retry = version in {"4.3.9", "4.4.2"}
+    rejects_immediately = version == "4.2.9" and protocol == "amqp10"
+    expected_nacks = 1 if rejects_immediately else 2
+    expected_death = "rejected" if rejects_immediately else "delivery_limit"
+
+    live_client.queues.create("parking", QueueRequest(arguments=ClassicQueueRequest()))
+    live_client.queues.create(
+        "source",
+        QueueRequest(
+            arguments=QuorumQueueRequest(
+                delivery_limit=1,
+                dead_letter_exchange="",
+                dead_letter_routing_key="parking",
+                message_ttl=20_000,
+                # Pace even non-failed returns if a newer broker regresses.
+                delayed_retry_type=DelayedRetryType.ALL if has_delayed_retry else None,
+                delayed_retry_min=500 if has_delayed_retry else None,
+            )
+        ),
+    )
+    live_client.queues.create(
+        "destination",
+        QueueRequest(arguments=ClassicQueueRequest(max_length=1, overflow=OverflowBehaviour.REJECT_PUBLISH)),
+    )
+    userinfo = f"{quote(rabbit_config.username, safe='')}:{quote(rabbit_config.password, safe='')}"
+    uri091 = f"amqp://{userinfo}@/{live_vhost}"
+    source: Amqp091ShovelSource | Amqp10ShovelSource
+    if protocol == "amqp091":
+        source_uri = uri091
+        source = Amqp091ShovelSource(src_queue="source", src_predeclared=True, src_prefetch_count=1)
+    else:
+        source_uri = f"amqp://{userinfo}@localhost:5672?hostname=vhost:{live_vhost}&sasl=plain"
+        source = Amqp10ShovelSource(src_address="/queues/source", src_prefetch_count=1)
+
+    live_client.shovels.create(
+        "transfer",
+        ShovelRequest(
+            src_uri=source_uri,
+            dest_uri=uri091,
+            src_arguments=source,
+            dest_arguments=Amqp091ShovelDestination(dest_queue="destination", dest_predeclared=True),
+            ack_mode=AckMode.ON_CONFIRM,
+            reconnect_delay=0,
+        ),
+    )
+    try:
+        wait_for(
+            lambda: any(
+                status.name == "transfer" and status.state in ("running", "flow")
+                for status in live_client.shovels.get_shovel_statuses_by_vhost()
+            ),
+            "on-confirm shovel to run",
+            timeout=15,
+        )
+        # The successful forward fills the one-slot destination for the rejection probe.
+        assert management_api.publish(live_vhost, "amq.default", "source", "destination-original")
+        wait_for(
+            lambda: live_client.queues.get("destination").messages_ready == 1,
+            "the forwarded control message to fill the destination",
+            timeout=15,
+        )
+        _observe_destination_nacks(container, live_vhost, expected_nacks)
+        parking = management_api.delivered(live_vhost, "parking", "blocked-forward", timeout=10)
+        (death,) = parking["properties"]["headers"]["x-death"]
+        assert (death["queue"], death["reason"], death["count"]) == ("source", expected_death, 1)
+    finally:
+        live_client.shovels.delete("transfer")
+
+    assert management_api.messages(live_vhost, "source") == []
+    assert management_api.messages(live_vhost, "parking") == []
+    management_api.delivered(live_vhost, "destination", "destination-original", timeout=5)
+
+
+def _observe_destination_nacks(container: str, vhost: str, expected: int) -> None:
+    source = Path(__file__).with_name("check_shovel_destination_nacks.erl").read_text(encoding="utf-8")
+    expression = f"Vhost = {json.dumps(vhost)}, ExpectedNacks = {expected}, " + source
+    result = subprocess.run(
+        ["docker", "exec", container, "rabbitmqctl", "-q", "eval", expression],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    if result.returncode:
+        pytest.fail(f"broker-side destination confirmation probe exited with status {result.returncode}")
+    match = re.fullmatch(r"\{destination_nacks,(\d+)\}", result.stdout.rstrip().rpartition("\n")[2])
+    if match is None:
+        pytest.fail("broker-side destination confirmation probe did not return a count")
+    observed = int(match[1])
+    assert observed == expected, f"shovel received {observed} of {expected} expected destination negative confirmations"
 
 
 @pytest.mark.live

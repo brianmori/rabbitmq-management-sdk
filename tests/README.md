@@ -73,9 +73,11 @@ and `unit/test_quorum_configuration.py`. Both focused bundles include
 selected regular and operator policies and effective policy definitions.
 Replay tests check source evidence and resolved settings through the auditor facade.
 `live/test_quorum_audit.py` runs on all three brokers and checks when the limit
-counts acquisitions or failures. The 4.3 and 4.4 configuration cases also
-verify argument and policy precedence. Global timeout defaults remain
-unknown when not captured, and queue settings do not imply consumer activity.
+counts acquisitions or failures. It changes a policy on an existing queue,
+checks audit evidence, then uses bounded failed returns and an isolated
+parking queue to verify the running limit. The 4.3 and 4.4 configuration
+cases also verify retry precedence and timeout read-back. Global timeout defaults
+remain unknown when uncaptured.
 
 Mocked tests call the manager method under test and inspect the exact HTTP
 method, encoded path, request count, and significant wire fields. The exception
@@ -87,6 +89,11 @@ work queue, parking queue, and binding through SDK managers, reads the settings
 back, rejects a message, verifies parking delivery, and verifies deletion. It
 needs no routing loop. Shovel manager tests verify a running worker and actual
 delivery for both AMQP 0-9-1 and AMQP 1.0 before checking deletion.
+The on-confirm rejection regression uses prefetch one and traces negative
+publisher confirmations for the test shovel through `RABBIT_TEST_CONTAINER`.
+The destination stays full until the test observes the source's terminal
+disposition. The probe reports a confirmation count and scopes tracing to
+the disposable worker.
 
 ## Live fixture ownership
 

@@ -63,7 +63,7 @@ class ManagementAPI:
         assert isinstance(response, list)
         return cast("list[dict[str, Any]]", response)
 
-    def delivered(self, vhost: str, queue: str, payload: str) -> dict[str, Any]:
-        messages = wait_for(lambda: self.messages(vhost, queue), f"delivery to {vhost}/{queue}")
+    def delivered(self, vhost: str, queue: str, payload: str, *, timeout: float = 20) -> dict[str, Any]:
+        messages = wait_for(lambda: self.messages(vhost, queue), f"delivery to {vhost}/{queue}", timeout=timeout)
         assert [message["payload"] for message in messages] == [payload]
         return messages[0]

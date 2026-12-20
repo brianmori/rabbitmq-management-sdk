@@ -34,6 +34,37 @@ destination than the other modes. Recovery can still cause redelivery or
 duplicate publication. Exactly-once delivery requires guarantees outside
 this setting.
 
+### When a full destination rejects a publish
+
+The live test uses an `on-confirm` shovel, a quorum source with delivery
+limit 1, and a classic AMQP 0-9-1 destination set to `reject-publish`. A
+successful forward fills the destination's only slot. A second payload then
+elicits negative publisher confirmations at the shovel. The test keeps the
+destination full through the rejections and reads back its original payload
+after the second payload reaches the source's terminal parking queue.
+
+| RabbitMQ pin | AMQP 0-9-1 source | AMQP 1.0 source |
+| --- | --- | --- |
+| 4.2.9 | Requeued after the first rejection, parked with `delivery_limit` after a second rejection | Parked with `rejected` on the first rejection |
+| 4.3.9 | Requeued after the first rejection, parked with `delivery_limit` after a second rejection | Same outcome as AMQP 0-9-1 |
+| 4.4.2 | Requeued after the first rejection, parked with `delivery_limit` after a second rejection | Same outcome as AMQP 0-9-1 |
+
+On 4.2.9 the AMQP 0-9-1 shovel returns the message with a nack and the
+quorum queue counts acquisitions. On 4.3.9 and 4.4.2, AMQP 0-9-1 uses a
+failed reject with requeue and AMQP 1.0 uses a failed modified outcome.
+The shovel fix shipped in 4.3.7 as well as 4.4.0. The test observes a second
+negative confirmation on the retrying paths and checks the source's
+`x-death` reason. These observations apply to this source setup and an
+AMQP 0-9-1 destination.
+[Live test](../tests/live/test_shovels.py)
+· [4.2.9 AMQP 0-9-1 source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbitmq_shovel/src/rabbit_amqp091_shovel.erl#L318-L323)
+· [4.2.9 AMQP 1.0 source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbitmq_shovel/src/rabbit_amqp10_shovel.erl#L398-L408)
+· [4.3.7 backport](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.3.7)
+· [4.3.9 AMQP 0-9-1 source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbitmq_shovel/src/rabbit_amqp091_shovel.erl#L330-L338)
+· [4.3.9 AMQP 1.0 source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbitmq_shovel/src/rabbit_amqp10_shovel.erl#L468-L478)
+· [4.4.2 AMQP 0-9-1 source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbitmq_shovel/src/rabbit_amqp091_shovel.erl#L331-L339)
+· [4.4.2 AMQP 1.0 source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbitmq_shovel/src/rabbit_amqp10_shovel.erl#L469-L479)
+
 ## Transport on each leg
 
 `source_transport` and `destination_transport` each have a summary

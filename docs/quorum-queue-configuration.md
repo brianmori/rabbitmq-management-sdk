@@ -9,8 +9,9 @@ The v4 managers serve **RabbitMQ 4.2, 4.3, and 4.4**. A manager with a known
 broker version raises `UnsupportedBrokerFeatureError` before sending delayed
 retry or disconnected-consumer timeout settings to a broker older than 4.3.0.
 The `consumer_timeout` queue argument and regular policy setting remain
-available for 4.2's channel-level timeout semantics. Optional fields default
-to `None`. Both serialization modes send `arguments["x-queue-type"]` explicitly.
+available for 4.2's channel-level timeout semantics. The retry and timeout
+fields default to `None`. Both serialization modes send
+`arguments["x-queue-type"]` explicitly.
 [RabbitMQ 4.2 timeout handling](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_channel.erl#L2678-L2691)
 
 ## Values, units, and defaults
@@ -226,6 +227,42 @@ with RabbitMQClient(config) as client:
     client.queues.create("orders.work", QueueRequest(arguments=QuorumQueueRequest()))
     print(client.policies.get("orders-retry").definition.delayed_retry_min)
 ```
+
+## Change the delivery limit on a running queue
+
+Pass `QuorumQueueRequest(delivery_limit=None)` to omit `x-delivery-limit`
+explicitly. In strict mode, bare `QuorumQueueRequest()` sends the model's
+`x-delivery-limit` default of 20. A finite queue argument can constrain the
+value supplied by a policy.
+
+On disposable RabbitMQ 4.2.9, 4.3.9, and 4.4.2, the same running queue used
+these limits as a regular policy was added, updated, and removed.
+
+| Phase | Observed delivery behavior |
+| --- | --- |
+| No argument or policy | Default limit 20. The 21st failed return parked the message. |
+| Policy sets `delivery-limit=3` | The fourth failed return parked the message. |
+| Separate declaration with `x-delivery-limit=1` under the policy value 3 | The second failed return parked the message. |
+| Policy changes to `delivery-limit=-1` | A fresh message remained available after 22 failed returns and was acknowledged. |
+| Policy removed | The 21st failed return again parked the message. |
+
+For each phase the regression waits for queue policy selection and checks the
+SDK audit's input evidence. It separately returns a fresh message with
+`basic.reject(requeue=true)`, reads `x-delivery-count` on redeliveries, and
+checks the parked message's `x-death` reason where a finite limit applies.
+`basic.reject` exercises the limit on all three pins. Ordinary
+`basic.nack(requeue=true)` returns also count on 4.2.9.
+[Live regression](../tests/live/test_quorum_audit.py)
+
+The 4.4.0 release notes describe live reconfiguration. The direct policy
+changes also took effect on both older pins in this test. In 4.2.9 the direct
+policy-change callback sends the queue its updated machine configuration.
+Periodic reconciliation in that tag excludes `delivery_limit` from its
+comparison.
+[4.4.0 release notes](https://github.com/rabbitmq/rabbitmq-server/releases/tag/v4.4.0)
+· [4.2.9 policy-change callback](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_quorum_queue.erl#L1216-L1226)
+· [4.2.9 reconciliation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_quorum_queue.erl#L752-L770)
+· [4.3.9 policy configuration](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.9/deps/rabbit/src/rabbit_quorum_queue.erl#L963-L993)
 
 ## Related 4.3 behavior changes
 
