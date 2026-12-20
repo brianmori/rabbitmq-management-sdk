@@ -1,11 +1,14 @@
 """Check captured binding flags independently of the queue declaration rule."""
 
 import pickle
+from dataclasses import replace
+from typing import cast
 
 import pytest
 from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _queue, _response, _shovel_param, _vhost
 
-from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError
+from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
 from rabbitmq_management_sdk.topology import (
     BindingDurability,
@@ -15,10 +18,167 @@ from rabbitmq_management_sdk.topology import (
     NodeKind,
     QueueDeclarationCompatibility,
     QueueDeclarationStatus,
+    TopicBindingCompatibilityStatus,
     edge_sort_key,
 )
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize("target_kind", ["queue", "exchange"])
+@pytest.mark.parametrize(
+    ("key", "count"),
+    [
+        ("", 0),
+        ("a.*.c#", 0),
+        ("a.#", 1),
+        ("a.#.b.#", 2),
+        ("a.#.b.#.c#", 2),
+        ("a.#..#", 2),
+        ("a.#.b.#.#", 3),
+        ("#.#.#", 3),
+    ],
+)
+def test_topic_binding_counts_only_standalone_hash_words(key: str, count: int, target_kind: str) -> None:
+    auditor = ClusterAuditor(
+        _response(
+            rabbitmq_version="4.2.9",
+            exchanges=[_exchange("entry", "v", "topic")],
+            bindings=[_binding("entry", "missing", key, destination_type=target_kind)],
+        )
+    )
+    report = auditor.topic_binding_compatibility()
+    assert report.target_verified and report.limit == 2 and report.bindings_captured
+    assert report.target_version == "4.4.2" and report.captured_broker_versions == ("4.2.9",)
+    (finding,) = report.bindings
+    assert finding.binding is auditor.dangling_edges()[0]
+    assert finding.binding.target.kind.value == target_kind
+    assert finding.routing_key == key and finding.hash_wildcard_count == count and finding.limit == 2
+    expected = (
+        TopicBindingCompatibilityStatus.EXCEEDS_LIMIT if count == 3 else TopicBindingCompatibilityStatus.WITHIN_LIMIT
+    )
+    assert finding.status is expected
+
+
+@pytest.mark.parametrize(
+    ("target", "verified", "limit", "status"),
+    [
+        ("4.2.9", True, None, TopicBindingCompatibilityStatus.WITHIN_LIMIT),
+        ("4.3.4", True, None, TopicBindingCompatibilityStatus.WITHIN_LIMIT),
+        ("4.3.5", True, 2, TopicBindingCompatibilityStatus.EXCEEDS_LIMIT),
+        ("4.3.9", True, 2, TopicBindingCompatibilityStatus.EXCEEDS_LIMIT),
+        ("4.4.1", True, 2, TopicBindingCompatibilityStatus.EXCEEDS_LIMIT),
+        ("4.4.2", True, 2, TopicBindingCompatibilityStatus.EXCEEDS_LIMIT),
+        ("4.3.10", False, None, TopicBindingCompatibilityStatus.TARGET_UNVERIFIED),
+        ("4.4.2-rc.1", False, None, TopicBindingCompatibilityStatus.TARGET_UNVERIFIED),
+    ],
+)
+def test_topic_binding_target_is_independent_of_capture_and_patch_boundary(
+    target: str, verified: bool, limit: int | None, status: TopicBindingCompatibilityStatus
+) -> None:
+    auditor = ClusterAuditor(
+        _response(
+            rabbitmq_version="4.2.9",
+            exchanges=[_exchange("entry", "v", "topic")],
+            bindings=[_binding("entry", "work", "#.#.#")],
+        )
+    )
+    report = auditor.topic_binding_compatibility(target_version=target)
+    assert report.target_verified is verified and report.target_version == target
+    assert report.captured_broker_versions == ("4.2.9",)
+    (finding,) = report.bindings
+    assert finding.target_version == target and finding.limit == report.limit == limit
+    assert finding.status is status
+    assert report.incompatible_bindings == (
+        (finding,) if status is TopicBindingCompatibilityStatus.EXCEEDS_LIMIT else ()
+    )
+    assert report.indeterminate_bindings == (() if verified else (finding,))
+
+
+def test_topic_binding_report_keeps_parallel_bindings_and_unconfirmed_sources() -> None:
+    auditor = ClusterAuditor(
+        _response(
+            exchanges=[_exchange("topic", "v", "topic"), _exchange("direct", "v"), _exchange("disputed", "v", "topic")],
+            bindings=[
+                _binding("topic", "work", "#.#.#", arguments={"parallel": 1}),
+                _binding("topic", "work", "#.#.#", arguments={"parallel": 2}),
+                _binding("missing-source", "work", "#.#.#"),
+                _binding("direct", "work", "#.#.#"),
+                _binding("disputed", "work", "#.#.#"),
+            ],
+        ),
+        queues=[],
+        exchanges=[ExchangeResponse.model_validate(_exchange("disputed", "v"))],
+    )
+    report = auditor.topic_binding_compatibility()
+    assert tuple(row.binding for row in report.bindings) == tuple(
+        sorted(
+            (edge for edge in auditor.topology.edges if edge.source.name != "direct"),
+            key=edge_sort_key,
+        )
+    )
+    assert {row.binding.arguments for row in report.incompatible_bindings} == {'{"parallel": 1}', '{"parallel": 2}'}
+    assert {row.binding.source.name for row in report.indeterminate_bindings} == {"missing-source", "disputed"}
+    assert all(
+        row.status is TopicBindingCompatibilityStatus.SOURCE_TYPE_UNKNOWN
+        and row.limit is None
+        and row.hash_wildcard_count == 3
+        for row in report.indeterminate_bindings
+    )
+
+
+def test_topic_binding_aggregate_parity_graph_transfer_and_existing_findings() -> None:
+    auditor = ClusterAuditor(
+        _response(
+            exchanges=[_exchange("topic", "v", "topic"), _exchange("relay", "v")],
+            queues=[{**_queue("work", "v", **{"x-queue-type": "classic"}), "durable": False}],
+            bindings=[
+                _binding("topic", "relay", "#.#.#", destination_type="exchange"),
+                _binding("relay", "topic", "same", destination_type="exchange"),
+                _binding("topic", "work", "#.#.#"),
+            ],
+        )
+    )
+    modern = auditor.audit()
+    assert modern.topic_binding_compatibility == auditor.topic_binding_compatibility()
+    assert modern.structural_cycles.cycles
+    historical = auditor.topic_binding_compatibility(target_version="4.2.9")
+    assert auditor.audit(topic_binding_target_version="4.2.9") == replace(
+        modern, topic_binding_compatibility=historical
+    )
+    (classic,) = modern.queue_declaration_compatibility
+    assert classic.target_version == "4.3" and classic.assumes_default_settings
+
+    restored = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    assert restored.audit(
+        topic_binding_target_version="4.3.9"
+    ).topic_binding_compatibility == auditor.topic_binding_compatibility(target_version="4.3.9")
+    assert pickle.loads(pickle.dumps(modern)) == modern
+
+
+def test_missing_routing_key_and_binding_section_stay_indeterminate() -> None:
+    topology = ClusterAuditor(
+        _response(
+            exchanges=[_exchange("topic", "v", "topic")],
+            bindings=[_binding("topic", "work")],
+        )
+    ).topology
+    (edge,) = topology.edges
+    partial = replace(topology, edges=frozenset({replace(edge, routing_key=None)}))
+    report = ClusterAuditor.from_topology(partial).topic_binding_compatibility()
+    (finding,) = report.indeterminate_bindings
+    assert finding.routing_key is None and finding.hash_wildcard_count is None
+    assert finding.status is TopicBindingCompatibilityStatus.ROUTING_KEY_NOT_CAPTURED and finding.limit == 2
+    omitted = ClusterAuditor.from_topology(replace(topology, edges=frozenset(), bindings_captured=False))
+    assert not omitted.topic_binding_compatibility().bindings_captured
+    assert omitted.topic_binding_compatibility().bindings == ()
+
+
+@pytest.mark.parametrize("target", ["", "   ", None, 443])
+def test_topic_binding_invalid_target_uses_sdk_exception(target: object) -> None:
+    auditor = ClusterAuditor(_response())
+    with pytest.raises(TopologyAnalysisError, match="target_version"):
+        auditor.topic_binding_compatibility(target_version=cast("str", target))
 
 
 @pytest.mark.parametrize("target_kind", [NodeKind.QUEUE, NodeKind.EXCHANGE])

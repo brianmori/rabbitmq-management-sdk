@@ -59,6 +59,9 @@ from rabbitmq_management_sdk.topology.declaration_compatibility import (
     BindingDurabilityKind,
     QueueDeclarationCompatibility,
     QueueDeclarationStatus,
+    TopicBindingCompatibility,
+    TopicBindingCompatibilityReport,
+    TopicBindingCompatibilityStatus,
 )
 from rabbitmq_management_sdk.topology.dependencies import (
     DirectDependencyInventory,
@@ -340,6 +343,9 @@ __all__ = [
     "StreamRetention",
     "StreamRetentionStatus",
     "StronglyConnectedComponent",
+    "TopicBindingCompatibility",
+    "TopicBindingCompatibilityReport",
+    "TopicBindingCompatibilityStatus",
     "TopologyEdge",
     "TopologyNode",
     "TopologyTrace",

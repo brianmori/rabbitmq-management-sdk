@@ -1,0 +1,111 @@
+{
+  "bindings": [
+    {
+      "arguments": {},
+      "destination": "relay",
+      "destination_type": "exchange",
+      "routing_key": "a.#.b.#",
+      "source": "source.direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "destination": "relay",
+      "destination_type": "exchange",
+      "routing_key": "a.#.b.#.#",
+      "source": "source.direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "destination": "work",
+      "destination_type": "queue",
+      "routing_key": "a.#.b.#",
+      "source": "source.direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "destination": "work",
+      "destination_type": "queue",
+      "routing_key": "a.#.b.#.#",
+      "source": "source.direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "destination": "relay",
+      "destination_type": "exchange",
+      "routing_key": "a.#.b.#",
+      "source": "source.topic",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "destination": "relay",
+      "destination_type": "exchange",
+      "routing_key": "a.#.b.#.#",
+      "source": "source.topic",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "destination": "work",
+      "destination_type": "queue",
+      "routing_key": "a.#.b.#",
+      "source": "source.topic",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "destination": "work",
+      "destination_type": "queue",
+      "routing_key": "a.#.b.#.#",
+      "source": "source.topic",
+      "vhost": "captured"
+    }
+  ],
+  "exchanges": [
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "name": "relay",
+      "type": "direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "name": "source.direct",
+      "type": "direct",
+      "vhost": "captured"
+    },
+    {
+      "arguments": {},
+      "auto_delete": false,
+      "durable": true,
+      "name": "source.topic",
+      "type": "topic",
+      "vhost": "captured"
+    }
+  ],
+  "queues": [
+    {
+      "arguments": {
+        "x-queue-type": "classic"
+      },
+      "auto_delete": false,
+      "durable": true,
+      "name": "work",
+      "vhost": "captured"
+    }
+  ],
+  "rabbitmq_version": "4.2.9",
+  "vhosts": [
+    {
+      "name": "captured"
+    }
+  ]
+}

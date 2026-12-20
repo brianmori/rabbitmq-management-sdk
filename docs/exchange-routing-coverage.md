@@ -242,6 +242,12 @@ callers decide their operational significance.
 
 ## Find redundant literal topic bindings
 
+To check whether a captured topic key can be redeclared on another release,
+use `topic_binding_compatibility()`. The routing checks below evaluate the
+bindings present in the capture, including keys that a later broker would
+reject on redeclaration.
+[Topic binding declaration limits](declaration-compatibility.md#check-topic-binding-redeclarations)
+
 Suppose the `events` topic exchange has two bindings to the `worker` queue,
 one with `orders.created` and one with `orders.#`. Any publication matching
 `orders.created` also matches `orders.#` and has the same immediate destination.
@@ -443,6 +449,9 @@ coverage for distinct default-exchange keys. [Benchmark](../tests/integration/be
 - Literal topic binding coverage: [analysis](../src/rabbitmq_management_sdk/topology/topic_bindings.py),
   [unit tests](../tests/unit/test_topic_bindings.py), and
   [saved capture replay](../tests/integration/test_audit_capture.py).
+- Topic binding redeclaration limits: [analysis](../src/rabbitmq_management_sdk/topology/declaration_compatibility.py),
+  [replay tests](../tests/integration/test_declaration_compatibility_captures.py), and
+  [live declaration tests](../tests/live/test_bindings.py).
 - Contracts and verdicts: [unit tests](../tests/unit/test_routing_contracts.py)
   and [4.2 and 4.3 capture tests](../tests/integration/test_routing_contract_captures.py).
 - Shared selector behavior and DLX compatibility: `tests/unit/test_dead_letter.py`.

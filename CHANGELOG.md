@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Audit RabbitMQ 4.4 quorum placement domains using captured membership and
   offline node tags. Report current placement intent, member concentration,
   and the configured and observed-online majorities after each domain loss.
+- Audit captured topic bindings for standalone `#` wildcard limits on a
+  selected RabbitMQ target, with 4.4.2 as the default.
 
 ### Fixed
 

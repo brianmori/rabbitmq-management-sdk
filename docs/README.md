@@ -47,7 +47,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   [exchanges named by policies](policy-inventory.md#check-exchanges-named-by-a-policy).
 - [Check caller-defined policy contracts](policy-inventory.md#check-caller-defined-policy-contracts)
   for selected policies, byte limits, and configured dead-letter exchanges.
-- [Review binding durability and RabbitMQ 4.3 declaration compatibility](declaration-compatibility.md).
+- [Review binding durability and queue and topic binding redeclaration compatibility](declaration-compatibility.md).
 
 ## Capture and implementation reference
 

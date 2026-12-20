@@ -29,8 +29,11 @@ from rabbitmq_management_sdk.topology.cycles import (
 )
 from rabbitmq_management_sdk.topology.dead_letter import dead_letter_coverage
 from rabbitmq_management_sdk.topology.declaration_compatibility import (
+    _DEFAULT_TOPIC_BINDING_TARGET,
+    TopicBindingCompatibilityReport,
     binding_durability,
     queue_declaration_compatibility,
+    topic_binding_compatibility,
 )
 from rabbitmq_management_sdk.topology.dependencies import DirectDependencyInventory, build_direct_dependency_inventory
 from rabbitmq_management_sdk.topology.exchange_routing import exchange_routing_coverage
@@ -169,6 +172,9 @@ class TopologyAuditReport:
     policy_contracts: tuple[PolicyContractResult, ...] = ()
     policy_priority_tie_consequences: tuple[PolicyPriorityTieConsequence, ...] = ()
     permission_exposure: PermissionExposureReport = field(default_factory=PermissionExposureReport)
+    topic_binding_compatibility: TopicBindingCompatibilityReport = field(
+        default_factory=TopicBindingCompatibilityReport
+    )
 
 
 class ClusterAuditor:
@@ -711,6 +717,16 @@ class ClusterAuditor:
         """Assess non-durable classic queues against the RabbitMQ 4.3 default restriction."""
         return queue_declaration_compatibility(self._topology)
 
+    def topic_binding_compatibility(
+        self, *, target_version: str = _DEFAULT_TOPIC_BINDING_TARGET
+    ) -> TopicBindingCompatibilityReport:
+        """Check captured topic binding keys against an independently selected target.
+
+        Args:
+            target_version: Exact RabbitMQ release to check. Defaults to 4.4.2.
+        """
+        return topic_binding_compatibility(self._topology, target_version=target_version)
+
     @cached_property
     def _direct_dependency_inventory(self) -> DirectDependencyInventory:
         return build_direct_dependency_inventory(self._topology)
@@ -801,6 +817,7 @@ class ClusterAuditor:
         routing_contracts: Sequence[RoutingContract] = (),
         policy_contracts: Sequence[PolicyContract] = (),
         node_tags: Collection[QuorumNodeTag] = (),
+        topic_binding_target_version: str = _DEFAULT_TOPIC_BINDING_TARGET,
     ) -> TopologyAuditReport:
         """Return all supported findings for this definitions snapshot.
 
@@ -809,7 +826,9 @@ class ClusterAuditor:
         reproducible CI output. Failure domains, scenarios, and node tags are forwarded to
         :meth:`quorum_resilience`. Supply routing or policy contracts to evaluate them
         in one batch and include their results in the report.
+        ``topic_binding_target_version`` selects the target for the topic binding check.
         """
+        topic_compatibility = self.topic_binding_compatibility(target_version=topic_binding_target_version)
         resilience = self.quorum_resilience(failure_domains=failure_domains, scenarios=scenarios, node_tags=node_tags)
         structural_cycles = self.structural_cycles(max_cycles=max_cycles)
         message_loop_candidates = (
@@ -854,4 +873,5 @@ class ClusterAuditor:
             policy_contracts=self.evaluate_policy_contracts(policy_contracts),
             policy_priority_tie_consequences=policy_priority_tie_consequences(self._topology, policy_ties),
             permission_exposure=self.permission_exposure(),
+            topic_binding_compatibility=topic_compatibility,
         )

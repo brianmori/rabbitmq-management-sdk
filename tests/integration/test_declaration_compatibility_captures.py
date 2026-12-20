@@ -6,10 +6,37 @@ from pathlib import Path
 import pytest
 
 from rabbitmq_management_sdk import ClusterAuditor
-from rabbitmq_management_sdk.topology import BindingDurabilityKind, EdgeKind, QueueDeclarationStatus
+from rabbitmq_management_sdk.topology import (
+    BindingDurabilityKind,
+    EdgeKind,
+    NodeKind,
+    QueueDeclarationStatus,
+    TopicBindingCompatibilityStatus,
+)
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent / "declaration-compatibility"
+
+
+@pytest.mark.parametrize("target_version", ["4.3.9", "4.4.2"])
+def test_429_topic_binding_replay_against_later_target(target_version: str) -> None:
+    auditor = ClusterAuditor.from_files(_CAPTURES / "rmq-4.2.9-topic-bindings.json")
+    assert auditor.topology.captured_broker_versions == ("4.2.9",)
+    assert len([edge for edge in auditor.topology.edges if edge.kind is EdgeKind.BINDING]) == 8
+    original = auditor.topic_binding_compatibility(target_version="4.2.9")
+    assert len(original.bindings) == 4 and not original.incompatible_bindings and not original.indeterminate_bindings
+
+    later = auditor.audit(topic_binding_target_version=target_version).topic_binding_compatibility
+    assert auditor.topic_binding_compatibility(target_version=target_version) == later
+    assert later.captured_broker_versions == ("4.2.9",) and later.limit == 2
+    assert len(later.bindings) == 4 and len(later.incompatible_bindings) == 2
+    assert {row.binding.target.kind for row in later.incompatible_bindings} == {NodeKind.QUEUE, NodeKind.EXCHANGE}
+    assert all(row.binding.source.name == "source.topic" for row in later.bindings)
+    assert {row.routing_key for row in later.incompatible_bindings} == {"a.#.b.#.#"}
+    assert all(row.hash_wildcard_count == 3 for row in later.incompatible_bindings)
+    assert {
+        row.routing_key for row in later.bindings if row.status is TopicBindingCompatibilityStatus.WITHIN_LIMIT
+    } == {"a.#.b.#"}
 
 
 @pytest.mark.parametrize(("version", "shared_accepted"), [("4.2.9", True), ("4.3.8", False), ("4.4.2", False)])
