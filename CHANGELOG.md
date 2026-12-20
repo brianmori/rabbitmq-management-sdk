@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Support quorum member placement tag keys on RabbitMQ 4.4 queue declarations
   and regular and operator policies. Typed reads and captures retain the tag
   keys, and known older brokers are rejected before a write.
+- Audit RabbitMQ 4.4 quorum placement domains using captured membership and
+  offline node tags. Report current placement intent, member concentration,
+  and the configured and observed-online majorities after each domain loss.
 
 ### Fixed
 

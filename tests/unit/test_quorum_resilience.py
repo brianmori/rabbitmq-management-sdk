@@ -7,7 +7,15 @@ import pytest
 from tests.shared.parser_fixtures import _binding, _exchange, _observed_queue, _queue, _response
 
 from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError, TopologyValidationError
-from rabbitmq_management_sdk.topology import ClusterTopology, NodeId, NodeKind, QueueNode, QuorumFailureScenario
+from rabbitmq_management_sdk.topology import (
+    ClusterTopology,
+    ConfigurationStatus,
+    NodeId,
+    NodeKind,
+    QueueNode,
+    QuorumFailureScenario,
+    QuorumNodeTag,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -15,6 +23,117 @@ pytestmark = pytest.mark.unit
 def _auditor(**placement: object) -> ClusterAuditor:
     definitions = _response(queues=[_queue("q", "v", **{"x-queue-type": "quorum"})])
     return ClusterAuditor(definitions, queues=[_observed_queue("q", "v", **placement)], exchanges=[])
+
+
+def _placement_auditor(**placement: object) -> ClusterAuditor:
+    declarations = _response(
+        rabbitmq_version="4.4.2",
+        queues=[_queue("q", "v", **{"x-queue-type": "quorum", "x-member-placement-tag": "az"})],
+    )
+    return ClusterAuditor(declarations, queues=[_observed_queue("q", "v", **placement)], exchanges=[])
+
+
+@pytest.mark.parametrize("third_zone", ["west", "north"], ids=["2-plus-1", "1-plus-1-plus-1"])
+def test_synthetic_tag_groups_reuse_original_majority_and_keep_scenarios_separate(third_zone: str) -> None:
+    members = ("rabbit@a", "rabbit@b", "rabbit@c")
+    a, b, c = members
+    auditor = _placement_auditor(members=members[::-1], leader=a, online=(a, b))
+    tags = [QuorumNodeTag(a, "az", "west"), QuorumNodeTag(b, "az", "east"), QuorumNodeTag(c, "az", third_zone)]
+    scenario = QuorumFailureScenario(failed_domains=("west",))
+    failure_domains = {a: "manual", b: "manual", c: "west"}
+    result = auditor.quorum_resilience(node_tags=tags, failure_domains=failure_domains, scenarios=[scenario])
+    assert (
+        auditor.audit(node_tags=tags[::-1], failure_domains=failure_domains, scenarios=[scenario]).quorum_resilience
+        == result
+    )
+    (queue,) = result.queues
+    assert queue.member_placement_tag.value == "az" and queue.required_majority == 2
+    observed = queue.placement_domains
+    assert observed is not None and observed.unmapped_members == observed.conflicting_members == ()
+    assert observed.evidence == tuple(tags)
+    assert tuple(group.domain for group in observed.groups) == tuple(sorted({"east", "west", third_zone}))
+    west = observed.groups[-1]
+    assert west.members == ((a, c) if third_zone == "west" else (a,))
+    assert west.member_count == (2 if third_zone == "west" else 1)
+    assert west.leader == a and west.online_members == (a,) and west.online_member_count == 1
+    assert west.remaining_member_count == (1 if third_zone == "west" else 2)
+    assert west.remaining_online_count == 1
+    assert west.loss.member_majority_after_failure is (third_zone != "west")
+    assert west.loss.observed_online_majority_after_failure is False and west.loss.leader_failed is True
+    assert result.scenarios[0].queues[0].failed_members == (c,)
+    assert result.scenarios[0].queues[0].observed_online_majority_after_failure is True
+    (scenario_only,) = auditor.quorum_resilience(failure_domains=failure_domains).queues
+    assert scenario_only.placement_domains is not None
+    assert scenario_only.placement_domains.groups == () and scenario_only.placement_domains.unmapped_members == members
+    assert (
+        ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology))).quorum_resilience(
+            node_tags=tags, failure_domains=failure_domains, scenarios=[scenario]
+        )
+        == result
+    )
+    assert pickle.loads(pickle.dumps(result)) == result
+
+
+def test_synthetic_tag_evidence_distinguishes_omission_null_conflict_and_unrelated_tags() -> None:
+    a, b, c, d = (f"rabbit@{name}" for name in "abcd")
+    auditor = _placement_auditor(members=(a, b, c, d), leader=b, online=(a, b, c))
+    tags = [
+        QuorumNodeTag(a, "az", "west"),
+        QuorumNodeTag(a, "az", "west"),
+        QuorumNodeTag(b, "az", "east"),
+        QuorumNodeTag(b, "az", "west"),
+        QuorumNodeTag(c, "az", None),
+        QuorumNodeTag(d, "AZ", "west"),
+        QuorumNodeTag(d.upper(), "az", "east"),
+    ]
+    (queue,) = auditor.quorum_resilience(node_tags=tags[::-1]).queues
+    groups = queue.placement_domains
+    assert groups is not None
+    assert groups.unmapped_members == (b, c, d) and groups.conflicting_members == (b,)
+    assert groups.evidence == (tags[0], tags[2], tags[3], tags[4])
+    (west,) = groups.groups
+    assert west.members == (a,) and west.online_members == (a,) and west.leader is None
+    assert west.remaining_member_count is west.remaining_online_count is None
+    assert west.loss.member_majority_after_failure is west.loss.observed_online_majority_after_failure is None
+    assert west.loss.leader_failed is None
+
+
+@pytest.mark.parametrize("members", [None, []], ids=["missing", "empty"])
+def test_tags_and_online_nodes_do_not_establish_membership(members: list[str] | None) -> None:
+    auditor = _placement_auditor(members=members, leader="a", online=["a"])
+    (queue,) = auditor.quorum_resilience(node_tags=[QuorumNodeTag("a", "az", "west")]).queues
+    assert queue.queue.replication_factor is queue.required_majority is None
+    assert queue.queue.quorum_placement is not None and queue.queue.quorum_placement.leader == "a"
+    assert queue.placement_domains is not None
+    assert queue.placement_domains.groups == () and queue.placement_domains.unmapped_members is None
+
+
+@pytest.mark.parametrize("online", [None, [], ["a", "b"]])
+def test_unmapped_offline_member_leaves_only_configured_outcome_unknown(online: list[str] | None) -> None:
+    auditor = _placement_auditor(members=("a", "b", "c"), online=online)
+    tags = [QuorumNodeTag("a", "az", "west"), QuorumNodeTag("b", "az", "east")]
+    (queue,) = auditor.quorum_resilience(node_tags=tags).queues
+    assert queue.placement_domains is not None and queue.placement_domains.unmapped_members == ("c",)
+    west = queue.placement_domains.groups[-1]
+    assert west.loss.member_majority_after_failure is None and west.remaining_member_count is None
+    if online is None:
+        assert west.online_members is None and west.loss.observed_online_majority_after_failure is None
+        assert west.remaining_online_count is None
+    else:
+        assert west.remaining_online_count == len(online) - len(west.online_members or ())
+        assert west.loss.observed_online_majority_after_failure is False
+
+
+def test_tags_are_not_inferred_for_a_manually_constructed_quorum_queue() -> None:
+    node = QueueNode(NodeId("v", "q", NodeKind.QUEUE), "quorum", True, 3)
+    (queue,) = (
+        ClusterAuditor.from_topology(ClusterTopology(frozenset(), frozenset({node}), frozenset(), frozenset()))
+        .audit(node_tags=[QuorumNodeTag("rabbit@a", "az", "west")], failure_domains={"rabbit@a": "west"})
+        .quorum_resilience.queues
+    )
+    assert queue.required_majority == 2
+    assert queue.member_placement_tag.status is ConfigurationStatus.UNKNOWN
+    assert queue.placement_domains is None
 
 
 @pytest.mark.parametrize(("size", "majority", "tolerance"), [(1, 1, 0), (2, 2, 0), (3, 2, 1), (4, 3, 1), (5, 3, 2)])

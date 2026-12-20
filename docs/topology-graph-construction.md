@@ -192,10 +192,11 @@ hosts are namespaces, so retaining them does not add routing nodes or edges.
 | Input | Topology facts it supplies |
 | --- | --- |
 | `ClusterDefinitionsResponse` | Declared queues and exchanges, queue and binding section presence, binding rows with their argument-map evidence, regular and operator policy declarations, declared vhosts/defaults, user names and tags, ordinary and topic permissions, vhost limits, shovel parameters, broker version, cluster identity, and cluster name |
-| `QueueResponse` records | Selected regular/operator policy names and effective policy definitions, direct dead-letter arguments when the definition argument map is omitted, queue-type consistency, observed exclusivity, and available quorum members, leader, and online members for declared queues |
+| `QueueResponse` records | Selected regular/operator policy names and effective policy definitions, direct arguments when the definition argument map is omitted, queue-type consistency, observed exclusivity, and available quorum members, leader, and online members for declared queues |
 | `ExchangeResponse` records | Selected policy names when supplied, omitted alternate-exchange arguments, attributes for referenced broker-created exchanges, and exact type and internal flags for concrete permission checks |
 | `in_cluster_amqp_hosts` | Evidence that hosted AMQP shovel endpoints belong to this cluster |
 | `cluster_label` | Optional presentation label, independent of the captured broker name; it never changes graph identity or topology equality |
+| `quorum_placement_default` | Optional separately captured broker application setting for the RabbitMQ 4.4 fallback placement tag key |
 
 Definitions remain the authoritative source for declared queues and exchanges,
 including their captured argument maps. A matching classic or quorum queue
@@ -378,6 +379,14 @@ retaining sources, nulls, and uncertainty. Missing global timeout defaults
 stay unknown. This metadata changes resource attributes without changing
 identities, route edges, or cycle paths. A delayed return stays within the
 queue's delivery lifecycle. See [quorum queue auditing](quorum-queue-auditing.md).
+
+`QueueNode.quorum_member_placement_tag` retains current placement intent and
+its evidence separately from `QueueNode.quorum_placement`, which retains
+observed membership. RabbitMQ 4.4 resolves the tag key from effective and
+selected policy evidence, queue arguments, and any separately captured broker
+fallback. The tag key has no effect on member count, routing, or cycles.
+Node-tag values are supplied to the analysis of the graph.
+[Quorum placement domains](quorum-resilience.md#group-members-by-the-configured-placement-tag)
 
 ### Policy-selection identity is cluster scoped
 
@@ -1033,6 +1042,10 @@ Read the construction path in this order:
    facts. [`queue_limits.py`](../src/rabbitmq_management_sdk/topology/queue_limits.py)
    resolves queue limits and stream retention. The stream audit classifies the
    retained age and byte settings and includes the segment size evidence.
+7. `resolve_quorum_placement_tag()` in
+   [`quorum_placement.py`](../src/rabbitmq_management_sdk/topology/quorum_placement.py)
+   retains placement intent for the domain grouping in
+   [`quorum_resilience.py`](../src/rabbitmq_management_sdk/topology/quorum_resilience.py).
 
 The [operator-policy index](../src/rabbitmq_management_sdk/topology/_operator_policies.py)
 validates each operator-policy parameter row once per graph construction.
@@ -1083,6 +1096,8 @@ resulting fanout findings are covered in `tests/unit/test_fanout.py` and
 `tests/integration/test_fanout_captures.py`. Resilience uses
 [`test_quorum_resilience.py`](../tests/unit/test_quorum_resilience.py) and
 [`test_quorum_resilience_captures.py`](../tests/integration/test_quorum_resilience_captures.py).
+The [parser tests](../tests/unit/test_parser_topology.py) cover placement-tag
+configuration and policy precedence.
 Public file-loading and
 `from_topology()` behavior is covered in `tests/unit/test_cluster_auditor.py`
 and `tests/integration/test_cluster_auditor_process.py`.

@@ -1,14 +1,78 @@
-"""Replay quorum placement from RabbitMQ 4.2.9 and 4.3.8 captures."""
+"""Replay quorum placement from RabbitMQ 4.2, 4.3, and 4.4 captures."""
 
+import json
+import pickle
 from pathlib import Path
 
 import pytest
 
 from rabbitmq_management_sdk import ClusterAuditor
-from rabbitmq_management_sdk.topology import QuorumFailureScenario, QuorumPlacement, QuorumResilienceComparisonRequest
+from rabbitmq_management_sdk.topology import (
+    ConfigurationSource,
+    QuorumFailureScenario,
+    QuorumPlacement,
+    QuorumPlacementDefault,
+    QuorumResilienceComparisonRequest,
+)
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent
+
+
+def test_442_placement_tag_replay_preserves_intent_and_membership_with_unmapped_node(tmp_path: Path) -> None:
+    fixture = _CAPTURES / "quorum-configuration/4.4.2/placement-tags.json"
+    data = json.loads(fixture.read_text(encoding="utf-8"))
+    paths = {key: tmp_path / f"{key}.json" for key in ("definitions", "queues", "exchanges")}
+    for key, path in paths.items():
+        path.write_text(json.dumps(data[key]), encoding="utf-8")
+    auditor = ClusterAuditor.from_files(
+        paths["definitions"], queues_path=paths["queues"], exchanges_path=paths["exchanges"]
+    )
+    (queue,) = auditor.audit().quorum_resilience.queues
+    broker = "rabbit@captured-node"
+    assert queue.queue.quorum_placement == QuorumPlacement((broker,), broker, (broker,))
+    assert queue.member_placement_tag.value == "rack"
+    assert {(item.source, item.value, item.policy_name) for item in queue.member_placement_tag.evidence} == {
+        (ConfigurationSource.QUEUE_ARGUMENT, "az", None),
+        (ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "az", None),
+        (ConfigurationSource.REGULAR_POLICY, "region", "placement-regular"),
+        (ConfigurationSource.OPERATOR_POLICY, "rack", "placement-operator"),
+        (ConfigurationSource.EFFECTIVE_POLICY, "rack", None),
+    }
+    assert queue.placement_domains is not None and queue.placement_domains.groups == ()
+    assert queue.placement_domains.unmapped_members == (broker,)
+    assert queue.required_majority == 1 and queue.observed_online_majority is True
+
+
+def test_captured_broker_fallback_supplied_with_synthetic_files_survives_topology_transfer(tmp_path: Path) -> None:
+    path = tmp_path / "definitions.json"
+    path.write_text(
+        json.dumps(
+            {
+                "rabbitmq_version": "4.4.2",
+                "policies": [],
+                "parameters": [],
+                "queues": [
+                    {
+                        "name": "q",
+                        "vhost": "/",
+                        "auto_delete": False,
+                        "durable": True,
+                        "arguments": {"x-queue-type": "quorum"},
+                    }
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    auditor = ClusterAuditor.from_files(path, quorum_placement_default=QuorumPlacementDefault("az"))
+    (queue,) = auditor.quorum_resilience().queues
+    assert queue.member_placement_tag.value == "az"
+    (evidence,) = queue.member_placement_tag.evidence
+    assert evidence.source is ConfigurationSource.BROKER_DEFAULT
+    assert evidence.key == "quorum_queue_member_placement_tag"
+    replay = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    assert replay.audit().quorum_resilience == auditor.quorum_resilience()
 
 
 @pytest.mark.parametrize(

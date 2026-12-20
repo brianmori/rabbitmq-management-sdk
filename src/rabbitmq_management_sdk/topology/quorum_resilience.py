@@ -4,11 +4,11 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from rabbitmq_management_sdk.exceptions import TopologyAnalysisError, TopologyValidationError
-from rabbitmq_management_sdk.topology.models import QueueNode, QuorumPlacement
+from rabbitmq_management_sdk.topology.models import ConfigurationStatus, ConfigurationValue, QueueNode, QuorumPlacement
 from rabbitmq_management_sdk.topology.ordering import node_sort_key
 
 if TYPE_CHECKING:
@@ -16,14 +16,39 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
+class QuorumNodeTag:
+    """One offline observation of a broker's value for an exact tag key."""
+
+    broker: str
+    key: str
+    value: str | None
+
+    def __post_init__(self) -> None:
+        if any(not isinstance(text, str) or not text for text in (self.broker, self.key)):
+            raise TopologyValidationError("QuorumNodeTag broker and key must be nonempty strings")
+        if self.value is not None and (not isinstance(self.value, str) or not self.value):
+            raise TopologyValidationError("QuorumNodeTag.value must be a nonempty string or None")
+
+
+@dataclass(frozen=True, slots=True)
 class QuorumQueueResilience:
     """Majority and failure margin for one captured quorum group."""
 
     queue: QueueNode
+    placement_domains: QuorumPlacementDomains | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.queue, QueueNode) or self.queue.queue_type != "quorum":
             raise TopologyValidationError("QuorumQueueResilience.queue must be a quorum QueueNode")
+        if self.placement_domains is not None and not isinstance(self.placement_domains, QuorumPlacementDomains):
+            raise TopologyValidationError(
+                "QuorumQueueResilience.placement_domains must be QuorumPlacementDomains or None"
+            )
+
+    @property
+    def member_placement_tag(self) -> ConfigurationValue[str]:
+        """Return current placement intent, independent of member locations."""
+        return self.queue.quorum_member_placement_tag or ConfigurationValue()
 
     @property
     def required_majority(self) -> int | None:
@@ -102,6 +127,37 @@ class QuorumQueueFailureImpact:
         """Return whether the surviving reported online members form a majority."""
         margin = self.observed_failure_margin_after_failure
         return None if margin is None else margin >= 0
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumPlacementDomain:
+    """Known members sharing a value for the current placement tag key."""
+
+    domain: str
+    members: tuple[str, ...]
+    leader: str | None
+    online_members: tuple[str, ...] | None
+    loss: QuorumQueueFailureImpact
+    remaining_member_count: int | None
+    remaining_online_count: int | None
+
+    @property
+    def member_count(self) -> int:
+        return len(self.members)
+
+    @property
+    def online_member_count(self) -> int | None:
+        return None if self.online_members is None else len(self.online_members)
+
+
+@dataclass(frozen=True, slots=True)
+class QuorumPlacementDomains:
+    """A queue's member groups and offline node-tag evidence for the selected key."""
+
+    groups: tuple[QuorumPlacementDomain, ...] = ()
+    unmapped_members: tuple[str, ...] | None = None
+    conflicting_members: tuple[str, ...] = ()
+    evidence: tuple[QuorumNodeTag, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -216,15 +272,77 @@ def _failure_scenarios(scenarios: Collection[QuorumFailureScenario]) -> tuple[Qu
     return tuple(sorted(set(scenarios), key=lambda item: (item.failed_nodes, item.failed_domains)))
 
 
+def _node_tag_values(node_tags: Collection[QuorumNodeTag]) -> dict[tuple[str, str], set[str | None]]:
+    if (
+        not isinstance(node_tags, Collection)
+        or isinstance(node_tags, (str, bytes))
+        or any(not isinstance(tag, QuorumNodeTag) for tag in node_tags)
+    ):
+        raise TopologyAnalysisError("node_tags must be a collection of QuorumNodeTag values")
+    values: defaultdict[tuple[str, str], set[str | None]] = defaultdict(set)
+    for tag in node_tags:
+        values[tag.broker, tag.key].add(tag.value)
+    return dict(values)
+
+
+def _placement_domains(
+    queue: QuorumQueueResilience, tags: Mapping[tuple[str, str], set[str | None]]
+) -> QuorumPlacementDomains | None:
+    setting = queue.member_placement_tag
+    if queue.queue.quorum_member_placement_tag is None or setting.status == ConfigurationStatus.NOT_APPLICABLE:
+        return None
+    placement = queue.queue.quorum_placement
+    if placement is None or not placement.members:
+        return QuorumPlacementDomains()
+    if (key := setting.value) is None:
+        return QuorumPlacementDomains(unmapped_members=placement.members)
+
+    domains: dict[str, str] = {}
+    groups: defaultdict[str, list[str]] = defaultdict(list)
+    conflicts = []
+    evidence: list[QuorumNodeTag] = []
+    for broker in placement.members:
+        if (values := tags.get((broker, key))) is None:
+            continue
+        evidence.extend(QuorumNodeTag(broker, key, value) for value in sorted(values, key=lambda value: value or ""))
+        if len(values) != 1:
+            conflicts.append(broker)
+        elif (value := next(iter(values))) is not None:
+            domains[broker] = value
+            groups[value].append(broker)
+
+    online = None if placement.online_members is None else frozenset(placement.online_members)
+    unmapped = tuple(broker for broker in placement.members if broker not in domains)
+    majority = queue.required_majority
+    results = []
+    for domain, members in sorted(groups.items()):
+        loss = _queue_failure_impact(queue, set(members), frozenset({domain}), domains)
+        margin = loss.observed_failure_margin_after_failure
+        results.append(
+            QuorumPlacementDomain(
+                domain=domain,
+                members=tuple(members),
+                leader=placement.leader if placement.leader in members else None,
+                online_members=None if online is None else tuple(member for member in members if member in online),
+                loss=loss,
+                remaining_member_count=None if unmapped else len(placement.members) - len(members),
+                remaining_online_count=None if margin is None or majority is None else margin + majority,
+            )
+        )
+    return QuorumPlacementDomains(tuple(results), unmapped, tuple(conflicts), tuple(evidence))
+
+
 def quorum_resilience(
     topology: ClusterTopology,
     *,
     failure_domains: Mapping[str, str] | None = None,
     scenarios: Collection[QuorumFailureScenario] = (),
+    node_tags: Collection[QuorumNodeTag] = (),
 ) -> QuorumResilienceReport:
     """Summarize captured placement and evaluate the explicitly supplied losses."""
     domains = _failure_domain_map(failure_domains)
     normalized_scenarios = _failure_scenarios(scenarios)
+    tag_values = _node_tag_values(node_tags)
 
     queues = tuple(
         QuorumQueueResilience(queue)
@@ -238,4 +356,5 @@ def quorum_resilience(
         failed_brokers.update(broker for broker, domain in domains.items() if domain in failed_domains)
         impacts = tuple(_queue_failure_impact(queue, failed_brokers, failed_domains, domains) for queue in queues)
         results.append(QuorumFailureScenarioResult(scenario, impacts))
-    return QuorumResilienceReport(queues, _broker_concentration(queues, domains), tuple(results))
+    grouped = tuple(replace(queue, placement_domains=_placement_domains(queue, tag_values)) for queue in queues)
+    return QuorumResilienceReport(grouped, _broker_concentration(queues, domains), tuple(results))

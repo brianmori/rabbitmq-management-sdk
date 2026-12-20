@@ -592,6 +592,22 @@ class QuorumDeliveryConfiguration:
 
 
 @dataclass(frozen=True, slots=True)
+class QuorumPlacementDefault:
+    """Offline evidence of the broker's ``quorum_queue_member_placement_tag`` setting.
+
+    A captured ``None`` establishes that the application setting is unset.
+    Omit the evidence when the broker setting was not captured.
+    """
+
+    tag_key: str | None
+
+    def __post_init__(self) -> None:
+        """Validate the exact captured application setting."""
+        if self.tag_key is not None and (type(self.tag_key) is not str or not self.tag_key):
+            raise TopologyValidationError("QuorumPlacementDefault.tag_key must be a nonempty string or None")
+
+
+@dataclass(frozen=True, slots=True)
 class QuorumPlacement:
     """Management API placement evidence for one quorum queue.
 
@@ -690,6 +706,8 @@ class QueueNode:
             classic queue, when available. Quorum evidence lives in quorum_delivery.
         dead_letter_routing_key_conflict: Whether concrete policy values
             disagree about the routing-key override for an established DLX.
+        quorum_member_placement_tag: Current configured tag key and its
+            evidence, independent of observed member placement.
     """
 
     id: NodeId
@@ -704,6 +722,7 @@ class QueueNode:
     unresolved_dead_letter_exchange: str | None = None
     classic_dead_letter_exchange: ConfigurationValue[str] | None = None
     dead_letter_routing_key_conflict: bool = False
+    quorum_member_placement_tag: ConfigurationValue[str] | None = None
 
     def __post_init__(self) -> None:
         """Validate queue attributes and node kind."""
@@ -715,6 +734,7 @@ class QueueNode:
         _require_optional_instance(self.quorum_delivery, QuorumDeliveryConfiguration, "QueueNode.quorum_delivery")
         if self.quorum_delivery is not None and self.queue_type != "quorum":
             raise TopologyValidationError("QueueNode.quorum_delivery requires a quorum queue")
+        self._validate_quorum_member_placement_tag()
         self._validate_limits()
         if self.id.kind != NodeKind.QUEUE:
             raise TopologyValidationError(f"QueueNode.id.kind must be NodeKind.QUEUE, got {self.id.kind!r}")
@@ -738,6 +758,16 @@ class QueueNode:
                     reported_members.add(self.quorum_placement.leader)
                 if len(reported_members) > self.replication_factor:
                     raise TopologyValidationError("QueueNode.replication_factor cannot be below reported membership")
+
+    def _validate_quorum_member_placement_tag(self) -> None:
+        tag = self.quorum_member_placement_tag
+        _require_optional_instance(tag, ConfigurationValue, "QueueNode.quorum_member_placement_tag")
+        if tag is None:
+            return
+        if self.queue_type != "quorum":
+            raise TopologyValidationError("QueueNode.quorum_member_placement_tag requires a quorum queue")
+        if tag.value is not None and (type(tag.value) is not str or not tag.value):
+            raise TopologyValidationError("QueueNode.quorum_member_placement_tag requires a nonempty string value")
 
     def _validate_dead_letter_route(self) -> None:
         """Validate the evidence retained for unresolved dead-letter routes."""

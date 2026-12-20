@@ -4,6 +4,7 @@ import pytest
 from tests.shared.parser_fixtures import (
     _binding,
     _exchange,
+    _observed_queue,
     _policy,
     _policy_selections,
     _queue,
@@ -14,10 +15,227 @@ from tests.shared.parser_fixtures import (
 
 from rabbitmq_management_sdk import ClusterAuditor, DelayedRetryType
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
-from rabbitmq_management_sdk.topology import DeadLetterCoverageStatus, EdgeKind, NodeKind, VhostLimit, VhostLimitStatus
+from rabbitmq_management_sdk.topology import (
+    ConfigurationEvidence,
+    ConfigurationSource,
+    ConfigurationStatus,
+    ConfigurationUncertainty,
+    DeadLetterCoverageStatus,
+    EdgeKind,
+    NodeKind,
+    QuorumPlacementDefault,
+    VhostLimit,
+    VhostLimitStatus,
+)
 from rabbitmq_management_sdk.topology.parser import parse_cluster_topology
 
 pytestmark = pytest.mark.unit
+
+
+@pytest.mark.parametrize(
+    ("argument", "regular", "operator", "effective", "expected"),
+    [
+        ("az", "region", "rack", {"member-placement-tag": "rack"}, "rack"),
+        ("az", "region", None, {"member-placement-tag": "region"}, "region"),
+        ("az", None, None, {}, "az"),
+        (None, None, None, {}, "fallback"),
+    ],
+    ids=["operator", "regular", "argument", "broker-default"],
+)
+def test_quorum_member_placement_tag_uses_broker_precedence(
+    argument: str | None, regular: str | None, operator: str | None, effective: dict[str, str], expected: str
+) -> None:
+    arguments = {"x-queue-type": "quorum"}
+    if argument is not None:
+        arguments["x-member-placement-tag"] = argument
+    definitions = _response(
+        rabbitmq_version="4.4.2",
+        queues=[_queue("work", "v", **arguments)],
+        policies=[_policy("regular", "^unmatched$", "all", 1, vhost="v", definition={"member-placement-tag": regular})]
+        if regular is not None
+        else [],
+        parameters=[
+            {
+                "component": "operator_policy",
+                "vhost": "v",
+                "name": "operator",
+                "value": {
+                    "pattern": "^unmatched$",
+                    "priority": 1,
+                    "apply-to": "queues",
+                    "definition": {"member-placement-tag": operator},
+                },
+            }
+        ]
+        if operator is not None
+        else [],
+    )
+    observation = _observed_queue(
+        "work",
+        "v",
+        policy="regular" if regular is not None else None,
+        operator_policy="operator" if operator is not None else None,
+        effective_policy_definition=effective,
+        arguments=arguments,
+    )
+    topology = parse_cluster_topology(
+        definitions, observed_queues=[observation], quorum_placement_default=QuorumPlacementDefault("fallback")
+    )
+    (node,) = topology.queues
+    tag = node.quorum_member_placement_tag
+    assert tag is not None and tag.status is ConfigurationStatus.KNOWN and tag.value == expected
+    evidence = {
+        ConfigurationEvidence(ConfigurationSource.BROKER_DEFAULT, "quorum_queue_member_placement_tag", "fallback")
+    }
+    if argument is not None:
+        evidence.update(
+            [
+                ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-member-placement-tag", argument),
+                ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-member-placement-tag", argument),
+            ]
+        )
+    if regular is not None:
+        evidence.add(
+            ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "member-placement-tag", regular, "regular")
+        )
+    if operator is not None:
+        evidence.add(
+            ConfigurationEvidence(ConfigurationSource.OPERATOR_POLICY, "member-placement-tag", operator, "operator")
+        )
+    if effective:
+        evidence.add(
+            ConfigurationEvidence(
+                ConfigurationSource.EFFECTIVE_POLICY, "member-placement-tag", effective["member-placement-tag"]
+            )
+        )
+    assert set(tag.evidence) == evidence
+    assert node.replication_factor is None and topology.edges == frozenset()
+
+
+@pytest.mark.parametrize(
+    ("effective", "status", "reason", "expected"),
+    [
+        ({"member-placement-tag": "region"}, ConfigurationStatus.KNOWN, None, "region"),
+        (
+            {"member-placement-tag": "contradiction"},
+            ConfigurationStatus.UNKNOWN,
+            ConfigurationUncertainty.CONFLICTING_EVIDENCE,
+            None,
+        ),
+        (None, ConfigurationStatus.UNKNOWN, ConfigurationUncertainty.CAPTURED_NULL, None),
+        (
+            {"member-placement-tag": None},
+            ConfigurationStatus.UNKNOWN,
+            ConfigurationUncertainty.CONFLICTING_EVIDENCE,
+            None,
+        ),
+    ],
+)
+def test_quorum_member_placement_tag_preserves_effective_policy_evidence(
+    effective: dict[str, str | None] | None,
+    status: ConfigurationStatus,
+    reason: ConfigurationUncertainty | None,
+    expected: str | None,
+) -> None:
+    definitions = _response(
+        rabbitmq_version="4.4.2",
+        queues=[_queue("work", "v", **{"x-queue-type": "quorum", "x-member-placement-tag": "az"})],
+        policies=[_policy("regular", "^work$", "queues", 1, vhost="v", definition={"member-placement-tag": "region"})],
+    )
+    observation = _observed_queue(
+        "work", "v", policy="regular", operator_policy=None, effective_policy_definition=effective
+    )
+    (node,) = parse_cluster_topology(definitions, observed_queues=[observation]).queues
+    tag = node.quorum_member_placement_tag
+    assert tag is not None and tag.status is status and tag.value == expected
+    if reason is not None:
+        assert reason in tag.uncertainties
+    assert (
+        ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "member-placement-tag", "region", "regular")
+        in tag.evidence
+    )
+    assert (
+        ConfigurationEvidence(
+            ConfigurationSource.EFFECTIVE_POLICY, "member-placement-tag", (effective or {}).get("member-placement-tag")
+        )
+        in tag.evidence
+    )
+
+
+def test_quorum_tag_uses_effective_view_without_policy_selection_but_never_guesses_selection() -> None:
+    definitions = _response(
+        rabbitmq_version="4.4.2",
+        queues=[_queue("q", "v", **{"x-queue-type": "quorum", "x-member-placement-tag": "az"})],
+        policies=[_policy("potential", "^q$", "queues", 1, vhost="v", definition={"member-placement-tag": "region"})],
+    )
+    (unknown,) = parse_cluster_topology(definitions).queues
+    assert unknown.quorum_member_placement_tag is not None
+    assert ConfigurationUncertainty.POLICY_SELECTION_NOT_CAPTURED in unknown.quorum_member_placement_tag.uncertainties
+    (resolved,) = parse_cluster_topology(
+        definitions,
+        observed_queues=[
+            _observed_queue("q", "v", effective_policy_definition={"member-placement-tag": "region"}),
+        ],
+    ).queues
+    tag = resolved.quorum_member_placement_tag
+    assert tag is not None and tag.value == "region"
+    assert ConfigurationEvidence(ConfigurationSource.EFFECTIVE_POLICY, "member-placement-tag", "region") in tag.evidence
+
+
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.9", "4.4.2", "5.0.0", None])
+def test_quorum_placement_version_and_default_evidence_are_independent(version: str | None) -> None:
+    definitions = _response(
+        rabbitmq_version=version,
+        queues=[_queue("q", "v", **{"x-queue-type": "quorum"})],
+        global_parameters=[{"name": "quorum_queue_member_placement_tag", "value": "runtime-parameter"}],
+    )
+    (node,) = parse_cluster_topology(definitions).queues
+    tag = node.quorum_member_placement_tag
+    assert tag is not None and tag.value is None and tag.evidence == ()
+    if version in ("4.2.9", "4.3.9"):
+        assert tag.status is ConfigurationStatus.NOT_APPLICABLE
+    else:
+        assert tag.status is ConfigurationStatus.UNKNOWN
+        assert ConfigurationUncertainty.BROKER_DEFAULT_NOT_CAPTURED in tag.uncertainties
+    if version == "4.4.2":
+        (captured,) = parse_cluster_topology(definitions, quorum_placement_default=QuorumPlacementDefault(None)).queues
+        tag = captured.quorum_member_placement_tag
+        assert tag is not None and tag.status is ConfigurationStatus.UNSET
+        assert tag.evidence == (
+            ConfigurationEvidence(ConfigurationSource.BROKER_DEFAULT, "quorum_queue_member_placement_tag", None),
+        )
+
+
+def test_quorum_member_placement_tag_retains_conflicting_argument_sources() -> None:
+    definitions = _response(
+        rabbitmq_version="4.4.2",
+        queues=[_queue("q", "v", **{"x-queue-type": "quorum", "x-member-placement-tag": "declared"})],
+    )
+    (node,) = parse_cluster_topology(
+        definitions,
+        observed_queues=[
+            _observed_queue("q", "v", arguments={"x-queue-type": "quorum", "x-member-placement-tag": "read-back"}),
+        ],
+    ).queues
+    tag = node.quorum_member_placement_tag
+    assert tag is not None and tag.status is ConfigurationStatus.UNKNOWN
+    assert ConfigurationUncertainty.CONFLICTING_EVIDENCE in tag.uncertainties
+    assert set(tag.evidence) == {
+        ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-member-placement-tag", "declared"),
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-member-placement-tag", "read-back"),
+    }
+
+
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.9"])
+def test_legacy_placement_tag_echo_is_evidence_without_placement_support(version: str) -> None:
+    arguments = {"x-queue-type": "quorum", "x-member-placement-tag": "az"}
+    definitions = _response(rabbitmq_version=version, queues=[_queue("q", "v", **arguments)])
+    (node,) = parse_cluster_topology(
+        definitions, observed_queues=[_observed_queue("q", "v", arguments=arguments)]
+    ).queues
+    tag = node.quorum_member_placement_tag
+    assert tag is not None and tag.status is ConfigurationStatus.NOT_APPLICABLE and tag.value is None
+    assert ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-member-placement-tag", "az") in tag.evidence
 
 
 @pytest.mark.parametrize("retry_type", list(DelayedRetryType))
