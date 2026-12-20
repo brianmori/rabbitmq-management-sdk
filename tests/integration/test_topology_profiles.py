@@ -1,9 +1,10 @@
-"""Replay the complete, broker-generated topology profiles on both releases."""
+"""Replay the complete, broker-generated topology profiles on the pinned releases."""
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 from itertools import product
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -36,6 +37,18 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 pytestmark = pytest.mark.integration
+_PROFILE_PLUGINS = {
+    "rabbitmq_consistent_hash_exchange",
+    "rabbitmq_jms_topic_exchange",
+    "rabbitmq_management",
+    "rabbitmq_management_agent",
+    "rabbitmq_prometheus",
+    "rabbitmq_random_exchange",
+    "rabbitmq_recent_history_exchange",
+    "rabbitmq_shovel",
+    "rabbitmq_shovel_management",
+    "rabbitmq_web_dispatch",
+}
 
 
 @pytest.fixture(scope="module", params=list(product(VERSIONS, SIZES)), ids="/".join)
@@ -77,9 +90,7 @@ def test_complete_capture_and_native_provenance(profile: tuple[str, str, AuditCa
     version, name, capture = profile
     at = DATA / version / name
     evidence = json.loads((at / "provenance.json").read_bytes())
-    assert evidence["docker_image_id"].startswith("sha256:")
-    assert {"rabbitmq_management", "rabbitmq_shovel", "rabbitmq_shovel_management"} <= set(evidence["enabled_plugins"])
-    assert ("rabbitmq_sharding" in evidence["enabled_plugins"]) == (version == "4.2.9")
+    _assert_broker_provenance(evidence, version)
     assert capture.manifest.scope == "cluster" and capture.manifest.broker_version == version
     assert capture.manifest.broker_version_source == "definitions"
     assert evidence["broker_version"] == version and evidence["source_profile"] == name
@@ -94,7 +105,7 @@ def test_complete_capture_and_native_provenance(profile: tuple[str, str, AuditCa
         "internal_relay_delivery": True,
         "internal_direct_publish_refused": True,
         "permission_outcomes": ["accepted", "refused", "accepted", "accepted", "refused"],
-        "delayed_retry_observed": True if version == "4.3.8" else None,
+        "delayed_retry_observed": None if version == "4.2.9" else True,
         "fanout_deliveries": {"profile": 32, "wide": 96} if name == "extreme-topology" else {"profile": 32},
         "topic_deliveries": {"orders.eu.created": 3, "orders": 1, "orders.us.eu.created": 1, "billing.eu.created": 0},
         "competing_deliveries": {
@@ -104,7 +115,15 @@ def test_complete_capture_and_native_provenance(profile: tuple[str, str, AuditCa
         },
     }
     for key, listing in (("queues", capture.manifest.queues), ("exchanges", capture.manifest.exchanges)):
-        assert sum(page.item_count for page in listing.pages) == len(json.loads((at / f"{key}.json").read_bytes()))
+        rows = json.loads((at / f"{key}.json").read_bytes())
+        assert len({(row["vhost"], row["name"]) for row in rows}) == len(rows)
+        assert listing.path == f"/api/{key}" and listing.requested_page_size == 500
+        assert [page.page for page in listing.pages] == list(range(1, len(listing.pages) + 1))
+        assert all(
+            page.page_count == len(listing.pages) and page.total_count == page.filtered_count == len(rows)
+            for page in listing.pages
+        )
+        assert sum(page.item_count for page in listing.pages) == len(rows)
         assert len(listing.pages) > 1 or (key == "exchanges" and name == "complex-topology")
     definitions = json.loads((at / "full-export-definitions.json").read_bytes())
     assert {row["password_hash"] for row in definitions["users"]} == {"[redacted]"}
@@ -115,6 +134,18 @@ def test_complete_capture_and_native_provenance(profile: tuple[str, str, AuditCa
             uris = row["value"][side]
             for uri in uris if isinstance(uris, list) else [uris]:
                 assert urlsplit(uri).username is None and urlsplit(uri).password is None
+
+
+def _assert_broker_provenance(evidence: dict[str, object], version: str) -> None:
+    image = evidence["docker_image_id"]
+    assert isinstance(image, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", image)
+    enabled = evidence["enabled_plugins"]
+    assert isinstance(enabled, list)
+    expected = _PROFILE_PLUGINS | {"rabbitmq_sharding"} if version == "4.2.9" else set(_PROFILE_PLUGINS)
+    # Older sidecars also retained the CLI's heading.
+    if version in {"4.2.9", "4.3.8"}:
+        expected.add('Listing plugins with pattern ".*" ...')
+    assert enabled == sorted(expected)
 
 
 def test_routing_cycles_keep_local_and_cross_vhost_paths(profile: tuple[str, str, AuditCapture]) -> None:
@@ -287,12 +318,15 @@ def _paths(auditor: ClusterAuditor) -> set[tuple[object, ...]]:
 
 
 @pytest.mark.parametrize("name", SIZES)
-def test_same_routes_on_both_broker_versions(name: str) -> None:
-    before, after = (load_profile(DATA / version / name).to_auditor() for version in VERSIONS)
-    assert _paths(before) == _paths(after)
-    assert {(node.id.vhost, node.id.name, node.id.kind) for node in before.topology.nodes} == {
-        (node.id.vhost, node.id.name, node.id.kind) for node in after.topology.nodes
-    }
+def test_same_routes_and_identities_across_broker_versions(name: str) -> None:
+    reference_version, *versions = VERSIONS
+    reference = load_profile(DATA / reference_version / name).to_auditor()
+    routes = _paths(reference)
+    identities = {(node.id.vhost, node.id.name, node.id.kind) for node in reference.topology.nodes}
+    for version in versions:
+        auditor = load_profile(DATA / version / name).to_auditor()
+        assert _paths(auditor) == routes, version
+        assert {(node.id.vhost, node.id.name, node.id.kind) for node in auditor.topology.nodes} == identities, version
 
 
 @pytest.mark.parametrize("version", VERSIONS)
@@ -300,20 +334,47 @@ def test_quorum_majority_replay_after_leader_stop(version: str) -> None:
     directory = DATA / version / "quorum-failover"
     provenance = json.loads((directory / "provenance.json").read_bytes())
     assert provenance["broker_version"] == version and provenance["messages_delivered"] == 2
-    assert provenance["original_leader"] != provenance["successor"]
+    _assert_broker_provenance(provenance, version)
+    assert provenance["operation"] == "rabbitmqctl stop_app on the observed quorum leader"
+    original, successor = provenance["original_leader"], provenance["successor"]
+    assert original != successor
+    if version == "4.4.2":
+        assert provenance["initial_group_size"] == 3
+        assert provenance["delivered_payloads"] == ["before-leader-stop", "after-leader-stop"]
 
-    for filename, leader, online, margin in (
-        ("before.json", provenance["original_leader"], 3, 1),
-        ("after.json", provenance["successor"], 2, 0),
+    member_sets: list[frozenset[str]] = []
+    cluster_ids: list[str | None] = []
+    for filename, leader, offline, margin in (
+        ("before.json", original, set(), 1),
+        ("after.json", successor, {original}, 0),
     ):
         path = directory / filename
         assert hashlib.sha256(path.read_bytes()).hexdigest() == provenance["sha256"][filename]
         capture = AuditCapture.load(path)
         assert capture.manifest.broker_version == version
-        (result,) = capture.to_auditor().quorum_resilience().queues
+        assert capture.manifest.scope == "cluster" and capture.manifest.broker_version_source == "definitions"
+        cluster_ids.append(capture.manifest.cluster_id)
+        auditor = capture.to_auditor()
+        (result,) = auditor.quorum_resilience().queues
+        assert (result.queue.id.vhost, result.queue.id.name) == ("/", "failover.work")
         placement = result.queue.quorum_placement
         assert placement is not None and placement.leader == leader
         assert placement.members is not None and len(placement.members) == 3
-        assert placement.online_members is not None and len(placement.online_members) == online
+        members = frozenset(placement.members)
+        assert len(members) == 3 and original in members and successor in members
+        member_sets.append(members)
+        assert placement.online_members is not None
+        assert set(placement.online_members) == members - offline and leader in placement.online_members
         assert result.required_majority == 2 and result.observed_failure_margin == margin
         assert result.observed_online_majority is True
+        if version == "4.4.2":
+            declaration = next(queue for queue in auditor.definitions.queues if queue.name == "failover.work")
+            assert declaration.arguments.quorum_initial_group_size == 3
+            observed = next(
+                queue for queue in json.loads(path.read_bytes())["queues"] if queue["name"] == "failover.work"
+            )
+            assert observed["arguments"]["x-quorum-initial-group-size"] == 3
+    before_id, after_id = cluster_ids
+    if before_id and after_id:
+        assert before_id == after_id
+    assert member_sets[0] == member_sets[1]

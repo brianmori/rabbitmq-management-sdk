@@ -52,7 +52,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 ## Capture and implementation reference
 
 - [Collect, save, and replay a sanitized audit capture](capture-contract.md#collect-save-and-replay-an-audit-capture).
-- [Replay and benchmark the 1,000-node and 5,000-node topology fixtures](../tests/integration/topology_profiles/README.md).
+- [Replay and benchmark the 1,000-node and 5,000-node topology fixtures for RabbitMQ 4.2.9, 4.3.8, and 4.4.2](../tests/integration/topology_profiles/README.md).
 - [See how the SDK builds a topology graph](topology-graph-construction.md).
 - [Reproduce the focused RabbitMQ 4.4.2 capture evidence](../tests/integration/quorum-configuration/4.4.2/README.md).
 - [Read known broker limitations](known-broker-limitations.md).

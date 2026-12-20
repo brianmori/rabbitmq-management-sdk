@@ -1,4 +1,4 @@
-"""Build the same named topology profiles on both RabbitMQ releases."""
+"""Build the same named topology profiles on the pinned RabbitMQ releases."""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ from typing import Any, Literal
 ROOT = Path(__file__).resolve().parent
 SEED = ROOT / "replay" / "4.3.8" / "full-export-definitions.json"
 DATA = ROOT / "captures"
-VERSIONS = ("4.2.9", "4.3.8")
+VERSIONS = ("4.2.9", "4.3.8", "4.4.2")
 SIZES = {"complex-topology": 1_000, "extreme-topology": 5_000}
 PREFIX = "topology-demo."
 CHECKS = PREFIX + "fixture-checks"
@@ -141,7 +141,7 @@ def _edge_cases(scenario: Scenario, version: str) -> None:
     scenario.queue(vhost, "default.sink")
     scenario.queue(vhost, "default.dlx", **{"x-dead-letter-exchange": "", "x-dead-letter-routing-key": "default.sink"})
     settings: Row = {"x-consumer-timeout": 120_000, "x-delivery-limit": 7, "x-max-length-bytes": 40_000}
-    if version == "4.3.8":
+    if version != "4.2.9":
         settings |= {
             "x-delayed-retry-type": "all",
             "x-delayed-retry-min": RETRY_MIN_MS,

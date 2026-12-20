@@ -5,10 +5,11 @@ failover runs. [replay/](replay) holds fixed Management API fixtures for focused
 regressions, including [4.2.9 listing variants](replay/4.2.9/README.md) and the
 [4.3.8 demo](replay/4.3.8/README.md) that seeds the generated profiles.
 
-Each profile comes from a fresh RabbitMQ 4.2.9 or 4.3.8 Management API broker.
-Both versions run the same named routing cases. The four single-node profiles
-have identical node identities and directed routes for each profile, with
-version-specific queue declarations and observations.
+Each profile comes from a fresh RabbitMQ 4.2.9, 4.3.8, or 4.4.2 Management API
+broker. All three versions run the same named routing cases. For each profile,
+replay checks the same resource names, kinds, vhosts, and directed routes,
+alongside version-specific queue declarations and observations. The 4.3.8
+demo remains the generator seed. The separate live suite uses 4.3.9.
 
 | Profile | Nodes | Edges | Cyclic components | Message-loop candidates |
 | --- | ---: | ---: | ---: | ---: |
@@ -38,8 +39,8 @@ default and still reports all nine message-loop candidates.
 
 Loop queues stay empty. After each capture, the generator sends messages on
 terminating shovel, alternate, and dead-letter paths. Probes also exercise
-allowed and refused AMQP operations against synthetic grants. The 4.3.8 probe
-requeues a quorum message and verifies delayed redelivery.
+allowed and refused AMQP operations against synthetic grants. The 4.3.8 and
+4.4.2 probes requeue a quorum message and verify delayed redelivery.
 The broker includes the internal headers relay in exchange observations.
 The live probe confirms delivery through it with all four headers match
 modes and refusal when a client publishes to the relay directly.
@@ -59,13 +60,13 @@ distribution among sinks.
 
 Both profiles enable Management, Shovel, Shovel Management, and the packaged
 specialized exchange plugins. The 4.2.9 profile enables `rabbitmq_sharding`
-for `x-modulus-hash`. RabbitMQ 4.3.8 provides that type in core. The fixtures
+for `x-modulus-hash`. RabbitMQ 4.3.8 and 4.4.2 provide that type in core. The fixtures
 use fresh Khepri defaults. They do not switch on deprecated queue behavior to
 make the versions look alike. Each run probes a non-durable, non-exclusive
-classic queue through AMQP. RabbitMQ 4.2.9 accepts it and 4.3.8 rejects it. A
-durable declaration for the same identity then fills the 4.3.8 profile.
-RabbitMQ 4.2.9 captures legacy channel-timeout settings. RabbitMQ 4.3.8
-captures quorum retry and queue-owned timeout settings including the
+classic queue through AMQP. RabbitMQ 4.2.9 accepts it. RabbitMQ 4.3.8 and
+4.4.2 reject it, then a durable declaration fills the same identity.
+RabbitMQ 4.2.9 captures legacy channel-timeout settings. RabbitMQ 4.3.8 and
+4.4.2 capture quorum retry and queue-owned timeout settings including the
 connection-loss timeout. The fixtures are evidence for the SDK scenarios
 listed here. Other plugins, failure modes, and protocols have their own test
 requirements. [RabbitMQ 4.3 changes](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.0/release-notes/4.3.0.md).
@@ -76,7 +77,7 @@ Run from the repository root after the [development setup](../../../CONTRIBUTING
 
 ```sh
 UV_PYTHON=3.12 uv run pytest tests/integration/test_topology_profiles.py
-UV_PYTHON=3.12 uv run python -m tests.integration.topology_profiles.benchmark --runs 3
+UV_PYTHON=3.12 uv run python -m tests.integration.topology_profiles.benchmark --version 4.4.2 --runs 3 --max-cycles 256
 UV_PYTHON=3.12 uv run python -m tests.integration.topology_profiles.benchmark --max-cycles 0
 ```
 
@@ -85,15 +86,24 @@ partitioning, and the full offline audit. Use `--version` and `--profile` to
 select a target. Results depend on the hardware and have no pass/fail timing
 threshold.
 
-The Docker images `rabbitmq:4.2.9-management` and `rabbitmq:4.3.8-management`
-must be available locally. The generators start disposable containers with
+Generation is opt-in. Download or build the local Management image for each
+selected pin before running a generator. For 4.4.2, use
+`rabbitmq:4.4.2-management`. The generators start disposable containers with
 dynamically assigned loopback-only Management API ports and remove them on
-exit. Use a fresh `--output` directory. The scripts preserve existing captures.
+exit. Omit `--version` to select all three pins when all three images are
+available locally.
 
 ```sh
-UV_PYTHON=3.12 uv run python -m tests.integration.topology_profiles.capture --output /tmp/rmq-profiles-new
-UV_PYTHON=3.12 uv run python -m tests.integration.topology_profiles.quorum_failover --output /tmp/rmq-profiles-new
+out=$(mktemp -d)
+export UV_PYTHON=3.12
+uv run python -m tests.integration.topology_profiles.capture --version 4.4.2 --output "$out"
+uv run python -m tests.integration.topology_profiles.quorum_failover --version 4.4.2 --output "$out"
 ```
+
+Keep the fresh directory until review is complete. Check the local image ID,
+enabled plugins, manifest pagination, hashes, sanitization, and live probe
+results. Promote only new version directories that pass replay and retain
+the existing capture and seed files byte for byte.
 
 ## Analyze a saved profile
 
@@ -101,10 +111,11 @@ For a UI or tool that takes three files, open the profile folder and load
 `full-export-definitions.json`, `queues.json`, and `exchanges.json` from that
 same folder. All three files are ready to use from the repository checkout.
 
-| RabbitMQ | 1,000-node profile | 5,000-node profile |
-| --- | --- | --- |
-| 4.2.9 | [complex-topology](captures/4.2.9/complex-topology) | [extreme-topology](captures/4.2.9/extreme-topology) |
-| 4.3.8 | [complex-topology](captures/4.3.8/complex-topology) | [extreme-topology](captures/4.3.8/extreme-topology) |
+| RabbitMQ | 1,000-node profile | 5,000-node profile | Three-node evidence |
+| --- | --- | --- | --- |
+| 4.2.9 | [complex-topology](captures/4.2.9/complex-topology) | [extreme-topology](captures/4.2.9/extreme-topology) | [quorum-failover](captures/4.2.9/quorum-failover) |
+| 4.3.8 | [complex-topology](captures/4.3.8/complex-topology) | [extreme-topology](captures/4.3.8/extreme-topology) | [quorum-failover](captures/4.3.8/quorum-failover) |
+| 4.4.2 | [complex-topology](captures/4.4.2/complex-topology) | [extreme-topology](captures/4.4.2/extreme-topology) | [quorum-failover](captures/4.4.2/quorum-failover) |
 
 Use the same three files for the [file-based SDK audit](../../../docs/topology-auditing.md#audit-from-files).
 
@@ -113,7 +124,7 @@ from pathlib import Path
 
 from rabbitmq_management_sdk import ClusterAuditor
 
-profile = Path("tests/integration/topology_profiles/captures/4.3.8/complex-topology")
+profile = Path("tests/integration/topology_profiles/captures/4.4.2/complex-topology")
 auditor = ClusterAuditor.from_files(
     profile / "full-export-definitions.json",
     queues_path=profile / "queues.json",
@@ -137,12 +148,16 @@ filter the saved capture with `jq`.
 
 ```sh
 jq '.[] | select(.name == "profile.fanout")' \
-  tests/integration/topology_profiles/captures/4.3.8/complex-topology/exchanges.json
+  tests/integration/topology_profiles/captures/4.4.2/complex-topology/exchanges.json
 ```
 
-The separate `quorum-failover` bundle uses three peers. Its live probe stops
-the elected queue leader gracefully, observes a replacement with two online
-members, and verifies delivery of messages published before and after the
-transition. The before and after captures retain the placements. Cluster
-generation uses an isolated Docker network and does not alter the four
-single-node profiles.
+The separate `quorum-failover` run uses three peers on an isolated Docker
+network. The 4.4.2 probe verifies the broker echoed
+`x-quorum-initial-group-size=3` from the declaration and reported all three
+distinct members online. It runs `rabbitmqctl stop_app` on the observed
+disposable leader and records the successor and the other two online members.
+The configured membership stays at three, the required majority stays at
+two, and the observed failure margin moves from one to zero. The probe
+receives the payloads published before and after the transition. The
+before and after bundles retain the reported placement, and the sidecar
+records the live operation and delivery evidence.
