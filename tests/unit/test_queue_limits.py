@@ -65,7 +65,7 @@ def _one(auditor: ClusterAuditor) -> QueueLimits:
     return result
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8", "4.4.2"])
 def test_classic_policy_minimum_and_argument_overflow(version: str) -> None:
     auditor = _audit(
         "classic",
@@ -129,8 +129,9 @@ def test_quorum_shares_overflow_and_dlx_evidence_through_report_and_graph_transf
     [
         ("4.2.9", None),
         ("4.3.6", None),
+        ("4.4.2", None),
         (None, ConfigurationUncertainty.BROKER_VERSION_NOT_CAPTURED),
-        ("4.4.0", ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
+        ("4.5.0", ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
     ],
 )
 def test_observed_quorum_durations_use_policy_minima_and_keep_evidence(
@@ -289,7 +290,7 @@ def test_stream_policy_replaces_argument_and_keeps_broker_age_units(age: str, mi
         assert setting.status == ConfigurationStatus.NOT_APPLICABLE
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8", "4.4.2"])
 def test_stream_retention_keeps_known_age_when_policy_byte_limits_conflict(version: str) -> None:
     auditor = _audit(
         "stream",
@@ -451,7 +452,7 @@ def test_stream_retention_keeps_observed_segment_argument_when_declaration_argum
     "version, reason",
     [
         (None, ConfigurationUncertainty.BROKER_VERSION_NOT_CAPTURED),
-        ("4.4.0", ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
+        ("4.5.0", ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
     ],
 )
 def test_unknown_version_keeps_argument_evidence(version: str | None, reason: ConfigurationUncertainty) -> None:

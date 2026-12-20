@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Verify existing v4 management APIs on RabbitMQ 4.4.2 and add it to the
+  disposable live matrix alongside 4.2.9 and 4.3.9.
+- Add sanitized RabbitMQ 4.4.2 replays for quorum configuration, queue limits
+  and stream retention, declarations and bindings, and directional shovels.
+
+### Fixed
+
+- Resolve captured RabbitMQ 4.4 quorum delivery settings, queue limits,
+  stream retention, and built-in shovel defaults. Quorum delivery limits
+  use failed-delivery counting on 4.4, as on 4.3.
+- Evaluate the supported subset of concrete AMQP permission checks on stable
+  RabbitMQ 4.4.0 through 4.4.2. Publication reachability and capture comparison
+  use the same patch-specific permission rules.
+
 ### Changed
 
 - Run the 4.3 live suite on RabbitMQ 4.3.9 and include that patch release in

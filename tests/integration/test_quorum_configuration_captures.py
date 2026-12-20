@@ -1,4 +1,4 @@
-"""Replay sanitized 4.3 configuration through the public manager boundaries."""
+"""Replay sanitized 4.3 and 4.4 configuration through the public manager boundaries."""
 
 from __future__ import annotations
 
@@ -25,12 +25,13 @@ from rabbitmq_management_sdk.topology import (
 )
 
 pytestmark = pytest.mark.integration
-_CAPTURE = Path(__file__).parent / "quorum-configuration" / "4.3.8" / "configuration.json"
+_CAPTURES = Path(__file__).parent / "quorum-configuration"
 
 
-def test_quorum_configuration_capture_through_queue_policy_and_definitions_managers() -> None:
-    capture = json.loads(_CAPTURE.read_text(encoding="utf-8"))
-    assert capture["broker_version"] == "4.3.8"
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_quorum_configuration_capture_through_queue_policy_and_definitions_managers(version: str) -> None:
+    capture = json.loads((_CAPTURES / version / "configuration.json").read_text(encoding="utf-8"))
+    assert capture["broker_version"] == version
     calls: list[str] = []
 
     def handler(request: httpx2.Request) -> httpx2.Response:
@@ -75,8 +76,9 @@ def test_quorum_configuration_capture_through_queue_policy_and_definitions_manag
     assert definitions.policies[0].definition.model_dump() == capture["policy"]["definition"]
 
 
-def test_captured_quorum_configuration_loads_for_audit_without_inventing_routes(tmp_path: Path) -> None:
-    capture = json.loads(_CAPTURE.read_text(encoding="utf-8"))
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_captured_quorum_configuration_loads_for_audit_without_inventing_routes(version: str, tmp_path: Path) -> None:
+    capture = json.loads((_CAPTURES / version / "configuration.json").read_text(encoding="utf-8"))
     path = tmp_path / "definitions.json"
     path.write_text(json.dumps(capture["definitions"]), encoding="utf-8")
     # Retry-only policies need no routing-policy observations. This projection
@@ -106,8 +108,12 @@ def test_captured_quorum_configuration_loads_for_audit_without_inventing_routes(
 
 
 @pytest.mark.parametrize("filename", ["configuration.json", "operator-configuration.json"])
-def test_captured_policy_observations_resolve_quorum_delivery_audit(tmp_path: Path, filename: str) -> None:
-    capture = json.loads((_CAPTURE.parent / filename).read_text(encoding="utf-8"))
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_captured_policy_observations_resolve_quorum_delivery_audit(
+    version: str, tmp_path: Path, filename: str
+) -> None:
+    capture = json.loads((_CAPTURES / version / filename).read_text(encoding="utf-8"))
+    assert capture["broker_version"] == version
     for section in ("definitions", "queues", "exchanges"):
         (tmp_path / f"{section}.json").write_text(json.dumps(capture[section]), encoding="utf-8")
     auditor = ClusterAuditor.from_files(
@@ -117,7 +123,8 @@ def test_captured_policy_observations_resolve_quorum_delivery_audit(tmp_path: Pa
     )
     results = {item.queue.name: item.configuration for item in auditor.quorum_delivery_configuration()}
     configured = results["configured"]
-    assert configured.broker_version == "4.3.8"
+    assert configured.broker_version == version
+    assert configured.delivery_count_basis.value == "failed"
     assert configured.consumer_timeout.value == 120_000
     assert configured.delayed_retry_min.value == 1000
     assert configured.delayed_retry_type.value == ("returned" if filename.startswith("operator") else "all")
@@ -145,8 +152,9 @@ def test_captured_policy_observations_resolve_quorum_delivery_audit(tmp_path: Pa
     assert auditor.audit().quorum_delivery_configuration == auditor.quorum_delivery_configuration()
 
 
-def test_quorum_audit_uses_captured_observations_after_argument_projection(tmp_path: Path) -> None:
-    capture = json.loads((_CAPTURE.parent / "operator-configuration.json").read_text(encoding="utf-8"))
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_quorum_audit_uses_captured_observations_after_argument_projection(version: str, tmp_path: Path) -> None:
+    capture = json.loads((_CAPTURES / version / "operator-configuration.json").read_text(encoding="utf-8"))
     definitions = capture["definitions"]
     # Supply a vhost default so the projected declaration still establishes
     # the queue type. The argument values come from the saved observation.

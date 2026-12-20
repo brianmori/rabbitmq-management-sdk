@@ -29,14 +29,14 @@ and selected policy names when known.
 | `configured_retry_type` | Selector before checking for a usable minimum |
 | `delayed_retry_type`, `delayed_retry_min`, `delayed_retry_max` | Effective selector and millisecond bounds |
 | `delivery_limit` | Counted-delivery bound; a negative value means unlimited |
-| `delivery_count_basis` | `acquired` on 4.2, `failed` on 4.3 |
+| `delivery_count_basis` | `acquired` on 4.2, `failed` on 4.3 and 4.4 |
 | `consumer_timeout` | Queue-level acknowledgement timeout in milliseconds |
 | `consumer_disconnected_timeout` | Milliseconds before returning deliveries held by an unreachable consumer node |
 | `dead_letter_exchange` | Resolved DLX name, absence, or uncertainty |
 | `dead_letter_strategy`, `overflow` | Requested strategy and effective overflow |
 | `effective_dead_letter_strategy` | `disabled`, `at-most-once`, `at-least-once`, or unknown |
 
-Resolution supports captured **RabbitMQ 4.2 and 4.3** versions. On 4.2, the
+Resolution supports captured **RabbitMQ 4.2, 4.3, and 4.4** versions. On 4.2, the
 audit marks delayed retry and 4.3 queue-owned timeouts `not_applicable`. The
 legacy channel-level `consumer-timeout` setting remains available on 4.2.
 Missing or unsupported versions retain captured inputs with unknown effective
@@ -65,6 +65,10 @@ delivery limits take precedence over negative unlimited values. See the pinned
 [quorum resolver](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_quorum_queue.erl),
 [policy merging](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_policies.erl),
 and [timeout source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_queue_type.erl).
+In 4.4, the same settings are resolved before the queue compares its failed
+delivery count to the limit. [4.4.2 quorum resolver](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_quorum_queue.erl)
+· [4.4.2 delivery count](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_fifo.erl#L2536-L2563)
+· [4.4.2 timeout source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_queue_type.erl#L1006-L1029)
 
 ## Run an offline audit
 
@@ -127,8 +131,10 @@ tests live in `tests/unit/test_quorum_configuration.py` and
 `tests/unit/test_parser_topology.py`. They verify metadata retention, unchanged
 cycle paths, canonical ordering, and graph transfer.
 
-The [sanitized 4.3.8 bundle](../tests/integration/quorum-configuration/4.3.8/README.md)
-contains selected/effective policy observations and argument/operator conflicts.
-`tests/integration/test_quorum_configuration_captures.py` replays those files
-through the auditor. `tests/live/test_quorum_audit.py` runs on 4.2 and 4.3;
-`tests/live/test_quorum_configuration.py` gates retry/timeout cases to 4.3.
+The [sanitized 4.3.8](../tests/integration/quorum-configuration/4.3.8/README.md)
+and [4.4.2 captures](../tests/integration/quorum-configuration/4.4.2/README.md)
+contain selected and effective policy observations and argument/operator conflicts.
+`tests/integration/test_quorum_configuration_captures.py` replays both bundles.
+`tests/live/test_quorum_audit.py` checks the delivery count on all three live pins.
+`tests/live/test_quorum_configuration.py` verifies retry and timeout settings
+on 4.3.9 and 4.4.2.

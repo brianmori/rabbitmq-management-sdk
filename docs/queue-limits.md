@@ -25,12 +25,12 @@ Each row exposes `queue`, `queue_type`, `configuration`, and
 | `stream_max_length_bytes` | Bytes | Size threshold for the stream log. |
 | `stream_max_segment_size_bytes` | Bytes | Evidence for the segment size setting at stream creation. |
 
-On RabbitMQ 4.2 and 4.3, declare a quorum queue's byte limit, message TTL, and
+On RabbitMQ 4.2, 4.3, and 4.4, declare a quorum queue's byte limit, message TTL, and
 unused-queue expiry through `QuorumQueueRequest`. The audit exposes the
 effective values and their evidence. [Quorum declaration example](quorum-queue-configuration.md#declare-byte-limits-message-ttl-and-queue-expiry)
 
 Classic length limits count ready messages. Quorum length limits also count
-messages pending at-least-once dead lettering. RabbitMQ 4.3 additionally
+messages pending at-least-once dead lettering. RabbitMQ 4.3 and 4.4 additionally
 includes delayed messages in its quorum count. Unacknowledged consumer
 deliveries are outside these limits. [RabbitMQ 4.2.8 quorum counters](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.8/deps/rabbit/src/rabbit_fifo.erl#L2576-L2585)
 and [4.3.6 counters](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_fifo.erl#L3323-L3332).
@@ -78,7 +78,7 @@ and [4.3.8 creation-time precedence](https://github.com/rabbitmq/rabbitmq-server
 
 ## How effective settings are resolved
 
-The versioned resolver supports captured RabbitMQ 4.2 and 4.3. It uses
+The versioned resolver supports captured RabbitMQ 4.2, 4.3, and 4.4. It uses
 declaration arguments, broker-selected regular and operator policies, and
 the broker's merged `effective_policy_definition` when captured. The
 effective policy map describes the policy layer. The queue implementation
@@ -113,6 +113,8 @@ also have a broker validation ceiling of ten years. [4.2.8 policy validation and
 [4.3.6 policy validation and merge](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_policies.erl),
 [4.2.8 quorum configuration](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.8/deps/rabbit/src/rabbit_quorum_queue.erl#L343-L355),
 and [4.3.6 quorum configuration](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_quorum_queue.erl#L425-L447).
+The same audited rules are used on 4.4. [4.4.2 quorum limits](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_quorum_queue.erl#L449-L471)
+· [4.4.2 stream retention](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_stream_queue.erl#L1280-L1318)
 
 ## Read capture evidence
 
@@ -195,4 +197,4 @@ unknown
 ```
 
 The [capture README](../tests/integration/queue-limits/README.md) records
-provenance and verification on disposable 4.2.9 and 4.3.8 brokers.
+provenance for the 4.2.9, 4.3.8, and 4.4.2 projections and the current live pins.

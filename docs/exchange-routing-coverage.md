@@ -204,7 +204,7 @@ flowchart LR
 | `None` in the audit | The publication key is unknown, so the alternate is conditional. | `undetermined` |
 
 The focused [unit test](../tests/unit/test_exchange_routing.py) covers these
-three outcomes. Live tests cover the fallback rule on RabbitMQ 4.2 and 4.3.
+three outcomes. Live tests cover the fallback rule on RabbitMQ 4.2.9, 4.3.9, and 4.4.2.
 See the [broker routing implementation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_exchange.erl).
 
 If the definitions export omits an exchange's argument map, a matching
@@ -277,7 +277,8 @@ Use `auditor.publication_reachability(batch)` with a bounded
 contains the permission explanation in `permission`, including the
 direct-publication applicability, and the exchange identity in `origin`.
 Supply `vhosts` for a projected capture. Results are in caller order,
-including repeated examples.
+including repeated examples. Permission verdicts use the capture's broker
+version and the [reviewed patch ranges](vhost-permissions.md#explain-concrete-amqp-permission-checks).
 
 | Result field | Meaning |
 | --- | --- |
@@ -332,7 +333,7 @@ organizational decisions require separate evidence.
 A `RoutingContract` names one direct client publication with one exchange
 `NodeId`, one routing key, and a nonempty tuple of `RoutingCondition` values.
 Use a concrete key, including `""`, or explicitly pass `None` for an
-unspecified key. The audit uses captured RabbitMQ 4.2 or 4.3 configuration
+unspecified key. The audit uses captured RabbitMQ 4.2, 4.3, or 4.4 configuration
 and stops at the initial queue destinations. Sender-selected extra keys,
 message bodies, consumer delivery, and later DLX or shovel hops are outside
 the publication being checked.
@@ -449,4 +450,4 @@ coverage for distinct default-exchange keys. [Benchmark](../tests/integration/be
 - Graph transfer: facade tests and `tests/integration/test_cluster_auditor_process.py`.
 - Complex demo: shared assertions in `tests/shared/complex_topology.py`.
 - Actual publications: `tests/live/test_exchange_routing_coverage.py`, on
-  disposable RabbitMQ 4.2 and 4.3 brokers.
+  disposable RabbitMQ 4.2.9, 4.3.9, and 4.4.2 brokers.

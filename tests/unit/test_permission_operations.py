@@ -281,7 +281,9 @@ def test_conflicts_scope_assumptions_and_independent_management_tags() -> None:
         replace(_BATCH, questions=(_PUBLISH,) * 101)
 
 
-@pytest.mark.parametrize("version", ["4.2.0", "4.2.8", "4.2.9", "4.3.0", "4.3.6", "4.3.8", "4.3.9"])
+@pytest.mark.parametrize(
+    "version", ["4.2.0", "4.2.8", "4.2.9", "4.3.0", "4.3.6", "4.3.8", "4.3.9", "4.4.0", "4.4.1", "4.4.2"]
+)
 def test_permission_checks_support_verified_patch_ranges(version: str) -> None:
     auditor = _auditor({**_definitions(), "rabbitmq_version": version})
     publish, consume, bind = auditor.explain_permission_operations(_BATCH)
@@ -290,7 +292,23 @@ def test_permission_checks_support_verified_patch_ranges(version: str) -> None:
     assert publish.broker_versions == (version,)
 
 
-@pytest.mark.parametrize("version", ["4.1.9", "4.2.10", "4.3.10", "4.4.0", "4.3.0-rc.1", "4.3.9+custom", "4.3.09"])
+@pytest.mark.parametrize(
+    "version",
+    [
+        "4.1.9",
+        "4.2.10",
+        "4.3.10",
+        "4.4.3",
+        "4.5.0",
+        "4.3.0-rc.1",
+        "4.3.9+custom",
+        "4.3.09",
+        "4.4.2-rc.1",
+        "4.4.2+custom",
+        "4.4.02",
+        "4.4",
+    ],
+)
 def test_outside_verified_stable_release_ranges_remains_undetermined(version: str) -> None:
     auditor = _auditor({**_definitions(), "rabbitmq_version": version})
     for result in auditor.explain_permission_operations(_BATCH):
@@ -298,9 +316,10 @@ def test_outside_verified_stable_release_ranges_remains_undetermined(version: st
         assert PermissionOperationGap.UNSUPPORTED_BROKER_VERSION in result.gaps
 
 
-def test_topic_binding_substitutions_remain_undetermined_on_4_3_9() -> None:
+@pytest.mark.parametrize("version", ["4.3.9", "4.4.0", "4.4.1", "4.4.2"])
+def test_topic_binding_substitutions_remain_undetermined(version: str) -> None:
     data = _definitions()
-    data["rabbitmq_version"] = "4.3.9"
+    data["rabbitmq_version"] = version
     data["topic_permissions"][0]["read"] = "^{username}$"
     batch = replace(_BATCH, questions=(replace(_BIND, routing_key="payments-api"),))
     (binding,) = _auditor(data).explain_permission_operations(batch)

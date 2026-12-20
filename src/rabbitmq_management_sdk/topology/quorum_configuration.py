@@ -5,8 +5,6 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, cast
 
 from rabbitmq_management_sdk.topology.models import (
-    ConfigurationEvidence,
-    ConfigurationSource,
     ConfigurationStatus,
     ConfigurationUncertainty,
     QuorumDeliveryConfiguration,
@@ -14,7 +12,6 @@ from rabbitmq_management_sdk.topology.models import (
 from rabbitmq_management_sdk.topology.queue_configuration import (
     _default,
     _derived,
-    _known,
     _state,
     _unknown,
     _Value,
@@ -27,7 +24,6 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.queue_configuration import _Resolver
 
 _MINOR_42 = 2
-_MINOR_43 = 3
 
 
 def _positive_duration(setting: _Value) -> _Value:
@@ -37,24 +33,26 @@ def _positive_duration(setting: _Value) -> _Value:
 
 
 def resolve_quorum_delivery(resolver: _Resolver) -> QuorumDeliveryConfiguration:
-    """Resolve only evidence supported by captured RabbitMQ 4.2/4.3 inputs."""
+    """Resolve only evidence supported by captured RabbitMQ 4.2, 4.3, or 4.4 inputs."""
     version, minor = captured_broker_version(resolver.definitions)
 
-    def supported(setting: _Value, *, only43: bool = False) -> _Value:
+    def supported(setting: _Value, *, since_43: bool = False) -> _Value:
         if minor is None:
             return unknown_version(setting, version)
-        if only43 and minor == _MINOR_42:
+        if since_43 and minor == _MINOR_42:
             return _state(ConfigurationStatus.NOT_APPLICABLE, setting.evidence)
         return setting
 
-    def with_default(setting: _Value, key: str, value: str | int, *, only43: bool = False) -> _Value:
-        if minor is None or (only43 and minor == _MINOR_42):
-            return supported(setting, only43=only43)
-        return supported(_default(setting, key, value), only43=only43)
+    def with_default(setting: _Value, key: str, value: str | int, *, since_43: bool = False) -> _Value:
+        if minor is None or (since_43 and minor == _MINOR_42):
+            return supported(setting, since_43=since_43)
+        return supported(_default(setting, key, value), since_43=since_43)
 
-    retry = with_default(resolver.setting("delayed-retry-type", "right"), "delayed-retry-type", "disabled", only43=True)
-    minimum = supported(resolver.setting("delayed-retry-min"), only43=True)
-    maximum = supported(resolver.setting("delayed-retry-max"), only43=True)
+    retry = with_default(
+        resolver.setting("delayed-retry-type", "right"), "delayed-retry-type", "disabled", since_43=True
+    )
+    minimum = supported(resolver.setting("delayed-retry-min"), since_43=True)
+    maximum = supported(resolver.setting("delayed-retry-max"), since_43=True)
     effective_retry = retry
     if retry.value == "disabled":
         minimum = _state(ConfigurationStatus.NOT_APPLICABLE, minimum.evidence)
@@ -74,7 +72,7 @@ def resolve_quorum_delivery(resolver: _Resolver) -> QuorumDeliveryConfiguration:
     maximum = _positive_duration(maximum)
 
     def timeout(key: str) -> _Value:
-        setting = supported(resolver.setting(key), only43=True)
+        setting = supported(resolver.setting(key), since_43=True)
         if setting.status == ConfigurationStatus.UNSET:
             return _unknown(ConfigurationUncertainty.BROKER_DEFAULT_NOT_CAPTURED, setting.evidence)
         if type(setting.value) is int and setting.value < 0:
@@ -113,19 +111,10 @@ def resolve_quorum_delivery(resolver: _Resolver) -> QuorumDeliveryConfiguration:
         ),
         delivery_count_basis=cast(
             "ConfigurationValue[str]",
-            supported(
-                _known(
-                    "failed" if minor == _MINOR_43 else "acquired",
-                    (
-                        ConfigurationEvidence(
-                            ConfigurationSource.BROKER_DEFAULT,
-                            "delivery_count_basis",
-                            "failed" if minor == _MINOR_43 else "acquired",
-                        ),
-                    ),
-                )
-                if minor is not None
-                else _state(ConfigurationStatus.UNSET)
+            with_default(
+                _state(ConfigurationStatus.UNSET),
+                "delivery_count_basis",
+                "acquired" if minor == _MINOR_42 else "failed",
             ),
         ),
         consumer_timeout=cast("ConfigurationValue[int]", timeout("consumer-timeout")),

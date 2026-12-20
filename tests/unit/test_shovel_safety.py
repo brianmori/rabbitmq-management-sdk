@@ -54,10 +54,15 @@ def test_explicit_ack_mode_identifies_source_acknowledgement_timing(
     assert (ack.mode, ack.source, ack.timing) == (mode, ShovelAckSource.EXPLICIT, timing)
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8", "4.4.2"])
 @pytest.mark.parametrize("protocol", ["amqp091", "amqp10", "local"])
 def test_omitted_ack_mode_uses_the_verified_dynamic_default(version: str, protocol: str) -> None:
-    ack = _fact(_auditor({"src-protocol": protocol}, version=version)).acknowledgement
+    auditor = _auditor({"src-protocol": protocol}, version=version)
+    result = _fact(auditor)
+    ack = result.acknowledgement
+    assert auditor.audit().shovel_safety == (result,)
+    restored = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
+    assert restored.shovel_safety() == (result,)
     assert ack.mode == ShovelAckMode.ON_CONFIRM
     assert ack.source == ShovelAckSource.BROKER_DEFAULT
     assert ack.timing == ShovelAckTiming.AFTER_DESTINATION_CONFIRM
@@ -71,14 +76,14 @@ def test_invalid_ack_mode_never_gets_the_omitted_default(value: object) -> None:
     assert ack.timing == ShovelAckTiming.UNKNOWN
 
 
-@pytest.mark.parametrize("version,protocol", [(None, "amqp091"), ("4.4.0", "amqp091"), ("4.3.8", "x-unsupported")])
+@pytest.mark.parametrize("version,protocol", [(None, "amqp091"), ("4.5.0", "amqp091"), ("4.3.8", "x-unsupported")])
 def test_omitted_ack_mode_needs_supported_version_and_protocol(version: str | None, protocol: str) -> None:
     ack = _fact(_auditor({"src-protocol": protocol}, version=version)).acknowledgement
     assert ack.mode == ShovelAckMode.UNKNOWN
     assert ack.source == ShovelAckSource.UNKNOWN
 
 
-@pytest.mark.parametrize("version", ["4.2.9", "4.3.8"])
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8", "4.4.2"])
 @pytest.mark.parametrize(
     "protocol,uri,expected",
     [

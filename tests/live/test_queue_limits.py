@@ -1,4 +1,4 @@
-"""Check limits and retention on a disposable RabbitMQ 4.2 or 4.3 broker."""
+"""Check limits and retention on the pinned disposable RabbitMQ brokers."""
 
 from __future__ import annotations
 
@@ -143,6 +143,7 @@ def test_captured_effective_limits_and_retention(
     quorum = next(item.configuration for item in auditor.quorum_delivery_configuration() if item.queue == work.queue)
     assert work.configuration.overflow is quorum.overflow
     assert quorum.overflow.value == "drop-head"
+    assert quorum.delivery_limit.value == 20
     assert work.dead_letter_coverage.dead_letter_exchange is not None
     assert work.dead_letter_coverage.dead_letter_exchange.name == "errors"
 
@@ -246,7 +247,8 @@ def _check_broker_configuration(vhost: str) -> None:
         '{ok, Quorum} = rabbit_amqqueue:lookup(rabbit_misc:r(Vhost, queue, <<"work">>)), '
         "{ok, {_, Overview}, _} = ra:local_query(amqqueue:get_pid(Quorum), fun rabbit_fifo:overview/1), "
         "#{max_length := 5, max_bytes := 8192, msg_ttl := 50000, expires := 600000, "
-        "overflow_strategy := drop_head, dead_lettering_enabled := true} = maps:get(config, Overview), "
+        "overflow_strategy := drop_head, dead_lettering_enabled := true, delivery_limit := 20} = "
+        "maps:get(config, Overview), "
         "true."
     )
     completed = subprocess.run(

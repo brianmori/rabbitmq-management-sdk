@@ -67,7 +67,7 @@ def test_queue_type_survives_vhost_defaults(
 
 
 @pytest.mark.live
-def test_quorum_consumer_timeout_round_trips_on_both_broker_versions(live_client: RabbitMQClient) -> None:
+def test_quorum_consumer_timeout_round_trips(live_client: RabbitMQClient) -> None:
     timeout = 120_000
     live_client.queues.create("with-timeout", QueueRequest(arguments=QuorumQueueRequest(consumer_timeout=timeout)))
 
@@ -125,11 +125,11 @@ def test_user_queue_listing_spans_vhosts(
 
 
 @pytest.mark.live
-def test_quorum_runtime_metrics_read_back_on_43(
+def test_quorum_runtime_metrics_read_back(
     live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI
 ) -> None:
     if live_client.version.minor < 3:
-        pytest.skip("quorum priority and delayed-message metrics require RabbitMQ 4.3")
+        pytest.skip("quorum priority and delayed-message metrics require RabbitMQ 4.3 or later")
 
     name = "runtime-metrics"
     vhost = quote(live_vhost, safe="")

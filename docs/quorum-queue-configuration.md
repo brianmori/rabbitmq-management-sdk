@@ -1,11 +1,11 @@
-# Quorum queue configuration on RabbitMQ 4.3
+# Quorum queue configuration on RabbitMQ 4.3 and 4.4
 
 A quorum queue stores messages in a replicated, durable queue. RabbitMQ 4.3
 adds delayed retry and queue-owned consumer timeouts: returned messages can
 wait before another delivery attempt, and unacknowledged messages can be
 returned after a timeout. These settings do not guarantee runtime delivery.
 
-The v4 managers serve **both RabbitMQ 4.2 and 4.3**. A manager with a known
+The v4 managers serve **RabbitMQ 4.2, 4.3, and 4.4**. A manager with a known
 broker version raises `UnsupportedBrokerFeatureError` before sending delayed
 retry or disconnected-consumer timeout settings to a broker older than 4.3.0.
 The `consumer_timeout` queue argument and regular policy setting remain
@@ -54,7 +54,7 @@ See [configuration resolution](https://github.com/rabbitmq/rabbitmq-server/blob/
 
 ## Declare byte limits, message TTL, and queue expiry
 
-RabbitMQ 4.2 and 4.3 support these quorum queue declaration arguments.
+RabbitMQ 4.2, 4.3, and 4.4 support these quorum queue declaration arguments.
 The request fields accept integers and default to `None`. Validation rejects
 booleans, floats, and strings. The queue manager omits unset fields in both
 serialization modes.
@@ -92,7 +92,7 @@ also apply. [Queue limits audit](queue-limits.md)
 
 ## Declare a queue
 
-This complete example requires a reachable RabbitMQ 4.3 Management API, a `/`
+This complete example requires a reachable RabbitMQ 4.3 or 4.4 Management API, a `/`
 vhost, and Basic Auth credentials with queue declaration permissions. Set
 `RABBIT_USER` and `RABBIT_PASS` in the environment. It creates a durable queue
 named `orders.retry`.
@@ -144,7 +144,7 @@ This independent example uses the same connection prerequisites and requires
 policy management permissions. It creates a policy and a matching queue.
 Policies can be updated without redeclaring the queue; RabbitMQ selects which
 regular policy applies. Timeout keys below belong to regular policies; retry
-keys are also supported in 4.3 operator policies.
+keys are also supported in 4.3 and 4.4 operator policies.
 
 ```python
 import os
@@ -205,7 +205,7 @@ node during a partition. See the
 On 4.2, use `ClassicQueueRequest(consumer_timeout=120_000)` or
 `StreamQueueRequest(consumer_timeout=120_000)` to set the legacy channel
 timeout at declaration. The SDK rejects that argument for those queue types
-on a known 4.3 broker. [Request compatibility](resource-models.md#broker-version-checks-on-writes)
+on a known 4.3 or 4.4 broker. [Request compatibility](resource-models.md#broker-version-checks-on-writes)
 
 The delivery limit now counts failed deliveries rather than acquisitions.
 `basic.reject`, failed AMQP 1.0 modifications, and consumer crashes increment
@@ -219,7 +219,9 @@ interaction between delivery limits and retry selectors. See
 The [sanitized 4.3.8 capture](../tests/integration/quorum-configuration/4.3.8/README.md)
 records actual declaration, policy, and definitions responses. Live tests
 check all four retry types and both serialization modes, plus operator retry
-policies. These tests are gated to 4.3; existing 4.2 tests retain their coverage.
+policies. The [4.4.2 projections](../tests/integration/quorum-configuration/4.4.2/README.md)
+record the same scenarios against the 4.4.2 broker. The live retry and
+queue-owned timeout cases run on 4.3.9 and 4.4.2.
 They verify configuration read-back, without measuring retry timing, timeout
 firing, or partition recovery.
 

@@ -32,7 +32,11 @@ def test_collect_and_replay_cluster_audit(live_client: RabbitMQClient, live_vhos
 
     path = tmp_path / "capture.json"
     capture.save(path)
-    auditor = AuditCapture.load(path).to_auditor()
+    loaded = AuditCapture.load(path)
+    assert loaded.manifest == capture.manifest
+    assert loaded.manifest.broker_version_source == "definitions"
+    auditor = loaded.to_auditor()
+    assert auditor.topology.captured_broker_versions == (str(live_client.version),)
     configs = {
         item.queue.name: item.configuration
         for item in auditor.quorum_delivery_configuration()

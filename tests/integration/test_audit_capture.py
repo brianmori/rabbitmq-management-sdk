@@ -1429,6 +1429,13 @@ def test_legacy_branded_bundle_still_rejects_inconsistent_version_claims(
             "definitions",
             PermissionOperationGap.UNSUPPORTED_BROKER_VERSION,
         ),
+        (
+            {"rabbitmq_version": "4.4.3"},
+            None,
+            "4.4.3",
+            "definitions",
+            PermissionOperationGap.UNSUPPORTED_BROKER_VERSION,
+        ),
         ({}, None, None, None, PermissionOperationGap.BROKER_VERSION_NOT_CAPTURED),
     ],
 )
@@ -1520,12 +1527,15 @@ def test_capture_rejects_conflicting_overview_and_definitions(
         AuditCapture.load(path)
 
 
+@pytest.mark.parametrize("version", ["4.2.9", "4.4.2"])
 def test_permission_operations_replay_saved_version_and_trusted_topology(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    version: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     hidden_hash = "synthetic-operation-user-hash"
     exchange = _exchange("events", "/payments", "topic")
     definitions: dict[str, object] = {
+        "product_name": "Branded broker",
+        "product_version": "4.4.2",
         "vhosts": [_vhost("/payments")],
         "users": [{"name": "payments-api", "tags": [], "password_hash": hidden_hash, "hashing_algorithm": "sha256"}],
         "exchanges": [{key: value for key, value in exchange.items() if key != "internal"}],
@@ -1546,7 +1556,7 @@ def test_permission_operations_replay_saved_version_and_trusted_topology(
     def save(name: str, *, detect_version: bool) -> AuditCapture:
         def handler(request: httpx2.Request) -> httpx2.Response:
             if request.url.path == "/api/overview":
-                return httpx2.Response(200, json={"rabbitmq_version": "4.2.9", "cluster_name": "broker"})
+                return httpx2.Response(200, json={"rabbitmq_version": version, "cluster_name": "broker"})
             if request.url.path == "/api/definitions":
                 return httpx2.Response(200, json=definitions)
             if request.url.path == "/api/exchanges":
@@ -1572,10 +1582,15 @@ def test_permission_operations_replay_saved_version_and_trusted_topology(
     definitions["topic_permissions"] = []
     after = save("after", detect_version=True)
     unversioned = save("unversioned", detect_version=False)
+    assert before.manifest.broker_version_source == "overview"
+    assert before.manifest.broker_version == version
+    assert unversioned.manifest.broker_version is None
+    assert unversioned.to_auditor().definitions.product_version == "4.4.2"
     baseline = before.to_auditor()
     transferred = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(baseline.topology)))
     (result,) = baseline.explain_permission_operations(batch)
     assert result.status == PermissionOperationStatus.FAIL
+    assert result.broker_versions == (version,)
     assert result.resources[0].internal is False
     assert transferred.explain_permission_operations(batch) == (result,)
     assert hidden_hash.encode() not in pickle.dumps(result)
@@ -1591,15 +1606,16 @@ def test_permission_operations_replay_saved_version_and_trusted_topology(
     assert unknown.changed is None
 
 
+@pytest.mark.parametrize("version", ["4.2.9", "4.4.2"])
 def test_publication_reachability_replays_observations_and_trusted_topology(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    version: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     vhost = "/orders"
     exchange = _exchange("events", vhost, "topic")
     hidden_hash = "synthetic-publication-user-hash"
     bindings = [_binding("events", "orders", "order.created", vhost=vhost)]
     definitions = {
-        "rabbitmq_version": "4.2.9",
+        "rabbitmq_version": version,
         "vhosts": [_vhost(vhost)],
         "users": [{"name": "writer", "password_hash": hidden_hash, "hashing_algorithm": "sha256", "tags": []}],
         "permissions": [{"user": "writer", "vhost": vhost, "configure": "", "write": ".*", "read": ""}],

@@ -23,7 +23,7 @@ test-live:
     set -uo pipefail
 
     status=0
-    for recipe in test-live-rmq42 test-live-rmq43; do
+    for recipe in test-live-rmq42 test-live-rmq43 test-live-rmq44; do
         just "$recipe" || status=$?
     done
     exit "$status"
@@ -34,6 +34,9 @@ test-live-rmq42:
 
 test-live-rmq43:
     just _test-live-rabbitmq docker-compose.rabbitmq-43.yaml
+
+test-live-rmq44:
+    just _test-live-rabbitmq docker-compose.rabbitmq-44.yaml
 
 _test-live-rabbitmq compose_file:
     #!/usr/bin/env bash

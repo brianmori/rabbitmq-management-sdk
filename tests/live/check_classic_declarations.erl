@@ -13,6 +13,18 @@ try
     false = lists:any(fun(#{<<"vhost">> := V, <<"name">> := <<"private">>}) -> V =:= VhostBinary;
                          (_) -> false
                       end, rabbit_definitions:list_queues()),
+    Source = rabbit_misc:r(VhostBinary, exchange, <<"amq.direct">>),
+    Key = <<"private-route">>,
+    {'queue.bind_ok'} =
+        amqp_channel:call(Channel, {'queue.bind', 0, <<"private">>, <<"amq.direct">>, Key, false, []}),
+    true = rabbit_binding:exists(rabbit_binding:new(Source, Key, amqqueue:get_name(Private), [])),
+    Exported = lists:any(
+        fun(#{<<"vhost">> := V, <<"source">> := <<"amq.direct">>, <<"destination">> := <<"private">>,
+              <<"routing_key">> := K}) -> V =:= VhostBinary andalso K =:= Key;
+           (_) -> false
+        end, rabbit_definitions:list_bindings()
+    ),
+    io:format("private_binding_exported=~p~n", [Exported]),
     case catch amqp_channel:call(
         Channel, {'queue.declare', 0, <<"shared">>, false, false, false, false, false, Args}
     ) of

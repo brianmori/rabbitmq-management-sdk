@@ -118,8 +118,13 @@ def test_non_ascii_vhost_export_surfaces_broker_streaming_failure(
             definitions = admin.export_vhost_definitions(vhost)
         except MalformedResponseError as error:
             cause = error.__cause__
-            if isinstance(cause, json.JSONDecodeError) and cause.doc.rstrip().endswith('"explanation":'):
-                pytest.xfail("RabbitMQ 4.2/4.3 truncates non-ASCII vhost exports at the explanation field")
+            if (
+                isinstance(cause, json.JSONDecodeError)
+                and cause.msg == "Expecting value"
+                and cause.pos == len(cause.doc)
+                and cause.doc.endswith('"explanation":')
+            ):
+                pytest.xfail("RabbitMQ truncated the non-ASCII vhost export after the explanation field's colon")
             raise
         assert definitions.original_vhost_name == vhost
     finally:

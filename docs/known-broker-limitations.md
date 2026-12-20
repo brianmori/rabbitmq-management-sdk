@@ -2,17 +2,18 @@
 
 ## Non-ASCII virtual-host definitions exports
 
-Live verification against RabbitMQ 4.2.9, 4.3.6, 4.3.8, and 4.3.9 found that
+Live verification against RabbitMQ 4.2.9, 4.3.6, 4.3.8, 4.3.9, and 4.4.2 found that
 `GET /api/definitions/{vhost}` can return HTTP 200 with incomplete JSON when the
 vhost name contains `é`. The response stops immediately after the `explanation`
 field's colon. Creating, reading, and deleting the same vhost work correctly.
 The SDK's URL path encoding is also verified independently with captured
 request paths.
 
-The broker's [4.3.6 definitions export implementation](https://raw.githubusercontent.com/rabbitmq/rabbitmq-server/v4.3.6/deps/rabbitmq_management/src/rabbit_mgmt_wm_definitions.erl)
-streams the JSON response after sending status 200. The observed failure is
-therefore surfaced by the SDK as `MalformedResponseError`; the SDK does not
-invent missing capture contents or silently treat the result as an empty export.
+The broker streams the JSON response after sending status 200. The 4.4.2
+live check reproduced the same truncation as the older brokers. The SDK
+raises `MalformedResponseError` when it cannot decode the incomplete body.
+[4.3.6 exporter](https://raw.githubusercontent.com/rabbitmq/rabbitmq-server/v4.3.6/deps/rabbitmq_management/src/rabbit_mgmt_wm_definitions.erl)
+· [4.4.2 exporter](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbitmq_management/src/rabbit_mgmt_wm_definitions.erl)
 
 HTTP status and response validity are separate checks. The broker can send a
 success status before finishing the body; the client still needs a complete

@@ -77,8 +77,9 @@ def _config(auditor: ClusterAuditor) -> QuorumDeliveryConfiguration:
     return result.configuration
 
 
-def test_fixed_defaults_are_distinct_from_uncaptured_global_timeouts() -> None:
-    auditor = _auditor()
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_fixed_defaults_are_distinct_from_uncaptured_global_timeouts(version: str) -> None:
+    auditor = _auditor(version=version)
     config = _config(auditor)
     assert config.delayed_retry_type.value == "disabled"
     assert config.delayed_retry_min.status == ConfigurationStatus.NOT_APPLICABLE
@@ -226,9 +227,11 @@ def test_omitted_policy_section_cannot_establish_quorum_defaults(
     assert recovered.delayed_retry_type.value == "disabled"
 
 
-def test_regular_operator_and_argument_resolution_retains_each_source() -> None:
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_regular_operator_and_argument_resolution_retains_each_source(version: str) -> None:
     config = _config(
         _auditor(
+            version=version,
             arguments={
                 "x-delayed-retry-type": "failed",
                 "x-delayed-retry-min": 1000,
@@ -364,7 +367,7 @@ def test_rabbitmq42_keeps_delivery_limit_and_marks_43_features_inapplicable() ->
     assert config.configured_retry_type.evidence[0].value == "all"
 
 
-@pytest.mark.parametrize("version", [None, "4.4.0", "5.0.0", "not-a-version"])
+@pytest.mark.parametrize("version", [None, "4.5.0", "5.0.0", "not-a-version"])
 def test_missing_or_unsupported_version_never_invents_effective_settings(version: str | None) -> None:
     config = _config(_auditor({"x-consumer-timeout": 1000}, version=version))
     assert config.consumer_timeout.status == ConfigurationStatus.UNKNOWN
@@ -380,8 +383,24 @@ def test_missing_or_unsupported_version_never_invents_effective_settings(version
     assert not config.delivery_count_basis.evidence
 
 
-def test_from_topology_and_pickle_retain_configuration_without_source_definitions() -> None:
-    auditor = _auditor({"x-delayed-retry-type": "failed", "x-delayed-retry-min": 1000})
+def test_conflicting_versions_do_not_establish_44_defaults() -> None:
+    definitions = _response(
+        rabbitmq_version="4.4.2",
+        rabbit_version="4.3.9",
+        queues=[_queue("q", "v", **{"x-queue-type": "quorum", "x-delivery-limit": 8})],
+    )
+    config = _config(ClusterAuditor(definitions))
+    assert config.broker_version is None
+    assert config.delivery_count_basis.status == ConfigurationStatus.UNKNOWN
+    assert config.delivery_limit.status == ConfigurationStatus.UNKNOWN
+    assert config.delivery_limit.evidence == (
+        ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-delivery-limit", 8),
+    )
+
+
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_from_topology_and_pickle_retain_configuration_without_source_definitions(version: str) -> None:
+    auditor = _auditor({"x-delayed-retry-type": "failed", "x-delayed-retry-min": 1000}, version=version)
     restored = ClusterAuditor.from_topology(pickle.loads(pickle.dumps(auditor.topology)))
     assert restored.quorum_delivery_configuration() == auditor.quorum_delivery_configuration()
     assert restored.audit() == auditor.audit()

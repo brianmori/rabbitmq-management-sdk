@@ -2,7 +2,7 @@
 
 `ClusterAuditor.policy_lookup()` answers which captured queues or exchanges
 the broker reported as selecting a regular or operator policy. It works
-offline with RabbitMQ 4.2 and 4.3 captures. `policy_inventory()` and
+offline with RabbitMQ 4.2, 4.3, and 4.4 captures. `policy_inventory()` and
 `audit().policy_inventory` expose the same declarations and the selection
 evidence for individual resources.
 `catch_all_policy_scopes()`, `potential_policy_priority_ties()`,
@@ -103,7 +103,7 @@ observations. `missing_selections` returns the subset with unavailable
 evidence. Purely dangling identities have no selection rows. A nonempty
 captured name yields `selected`, explicit JSON null yields `no_selection`,
 and a missing observation or empty policy name yields `not_captured`. Standard
-exchange information in 4.2 and 4.3 omits the operator policy field.
+exchange information in 4.2, 4.3, and 4.4 omits the operator policy field.
 [4.2.9 exchange information](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_exchange.erl#L30-L34),
 [4.3.6 exchange information](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_exchange.erl#L30-L34).
 
@@ -218,7 +218,7 @@ eligible. RabbitMQ can exclude an entire policy from a queue type when its
 definition contains an unsupported key. For example, adding `message-ttl` to a policy with
 `max-length-bytes` excludes streams from the byte-limit difference, even with
 an `apply_to` scope of `all`. The audit uses the queue policy exclusions shared
-by RabbitMQ 4.2 and 4.3 and compares the settings below.
+by RabbitMQ 4.2, 4.3, and 4.4 and compares the settings below.
 [RabbitMQ 4.2.9 applicability check](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_queue_type.erl#L426-L432),
 [4.2.9 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_stream_queue.erl#L1412-L1423),
 [4.3.8 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_stream_queue.erl#L1418-L1432).

@@ -1,7 +1,7 @@
 # RabbitMQ queue limits and retention captures
 
-The live queue limits tests run on **RabbitMQ 4.2.9 and 4.3.8**. The recapture
-command below uses those Compose targets.
+The live queue limits tests run on **RabbitMQ 4.2.9, 4.3.9, and 4.4.2**.
+The saved fixtures also include historical 4.3.8 evidence.
 
 ## Saved fixture provenance
 
@@ -12,6 +12,7 @@ the [test plugins](../../../rabbitmq-plugins) and [broker configuration](../../l
 | --- | --- | --- |
 | 4.2.9 | 2026-11-17 | `rabbitmq@sha256:9e9fd21d60f060acc9ecbd847cd1dcb87e6550bdb0297c27e79a40bfe1766ce4` |
 | 4.3.8 | 2026-12-13 | `rabbitmq@sha256:2831d9a97da910ec16d131abbb205f02e49933985af9d3d1521d257b17bfeb8c` |
+| 4.4.2 | 2026-12-19 | `rabbitmq@sha256:55a4d0c7057da93a9888eaba861745a673c863b6fd161e2bb01f0de4802c1df5` |
 
 The saved JSON projects the isolated test vhost from the unpaginated
 `GET /api/definitions`, `GET /api/queues?disable_stats=true`, and
@@ -37,11 +38,14 @@ configuration. The [live test](../../live/test_queue_limits.py) exercises
 classic overflow and checks computed quorum and stream settings. Timing and
 capacity estimates are outside the experiment.
 
-To record a fresh projection from the repository root:
+To record a fresh projection from the repository root, use an empty temporary directory.
 
 ```bash
-RABBIT_QUEUE_LIMITS_EVIDENCE_DIR=/tmp/rmq-queue-limits-evidence \
-  PYTEST_ADDOPTS=tests/live/test_queue_limits.py UV_PYTHON=3.12 just test-live
+rabbitmq_evidence=$(mktemp -d)
+RABBIT_QUEUE_LIMITS_EVIDENCE_DIR="$rabbitmq_evidence" \
+  PYTEST_ADDOPTS=tests/live/test_queue_limits.py UV_PYTHON=3.12 just test-live-rmq44
 ```
 
 Review the projection and update the versions and provenance deliberately.
+See the [4.4.2 evidence guide](../quorum-configuration/4.4.2/README.md) for
+the image platform, enabled plugins, and all four capture hooks.

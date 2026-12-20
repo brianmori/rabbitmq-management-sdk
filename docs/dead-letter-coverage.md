@@ -193,7 +193,7 @@ Unknown plugin queue types are `undetermined`.
 An alternate exchange is considered only when that exchange has no matching
 binding destination. A matching exchange-to-exchange binding suppresses the
 parent fallback even if the later exchange has no queue destination. The
-live tests reproduce this on RabbitMQ 4.2 and 4.3; see the
+live tests reproduce this on RabbitMQ 4.2.9, 4.3.9, and 4.4.2. See the
 [routing implementation](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.6/deps/rabbit/src/rabbit_exchange.erl).
 Unknown binding matches make alternate activation conditional.
 
@@ -253,4 +253,4 @@ Coverage lives in:
 - `tests/shared/complex_topology.py` for shared captured/live demo expectations;
 - facade and process-transfer tests for graph-only analysis; and
 - `tests/live/test_dead_letter_coverage.py` for broker routing and actual
-  dead-letter delivery on disposable RabbitMQ 4.2 and 4.3 brokers.
+  dead-letter delivery on disposable RabbitMQ 4.2.9, 4.3.9, and 4.4.2 brokers.
