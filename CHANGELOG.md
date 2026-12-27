@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-27
+
 ### Added
 
 - Verify existing v4 management APIs on RabbitMQ 4.4.2 and add it to the
@@ -51,6 +53,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   shovel behavior after destination rejection on RabbitMQ 4.2.9, 4.3.9, and
   4.4.2. Cover both AMQP source protocols and record their broker-specific
   parking outcomes.
+- Raise the minimum HTTPX2 and typing-extensions versions to 2.18.0 and
+  4.16.0, respectively. Allow Pydantic 2.14.0 and build with uv_build 0.14.
 
 ## [0.9.0] - 2026-12-13
 
@@ -469,7 +473,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   broker-version detection, Basic-Auth and mTLS support, an exponential-backoff
   retry transport, and a `RabbitMQError` exception hierarchy.
 
-[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.9.0...HEAD
+[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.10.0...HEAD
+[0.10.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.7.0...v0.8.0
 [0.7.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.6.0...v0.7.0
