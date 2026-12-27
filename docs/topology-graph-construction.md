@@ -1017,9 +1017,7 @@ have different routing semantics and must not be represented as the same edge
 kind. Future multi-cluster work should compose complete offline captures in a
 separate `FederatedTopology`, using deterministic operator mappings to captured
 cluster names and IDs. It must not infer identity from hosts or load balancers,
-or contact remote Management APIs. See the
-[federation boundary in the codebase guide](../AGENTS.md#federation-boundary)
-for the maintained design constraints.
+or contact remote Management APIs.
 
 ### Implementation and test map
 

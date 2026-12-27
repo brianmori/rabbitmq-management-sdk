@@ -6,9 +6,11 @@ from pathlib import Path
 
 import pytest
 
-from rabbitmq_management_sdk import ClusterAuditor
+from rabbitmq_management_sdk import AuditCapture, ClusterAuditor
 from rabbitmq_management_sdk.topology import (
     ConfigurationSource,
+    ConfigurationStatus,
+    ConfigurationUncertainty,
     QuorumFailureScenario,
     QuorumPlacement,
     QuorumPlacementDefault,
@@ -17,6 +19,20 @@ from rabbitmq_management_sdk.topology import (
 
 pytestmark = pytest.mark.integration
 _CAPTURES = Path(__file__).parent
+
+
+def test_credential_like_broker_default_is_masked_during_capture_replay() -> None:
+    capture = AuditCapture.load(_CAPTURES / "topology_profiles/captures/4.4.2/quorum-failover/before.json")
+    auditor = capture.to_auditor(quorum_placement_default=QuorumPlacementDefault("token=synthetic-marker"))
+    report = auditor.audit()
+    (queue,) = report.quorum_resilience.queues
+    tag = queue.member_placement_tag
+    assert tag.status is ConfigurationStatus.UNKNOWN and ConfigurationUncertainty.INVALID_VALUE in tag.uncertainties
+    (evidence,) = tag.evidence
+    assert evidence.source is ConfigurationSource.BROKER_DEFAULT and evidence.value == "[redacted]"
+    assert "synthetic-marker" not in repr(report)
+    assert b"synthetic-marker" not in pickle.dumps(report)
+    assert b"synthetic-marker" not in pickle.dumps(auditor.topology)
 
 
 def test_442_placement_tag_replay_preserves_intent_and_membership_with_unmapped_node(tmp_path: Path) -> None:

@@ -129,13 +129,14 @@ def test_shovel_manager_runs_delivers_and_deletes(
 
 
 @pytest.mark.live
-@pytest.mark.parametrize("protocol", ["amqp091", "amqp10"])
+@pytest.mark.parametrize(("protocol", "delivery_limit"), [("amqp091", 1), ("amqp10", 1), ("amqp091", 2)])
 def test_on_confirm_shovel_parks_after_destination_rejection(
     rabbit_config: RabbitSettings,
     live_client: RabbitMQClient,
     live_vhost: str,
     management_api: ManagementAPI,
     protocol: Literal["amqp091", "amqp10"],
+    delivery_limit: int,
 ) -> None:
     container = os.getenv("RABBIT_TEST_CONTAINER")
     if container is None:
@@ -146,7 +147,7 @@ def test_on_confirm_shovel_parks_after_destination_rejection(
         pytest.skip("shovel rejection outcomes are pinned to RabbitMQ 4.2.9, 4.3.9, and 4.4.2")
     has_delayed_retry = version in {"4.3.9", "4.4.2"}
     rejects_immediately = version == "4.2.9" and protocol == "amqp10"
-    expected_nacks = 1 if rejects_immediately else 2
+    expected_nacks = 1 if rejects_immediately else delivery_limit + 1
     expected_death = "rejected" if rejects_immediately else "delivery_limit"
 
     live_client.queues.create("parking", QueueRequest(arguments=ClassicQueueRequest()))
@@ -154,7 +155,7 @@ def test_on_confirm_shovel_parks_after_destination_rejection(
         "source",
         QueueRequest(
             arguments=QuorumQueueRequest(
-                delivery_limit=1,
+                delivery_limit=delivery_limit,
                 dead_letter_exchange="",
                 dead_letter_routing_key="parking",
                 message_ttl=20_000,
@@ -205,7 +206,7 @@ def test_on_confirm_shovel_parks_after_destination_rejection(
             "the forwarded control message to fill the destination",
             timeout=15,
         )
-        _observe_destination_nacks(container, live_vhost, expected_nacks)
+        assert _observe_destination_nacks(container, live_vhost) == expected_nacks
         parking = management_api.delivered(live_vhost, "parking", "blocked-forward", timeout=10)
         (death,) = parking["properties"]["headers"]["x-death"]
         assert (death["queue"], death["reason"], death["count"]) == ("source", expected_death, 1)
@@ -217,9 +218,9 @@ def test_on_confirm_shovel_parks_after_destination_rejection(
     management_api.delivered(live_vhost, "destination", "destination-original", timeout=5)
 
 
-def _observe_destination_nacks(container: str, vhost: str, expected: int) -> None:
+def _observe_destination_nacks(container: str, vhost: str) -> int:
     source = Path(__file__).with_name("check_shovel_destination_nacks.erl").read_text(encoding="utf-8")
-    expression = f"Vhost = {json.dumps(vhost)}, ExpectedNacks = {expected}, " + source
+    expression = f"Vhost = {json.dumps(vhost)}, " + source
     result = subprocess.run(
         ["docker", "exec", container, "rabbitmqctl", "-q", "eval", expression],
         capture_output=True,
@@ -232,8 +233,7 @@ def _observe_destination_nacks(container: str, vhost: str, expected: int) -> Non
     match = re.fullmatch(r"\{destination_nacks,(\d+)\}", result.stdout.rstrip().rpartition("\n")[2])
     if match is None:
         pytest.fail("broker-side destination confirmation probe did not return a count")
-    observed = int(match[1])
-    assert observed == expected, f"shovel received {observed} of {expected} expected destination negative confirmations"
+    return int(match[1])
 
 
 @pytest.mark.live

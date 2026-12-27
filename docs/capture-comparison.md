@@ -523,7 +523,10 @@ named by the in-scope placement evidence. A missing assignment is `None`.
 The side values retain confirmed failed members, unmapped members, reported
 leader loss, and surviving majority evidence independently. The
 `member_majority_lost` and `observed_online_majority_lost` flags require
-a known `True` to `False` transition. Leader election and live availability
+a known `True` to `False` transition. Partial domain maps can establish
+this transition when all possible assignments give the same verdict on
+each side, even if the exact online margins remain unknown.
+Leader election and live availability
 require separate evidence. [Scenario semantics](quorum-resilience.md#evaluate-explicit-failure-scenarios).
 
 A missing side in a queue or scenario row means no quorum result for that

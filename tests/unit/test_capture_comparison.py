@@ -242,6 +242,21 @@ def test_compare_quorum_failure_domain_edit_independently_of_placement() -> None
     assert impact.member_majority_lost and impact.observed_online_majority_lost
 
 
+def test_partial_domain_comparison_reports_definite_majority_loss_without_a_margin() -> None:
+    members = ("a", "b", "c", "d", "e")
+    auditor = _quorum_capture(_observed_queue("worker", _VHOST, members=members, online=members))
+    request = QuorumResilienceComparisonRequest(
+        scenarios=[_ZONE_LOSS],
+        before_failure_domains={**_ZONES, "d": "zone-2"},
+        after_failure_domains={**_ZONES, "b": "zone-1"},
+    )
+    result = auditor.compare(auditor, quorum_resilience=request).quorum_resilience
+    assert result is not None
+    (impact,) = result.scenarios[0].queues
+    assert impact.member_majority_lost and impact.observed_online_majority_lost
+    assert "observed_failure_margin_after_failure" in impact.fields.unavailable
+
+
 def test_quorum_resilience_comparison_only_evaluates_an_explicit_request() -> None:
     before = ClusterAuditor(_capture(queues=[]))
     after = ClusterAuditor(_capture(queues=[]))
