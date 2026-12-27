@@ -143,9 +143,26 @@ def _assert_broker_provenance(evidence: dict[str, object], version: str) -> None
     assert isinstance(enabled, list)
     expected = _PROFILE_PLUGINS | {"rabbitmq_sharding"} if version == "4.2.9" else set(_PROFILE_PLUGINS)
     # Older sidecars also retained the CLI's heading.
-    if version in {"4.2.9", "4.3.8"}:
-        expected.add('Listing plugins with pattern ".*" ...')
+    heading = 'Listing plugins with pattern ".*" ...'
+    if version in {"4.2.9", "4.3.8"} and heading in enabled:
+        expected.add(heading)
     assert enabled == sorted(expected)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+def test_plugin_provenance_accepts_quiet_output_and_only_the_legacy_heading(version: str) -> None:
+    evidence = json.loads((DATA / version / "quorum-failover/provenance.json").read_bytes())
+    heading = 'Listing plugins with pattern ".*" ...'
+    plugins = [name for name in evidence["enabled_plugins"] if name != heading]
+    _assert_broker_provenance({**evidence, "enabled_plugins": plugins}, version)
+    invalid = [plugins[1:], [*plugins, "unexpected"], [heading, heading, *plugins]]
+    if version == "4.4.2":
+        invalid.append([heading, *plugins])
+    else:
+        _assert_broker_provenance({**evidence, "enabled_plugins": [heading, *plugins]}, version)
+    for names in invalid:
+        with pytest.raises(AssertionError):
+            _assert_broker_provenance({**evidence, "enabled_plugins": names}, version)
 
 
 def test_routing_cycles_keep_local_and_cross_vhost_paths(profile: tuple[str, str, AuditCapture]) -> None:

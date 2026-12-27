@@ -1,10 +1,13 @@
 """End-to-end tests for topology graph construction."""
 
+import pickle
+
 import pytest
 from tests.shared.parser_fixtures import (
     _binding,
     _exchange,
     _observed_queue,
+    _operator_parameter,
     _policy,
     _policy_selections,
     _queue,
@@ -36,11 +39,12 @@ pytestmark = pytest.mark.unit
     ("argument", "regular", "operator", "effective", "expected"),
     [
         ("az", "region", "rack", {"member-placement-tag": "rack"}, "rack"),
+        ("az", "[redacted]", "rack", {"member-placement-tag": "rack"}, "rack"),
         ("az", "region", None, {"member-placement-tag": "region"}, "region"),
         ("az", None, None, {}, "az"),
         (None, None, None, {}, "fallback"),
     ],
-    ids=["operator", "regular", "argument", "broker-default"],
+    ids=["operator", "operator-over-opaque-regular", "regular", "argument", "broker-default"],
 )
 def test_quorum_member_placement_tag_uses_broker_precedence(
     argument: str | None, regular: str | None, operator: str | None, effective: dict[str, str], expected: str
@@ -160,6 +164,70 @@ def test_quorum_member_placement_tag_preserves_effective_policy_evidence(
         )
         in tag.evidence
     )
+
+
+@pytest.mark.parametrize("operator", [False, True], ids=["regular", "operator"])
+@pytest.mark.parametrize("value", [None, "", "[redacted 1]"])
+@pytest.mark.parametrize("effective", [{}, {"member-placement-tag": "rack"}])
+def test_effective_view_cannot_erase_invalid_selected_placement_tag(
+    operator: bool, value: str | None, effective: dict[str, str]
+) -> None:
+    definition: dict[str, object] = {"member-placement-tag": value}
+    definitions = _response(
+        rabbitmq_version="4.4.2",
+        queues=[_queue("q", "t", **{"x-queue-type": "quorum", "x-member-placement-tag": "az"})],
+        policies=[] if operator else [_policy("selected", "^q$", "queues", 1, definition=definition)],
+        parameters=[_operator_parameter("selected", definition=definition)] if operator else [],
+    )
+    observed = _observed_queue(
+        "q",
+        "t",
+        policy=None if operator else "selected",
+        operator_policy="selected" if operator else None,
+        effective_policy_definition=effective,
+    )
+    (node,) = parse_cluster_topology(definitions, observed_queues=[observed]).queues
+    tag = node.quorum_member_placement_tag
+    assert tag is not None and tag.status is ConfigurationStatus.UNKNOWN
+    reason = ConfigurationUncertainty.CAPTURED_NULL if value is None else ConfigurationUncertainty.INVALID_VALUE
+    assert reason in tag.uncertainties
+    source = ConfigurationSource.OPERATOR_POLICY if operator else ConfigurationSource.REGULAR_POLICY
+    assert ConfigurationEvidence(source, "member-placement-tag", value, "selected") in tag.evidence
+    if effective:
+        assert (
+            ConfigurationEvidence(ConfigurationSource.EFFECTIVE_POLICY, "member-placement-tag", "rack") in tag.evidence
+        )
+
+
+def test_credential_like_placement_text_is_masked_in_every_configuration_source() -> None:
+    value = "token=synthetic-marker"
+    arguments = {"x-queue-type": "quorum", "x-member-placement-tag": value}
+    policy: dict[str, object] = {"member-placement-tag": value}
+    definitions = _response(
+        rabbitmq_version="4.4.2",
+        queues=[_queue("q", "t", **arguments)],
+        policies=[_policy("p", "^q$", "queues", 1, definition=policy)],
+        parameters=[_operator_parameter("op", definition=policy)],
+    )
+    observed = _observed_queue(
+        "q",
+        "t",
+        arguments=arguments,
+        policy="p",
+        operator_policy="op",
+        effective_policy_definition=policy,
+    )
+    auditor = ClusterAuditor(
+        definitions, queues=[observed], exchanges=[], quorum_placement_default=QuorumPlacementDefault(value)
+    )
+    report = auditor.audit()
+    tag = report.quorum_resilience.queues[0].member_placement_tag
+    assert tag.status is ConfigurationStatus.UNKNOWN and ConfigurationUncertainty.INVALID_VALUE in tag.uncertainties
+    assert {item.source for item in tag.evidence} == set(ConfigurationSource) - {ConfigurationSource.DERIVED}
+    assert {item.value for item in tag.evidence} == {"[redacted]"}
+    for result in (report, auditor.topology):
+        assert "synthetic-marker" not in repr(result)
+        assert b"synthetic-marker" not in pickle.dumps(result)
 
 
 def test_quorum_tag_uses_effective_view_without_policy_selection_but_never_guesses_selection() -> None:

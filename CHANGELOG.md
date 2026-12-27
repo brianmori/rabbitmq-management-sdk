@@ -31,6 +31,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Mask credential-like quorum placement keys and node-tag values in audit
+  evidence. Keep redacted tags unmapped and preserve uncertainty when the
+  selected placement policy contains an invalid or null key.
+- Report a definite quorum majority or loss when partial domain mappings
+  establish the result, even when the exact survivor count remains unknown.
 - Resolve captured RabbitMQ 4.4 quorum delivery settings, queue limits,
   stream retention, and built-in shovel defaults. Quorum delivery limits
   use failed-delivery counting on 4.4, as on 4.3.

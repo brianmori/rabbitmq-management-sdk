@@ -1,9 +1,9 @@
 # Contributing to rabbitmq-management-sdk
 
-Start with [AGENTS.md](AGENTS.md) for implementation and review contracts and
-[the SDK documentation index](docs/README.md) for the guide
-relevant to your change. Documentation records intended behavior; inspect the
-current source and tests when reviewing it.
+Start with [the SDK documentation index](docs/README.md) for the guide
+relevant to your change. Check any local `AGENTS.md` for additional
+implementation and review instructions. Verify documented behavior against
+the current source and tests.
 
 ## Report bugs or suggest features
 
@@ -125,9 +125,9 @@ with reviewers. Include the following details.
 
 Do not document proposed classes/methods as supported APIs. Once implemented,
 update the status and move the maintained contract/examples into the feature
-and construction guides. Avoid duplicating the same rule across a design note,
-AGENTS.md, and several user guides. Federation remains a future separate
-composition; the existing single-cluster graph must not be relaxed for it.
+and construction guides. Avoid duplicating the same rule across multiple guides.
+Keep the [single-cluster boundary](docs/topology-graph-construction.md#outside-scope-and-the-federation-boundary)
+when designing future federation support.
 
 ## Documentation changes
 

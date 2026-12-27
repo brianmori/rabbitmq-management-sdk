@@ -16,6 +16,7 @@ from math import isfinite
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
+from rabbitmq_management_sdk._capture_text import _is_opaque_capture_text, _redact_credential_text
 from rabbitmq_management_sdk.exceptions import TopologyValidationError
 from rabbitmq_management_sdk.topology.principal_permissions import CapturedUser
 from rabbitmq_management_sdk.topology.vhost_permissions import VhostPermissionsInventory
@@ -24,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 _MAX_NETWORK_PORT = 65535
+_PLACEMENT_TAG_KEYS = frozenset({"x-member-placement-tag", "member-placement-tag", "quorum_queue_member_placement_tag"})
 _PREDECLARED_EXCHANGE_TYPES: Mapping[str, str] = MappingProxyType(
     {
         "": "direct",
@@ -430,6 +432,8 @@ class ConfigurationEvidence:
         _require_optional_instance(self.policy_name, str, "ConfigurationEvidence.policy_name")
         if self.value is not None and type(self.value) not in (str, int):
             raise TopologyValidationError("ConfigurationEvidence.value must be str, int, or None")
+        if self.key in _PLACEMENT_TAG_KEYS and isinstance(self.value, str):
+            object.__setattr__(self, "value", _redact_credential_text(self.value))
 
 
 class ConfigurationSource(StrEnum):
@@ -605,6 +609,8 @@ class QuorumPlacementDefault:
         """Validate the exact captured application setting."""
         if self.tag_key is not None and (type(self.tag_key) is not str or not self.tag_key):
             raise TopologyValidationError("QuorumPlacementDefault.tag_key must be a nonempty string or None")
+        if self.tag_key is not None:
+            object.__setattr__(self, "tag_key", _redact_credential_text(self.tag_key))
 
 
 @dataclass(frozen=True, slots=True)
@@ -768,6 +774,8 @@ class QueueNode:
             raise TopologyValidationError("QueueNode.quorum_member_placement_tag requires a quorum queue")
         if tag.value is not None and (type(tag.value) is not str or not tag.value):
             raise TopologyValidationError("QueueNode.quorum_member_placement_tag requires a nonempty string value")
+        if _is_opaque_capture_text(tag.value):
+            raise TopologyValidationError("QueueNode.quorum_member_placement_tag cannot use an opaque key")
 
     def _validate_dead_letter_route(self) -> None:
         """Validate the evidence retained for unresolved dead-letter routes."""

@@ -52,9 +52,11 @@ after the second payload reaches the source's terminal parking queue.
 On 4.2.9 the AMQP 0-9-1 shovel returns the message with a nack and the
 quorum queue counts acquisitions. On 4.3.9 and 4.4.2, AMQP 0-9-1 uses a
 failed reject with requeue and AMQP 1.0 uses a failed modified outcome.
-The shovel fix shipped in 4.3.7 as well as 4.4.0. The test observes a second
-negative confirmation on the retrying paths and checks the source's
-`x-death` reason. These observations apply to this source setup and an
+The shovel fix shipped in 4.3.7 as well as 4.4.0. The test counts negative
+confirmations through parking, waits for outstanding trace events, and checks
+the source's `x-death` reason. A separate AMQP 0-9-1 case sets the delivery
+limit to 2 and checks for exactly three negative confirmations.
+These observations apply to this source setup and an
 AMQP 0-9-1 destination.
 [Live test](../tests/live/test_shovels.py)
 · [4.2.9 AMQP 0-9-1 source](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbitmq_shovel/src/rabbit_amqp091_shovel.erl#L318-L323)

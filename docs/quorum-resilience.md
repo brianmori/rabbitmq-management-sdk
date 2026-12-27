@@ -54,8 +54,11 @@ On RabbitMQ 4.4, `QuorumQueueResilience.member_placement_tag` exposes the
 current tag key and its `ConfigurationValue` evidence. The selected operator
 policy takes precedence over the selected regular policy, and the merged
 policy takes precedence over `x-member-placement-tag`. A captured effective
-policy can fill in missing selection evidence. A contradiction with resolved
-policy evidence leaves the key unknown. The SDK uses the broker's selected
+policy can fill in missing selection evidence. A selected null, empty, or
+redacted key leaves the result unknown even if the effective map omits the
+key or supplies a value. A valid selected operator key still overrides an
+invalid regular key. A contradiction with resolved policy evidence also
+leaves the key unknown. The SDK uses the broker's selected
 policy names to resolve the declarations.
 [RabbitMQ 4.4.2 policy merge](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_quorum_queue.erl#L281-L284),
 [placement key lookup](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_queue_location.erl#L315-L324)
@@ -76,8 +79,10 @@ Pass `node_tags` to `quorum_resilience()` or `audit()` as
 The audit matches the exact broker name from `members` and the exact resolved
 tag key. These observations are independent of the `failure_domains` map
 used by explicit caller scenarios. Repeating an identical observation has
-no effect. Missing values, explicit nulls, and conflicting observations leave
-members unmapped. `placement_domains` retains the relevant observations,
+no effect. Missing values, explicit nulls, conflicting observations, and
+redaction placeholders such as `[redacted 1]` leave members unmapped.
+The SDK masks credential-like placement keys and node-tag values as
+`[redacted]` in audit evidence. `placement_domains` retains the relevant observations,
 the unmapped and conflicting member names, and known groups in domain order.
 When membership is unavailable, `unmapped_members` is `None` and the group
 list is empty. For manually constructed nodes, grouping requires explicit
@@ -87,8 +92,9 @@ Each group reports its member count, any captured leader in the group, and
 its reported online members when available. `remaining_member_count` and
 `remaining_online_count` describe loss of that single domain. The `loss`
 outcome tests the remaining configured and reported-online groups against
-the original majority. A result that depends on unmapped members or unavailable
-online evidence stays unknown. Members sharing a domain indicate concentration.
+the original majority. If two of three members are in the lost domain, the
+third cannot form a majority alone, even if its location is unknown.
+Members sharing a domain indicate concentration.
 Evaluating a policy violation requires a placement requirement and enough
 evidence to apply it. Current intent and tag data describe the capture window.
 RabbitMQ chooses initial members at declaration time. Establishing placement
@@ -149,9 +155,12 @@ and does not change the configured group or prescribe replica removal.
 - `member_majority_after_failure` uses the surviving configured members.
   `observed_online_majority_after_failure` and
   `observed_failure_margin_after_failure` use only the surviving reported
-  online members. A calculation stays unknown if it depends on a missing
-  domain or unavailable member data. Explicitly failed brokers need no
-  domain assignment.
+  online members. A majority survives if confirmed survivors reach the
+  threshold. It is lost if even counting all unmapped members as survivors
+  falls short. Otherwise the outcome is unknown. An exact count or margin
+  remains unknown when it depends on an unmapped member. Missing online
+  evidence leaves the online outcome unknown. Explicitly failed brokers
+  need no domain assignment.
 
 Queue results use canonical queue identity order and broker names are sorted
 lexically. Equivalent scenarios are deduplicated and sorted by their

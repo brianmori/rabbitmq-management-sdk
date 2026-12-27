@@ -94,8 +94,53 @@ def test_synthetic_tag_evidence_distinguishes_omission_null_conflict_and_unrelat
     (west,) = groups.groups
     assert west.members == (a,) and west.online_members == (a,) and west.leader is None
     assert west.remaining_member_count is west.remaining_online_count is None
-    assert west.loss.member_majority_after_failure is west.loss.observed_online_majority_after_failure is None
+    assert west.loss.member_majority_after_failure is None
+    assert west.loss.observed_online_majority_after_failure is False
     assert west.loss.leader_failed is None
+
+
+@pytest.mark.parametrize("value", ["[redacted]", "[redacted 1]", "token=synthetic-marker"])
+def test_opaque_tag_values_never_form_a_shared_failure_domain(value: str) -> None:
+    members = ("a", "b", "c")
+    auditor = _placement_auditor(members=members, online=members)
+    tags = [QuorumNodeTag(member, "az", value) for member in members]
+    report = auditor.audit(node_tags=tags)
+    domains = report.quorum_resilience.queues[0].placement_domains
+    assert domains is not None and domains.groups == () and domains.unmapped_members == members
+    assert tuple(tag.broker for tag in domains.evidence) == members
+    assert {tag.value for tag in domains.evidence} == {value if value.startswith("[") else "[redacted]"}
+    assert "synthetic-marker" not in repr(report)
+    assert b"synthetic-marker" not in pickle.dumps(report)
+
+
+@pytest.mark.parametrize(
+    ("zones", "expected"),
+    [
+        (("west", "west", None), False),
+        (("west", "east", None), None),
+        (("west", "east", "east", "east", None), True),
+    ],
+)
+def test_partial_domains_can_decide_majorities_without_exact_counts(
+    zones: tuple[str | None, ...], expected: bool | None
+) -> None:
+    members = tuple(f"rabbit@{index}" for index in range(len(zones)))
+    auditor = _placement_auditor(members=members, online=members)
+    tags = [QuorumNodeTag(member, "az", zone) for member, zone in zip(members, zones, strict=True)]
+    report = auditor.quorum_resilience(
+        node_tags=tags,
+        failure_domains={tag.broker: tag.value for tag in tags if tag.value is not None},
+        scenarios=[QuorumFailureScenario(failed_domains=("west",))],
+    )
+    domains = report.queues[0].placement_domains
+    assert domains is not None and domains.unmapped_members == members[-1:]
+    west = next(group for group in domains.groups if group.domain == "west")
+    assert west.remaining_member_count is west.remaining_online_count is None
+    assert west.loss == report.scenarios[0].queues[0]
+    assert west.loss.observed_failure_margin_after_failure is None
+    assert west.loss.member_majority_after_failure is expected
+    assert west.loss.observed_online_majority_after_failure is expected
+    assert pickle.loads(pickle.dumps(west.loss)).observed_online_majority_after_failure is expected
 
 
 @pytest.mark.parametrize("members", [None, []], ids=["missing", "empty"])
