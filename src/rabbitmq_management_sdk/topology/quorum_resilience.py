@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from collections import defaultdict
 from collections.abc import Collection, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING
 
+from rabbitmq_management_sdk._capture_text import _is_opaque_capture_text, _redact_credential_text
 from rabbitmq_management_sdk.exceptions import TopologyAnalysisError, TopologyValidationError
 from rabbitmq_management_sdk.topology.models import ConfigurationStatus, ConfigurationValue, QueueNode, QuorumPlacement
 from rabbitmq_management_sdk.topology.ordering import node_sort_key
@@ -28,6 +29,9 @@ class QuorumNodeTag:
             raise TopologyValidationError("QuorumNodeTag broker and key must be nonempty strings")
         if self.value is not None and (not isinstance(self.value, str) or not self.value):
             raise TopologyValidationError("QuorumNodeTag.value must be a nonempty string or None")
+        object.__setattr__(self, "key", _redact_credential_text(self.key))
+        if self.value is not None:
+            object.__setattr__(self, "value", _redact_credential_text(self.value))
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,12 +125,12 @@ class QuorumQueueFailureImpact:
     unmapped_members: tuple[str, ...] | None
     member_majority_after_failure: bool | None
     observed_failure_margin_after_failure: int | None
+    observed_online_majority_after_failure: bool | None = field(default=None, kw_only=True)
 
-    @property
-    def observed_online_majority_after_failure(self) -> bool | None:
-        """Return whether the surviving reported online members form a majority."""
-        margin = self.observed_failure_margin_after_failure
-        return None if margin is None else margin >= 0
+    def __post_init__(self) -> None:
+        """An exact margin always determines the online majority."""
+        if (margin := self.observed_failure_margin_after_failure) is not None:
+            object.__setattr__(self, "observed_online_majority_after_failure", margin >= 0)
 
 
 @dataclass(frozen=True, slots=True)
@@ -201,6 +205,15 @@ def _broker_concentration(
     )
 
 
+def _surviving_majority(survivors: int, unmapped: int, majority: int) -> bool | None:
+    """Resolve a verdict when every possible assignment gives the same answer."""
+    if survivors >= majority:
+        return True
+    if survivors + unmapped < majority:
+        return False
+    return None
+
+
 def _queue_failure_impact(
     result: QuorumQueueResilience,
     failed_brokers: set[str],
@@ -232,13 +245,19 @@ def _queue_failure_impact(
     majority = result.required_majority
     member_majority = None
     online_margin = None
+    online_majority = None
     if majority is not None:
         if not has_failures:
             member_majority = True
-        elif placement.members and not unmapped_members:
-            member_majority = len(placement.members) - len(failed_members) >= majority
-        if placement.online_members is not None and None not in online_failures:
-            online_margin = online_failures.count(False) - majority
+        elif placement.members:
+            survivors = len(placement.members) - len(failed_members) - len(unmapped_members)
+            member_majority = _surviving_majority(survivors, len(unmapped_members), majority)
+        if placement.online_members is not None:
+            online_survivors = online_failures.count(False)
+            if None in online_failures:
+                online_majority = _surviving_majority(online_survivors, online_failures.count(None), majority)
+            else:
+                online_margin = online_survivors - majority
 
     return QuorumQueueFailureImpact(
         queue=result.queue.id,
@@ -248,6 +267,7 @@ def _queue_failure_impact(
         unmapped_members=unmapped_members if placement.members else None,
         member_majority_after_failure=member_majority,
         observed_failure_margin_after_failure=online_margin,
+        observed_online_majority_after_failure=online_majority,
     )
 
 
@@ -307,7 +327,7 @@ def _placement_domains(
         evidence.extend(QuorumNodeTag(broker, key, value) for value in sorted(values, key=lambda value: value or ""))
         if len(values) != 1:
             conflicts.append(broker)
-        elif (value := next(iter(values))) is not None:
+        elif (value := next(iter(values))) is not None and not _is_opaque_capture_text(value):
             domains[broker] = value
             groups[value].append(broker)
 

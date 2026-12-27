@@ -179,6 +179,8 @@ If captured separately, provide the broker's `quorum_queue_member_placement_tag`
 application setting as `QuorumPlacementDefault` when building the auditor.
 Supply this setting and node tags alongside the bundle. Pass node-tag
 observations from the same time window to the resilience audit.
+Placement evidence masks credential-like tag keys and node-tag values.
+Redaction placeholders cannot establish a placement key or a shared domain.
 Identify synthetic node tags as such when demonstrating modeled domain loss.
 [Offline placement example](quorum-resilience.md#group-members-by-the-configured-placement-tag)
 
@@ -197,7 +199,7 @@ for broker backup and restore.
 | Exchange observations | Complete exchange array from the same broker/window | Selected policies when reported, exchanges omitted from definitions, and target presence for declared policy references |
 | Local host mapping | Caller-supplied `in_cluster_amqp_hosts` | Which hosted shovel endpoint candidates belong to this cluster |
 | Failure-domain mapping | Optional `failure_domains` on the resilience or aggregate audit | Caller-defined broker assignments for failure scenarios |
-| Quorum placement tag observations | Optional `node_tags` on the resilience or aggregate audit | Exact broker, tag key, and tag value evidence independent of caller-defined scenario domains |
+| Quorum placement tag observations | Optional `node_tags` on the resilience or aggregate audit | Exact broker and usable tag key and value, independent of caller-defined scenario domains |
 | Broker quorum placement fallback | Optional `quorum_placement_default` on auditor construction or replay | Separately captured RabbitMQ 4.4 application setting, including established absence |
 
 Supply queue and exchange observations together or omit both. The public facade

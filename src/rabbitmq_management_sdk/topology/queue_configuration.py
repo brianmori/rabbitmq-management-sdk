@@ -12,6 +12,7 @@ from rabbitmq_management_sdk.exceptions import TopologyParseError
 from rabbitmq_management_sdk.resources.v4.common import DeadLetterStrategy, OverflowBehaviour
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QuorumQueueResponse
 from rabbitmq_management_sdk.topology.models import (
+    _PLACEMENT_TAG_KEYS,
     ConfigurationEvidence,
     ConfigurationSource,
     ConfigurationStatus,
@@ -143,7 +144,7 @@ def _entry(
     invalid_duration = (
         key in {"x-message-ttl", "x-expires"} and type(scalar) is int and scalar > _MAX_DECLARED_EXPIRY_MS
     )
-    invalid_tag = key in {"x-member-placement-tag", "member-placement-tag", "quorum_queue_member_placement_tag"} and (
+    invalid_tag = key in _PLACEMENT_TAG_KEYS and (
         type(scalar) is not str or not scalar or _is_opaque_capture_text(scalar)
     )
     if invalid_number or invalid_duration or invalid_tag:
@@ -260,8 +261,23 @@ class _Resolver:
             evidence = merged.evidence
             if key == "member-placement-tag":
                 evidence = (*evidence, ConfigurationEvidence(ConfigurationSource.EFFECTIVE_POLICY, key, None))
-            return _unknown(ConfigurationUncertainty.CAPTURED_NULL, evidence)
+            return _unknown(
+                ConfigurationUncertainty.CAPTURED_NULL,
+                evidence,
+                merged.uncertainties if key == "member-placement-tag" else (),
+            )
         captured = _entry(effective.root, key, ConfigurationSource.EFFECTIVE_POLICY, minimum=minimum)
+        # The effective view can supply missing selection evidence, but cannot
+        # repair a selected null or invalid placement key that still has precedence.
+        if key == "member-placement-tag" and any(
+            reason in (ConfigurationUncertainty.CAPTURED_NULL, ConfigurationUncertainty.INVALID_VALUE)
+            for reason in merged.uncertainties
+        ):
+            return replace(
+                merged,
+                evidence=(*merged.evidence, *captured.evidence),
+                uncertainties=(*merged.uncertainties, *captured.uncertainties),
+            )
         if (
             minimum is not None
             and captured.status != ConfigurationStatus.UNKNOWN

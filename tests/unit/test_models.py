@@ -666,6 +666,18 @@ class TestQueueNode:
 
 
 class TestQuorumConfigurationValues:
+    def test_opaque_placement_keys_cannot_be_known_or_disclose_credentials(self) -> None:
+        text = "token=synthetic-marker"
+        tag = QuorumNodeTag("rabbit@west", text, text)
+        default = QuorumPlacementDefault(text)
+        evidence = ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-member-placement-tag", text)
+        assert tag.key == tag.value == default.tag_key == evidence.value == "[redacted]"
+        assert b"synthetic-marker" not in pickle.dumps((tag, default, evidence))
+        for opaque in (text, "[redacted]", "[redacted 1]"):
+            setting = ConfigurationValue(opaque, ConfigurationStatus.KNOWN, (), ())
+            with pytest.raises(TopologyValidationError, match="quorum_member_placement_tag"):
+                QueueNode(NodeId("v", "q", NodeKind.QUEUE), "quorum", True, quorum_member_placement_tag=setting)
+
     def test_node_tag_and_broker_default_keep_exact_spelling(self) -> None:
         tag = QuorumNodeTag("rabbit@West", " AZ ", " us-west-1a ")
         assert pickle.loads(pickle.dumps(tag)) == tag

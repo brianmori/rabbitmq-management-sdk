@@ -22,16 +22,29 @@ try
             {'basic.ack', _, _} -> ok
         after 5000 -> error(source_publish_not_confirmed)
         end,
+        %% Wait for terminal settlement without consuming the message checked by pytest.
         Deadline = erlang:monotonic_time(millisecond) + 8000,
-        CountNacks = fun Count(Seen) when Seen =:= ExpectedNacks -> Seen;
-                         Count(Seen) ->
-                             receive
-                                 {trace, Worker, 'receive', {'basic.nack', _, _, _}} ->
-                                     Count(Seen + 1)
-                             after max(0, Deadline - erlang:monotonic_time(millisecond)) ->
-                                 Seen
-                             end
-                     end,
+        Passive = {'queue.declare', 0, <<"parking">>, true, false, false, false, false, []},
+        WaitForParking = fun Wait() ->
+            case amqp_channel:call(Channel, Passive) of
+                {'queue.declare_ok', <<"parking">>, 1, _} -> ok;
+                {'queue.declare_ok', <<"parking">>, 0, _} ->
+                    case erlang:monotonic_time(millisecond) < Deadline of
+                        true -> timer:sleep(25), Wait();
+                        false -> error(message_not_parked)
+                    end
+            end
+        end,
+        ok = WaitForParking(),
+        %% Drain through the trace barrier, including any unexpected retries.
+        Ref = trace:delivered(Session, Worker),
+        CountNacks = fun Count(Seen) ->
+            receive
+                {trace, Worker, 'receive', {'basic.nack', _, _, _}} -> Count(Seen + 1);
+                {trace_delivered, Worker, Ref} -> Seen
+            after 2000 -> error(trace_not_delivered)
+            end
+        end,
         {destination_nacks, CountNacks(0)}
     after
         trace:session_destroy(Session)
