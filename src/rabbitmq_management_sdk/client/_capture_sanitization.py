@@ -60,6 +60,12 @@ _QUEUE_STATS = {
     "messages_ready",
     "messages_unacknowledged",
     "message_stats",
+    "messages_by_priority",
+    "messages_active_priorities",
+    "messages_delayed",
+    "next_delayed_at",
+    "last_delayed_at",
+    "delayed_retry",
 }
 _CREDENTIAL_KEY = re.compile(
     r"authorization|authentication|credential|password|passwd|passphrase|secret|token|"

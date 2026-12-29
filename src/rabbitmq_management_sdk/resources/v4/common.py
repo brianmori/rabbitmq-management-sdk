@@ -7,6 +7,7 @@ from pydantic import BeforeValidator, Field
 
 # RabbitMQ accepts a positive integer and one case-sensitive stream duration unit.
 type StreamMaxAge = Annotated[str, Field(pattern=r"\A0*[1-9][0-9]*[YMDhms]\z")]
+_MAX_STREAM_INITIAL_OFFSET = 2**62 - 1
 
 
 def _reject_boolean_byte_limit(value: object) -> object:

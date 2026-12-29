@@ -142,6 +142,10 @@ Coverage performs no HTTP calls and also works through `from_topology()`.
 
 ## Routing and uncertainty
 
+Streams can be destinations of a dead-letter route. As sources they always
+report `not_applicable`. The parser ignores dead-letter arguments on streams
+and needs no policy selection to rule out an outgoing dead-letter edge.
+
 The parser resolves direct queue arguments over the broker-selected regular
 policy, independently for the DLX and routing-key settings. When the export
 omits the entire queue argument map, a matching classic or quorum queue

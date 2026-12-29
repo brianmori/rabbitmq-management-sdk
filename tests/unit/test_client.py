@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import ssl
 from unittest.mock import patch
 
 import httpx2
@@ -48,6 +49,42 @@ class _Adapter:
 
 def _config(**overrides: object) -> Config:
     return Config.model_validate({"host": "localhost", "username": "user", "password": "password"} | overrides)
+
+
+@pytest.mark.parametrize(
+    ("host", "authority"),
+    [
+        ("::1", "[::1]"),
+        ("[::1]", "[::1]"),
+        ("2001:db8::10", "[2001:db8::10]"),
+        ("::ffff:192.0.2.1", "[::ffff:192.0.2.1]"),
+        ("192.0.2.1", "192.0.2.1"),
+        ("broker.example", "broker.example"),
+    ],
+)
+@pytest.mark.parametrize("tls", [False, True], ids=["http", "https"])
+def test_management_url_matches_adapter_request(host: str, authority: str, tls: bool) -> None:
+    config = _config(host=host, port=15671, ssl_context={} if tls else None)
+    expected = f"{'https' if tls else 'http'}://{authority}:15671/api"
+    assert config.base_url == expected
+    assert config.host == host
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        assert str(request.url) == f"{expected}/overview"
+        assert request.headers["Host"] == f"{authority}:15671"
+        return httpx2.Response(200, json={"rabbitmq_version": "4.3.4"})
+
+    context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT) if tls else None
+    with Httpx2Adapter(host, port=config.port, ssl_context=context, transport=httpx2.MockTransport(handler)) as adapter:
+        adapter.request("GET", "/api/overview")
+
+
+def test_invalid_management_host_raises_sdk_error_before_version_discovery() -> None:
+    config = _config(host="2001:db8::invalid", version_override=RabbitMQVersion.parse("4.4.2"))
+    with pytest.raises(TransportError) as caught:
+        RabbitMQClient(config)
+    assert isinstance(caught.value.__cause__, httpx2.InvalidURL)
+    assert config.host not in str(caught.value)
 
 
 def test_context_manager_closes_adapter_once() -> None:

@@ -73,6 +73,7 @@ from rabbitmq_management_sdk.topology import (
     ShovelEndpointTransport,
     ShovelNode,
     ShovelTransport,
+    StreamInitialOffset,
     TopicBindingCompatibility,
     TopologyEdge,
     TopologyNode,
@@ -545,6 +546,11 @@ class TestQueueLimitsConfiguration:
         invalid = ConfigurationValue("0", ConfigurationStatus.KNOWN, (), ())
         with pytest.raises(TopologyValidationError, match="max_length has the wrong scalar type"):
             QueueLimitsConfiguration(max_length=invalid)  # type: ignore[arg-type]
+
+    def test_initial_offset_rejects_string_argument_values(self) -> None:
+        invalid = ConfigurationValue("0", ConfigurationStatus.KNOWN, (), ())
+        with pytest.raises(TopologyValidationError, match=r"StreamInitialOffset\.observed_argument value"):
+            StreamInitialOffset(observed_argument=invalid)  # type: ignore[arg-type]
 
 
 class TestQueueNode:

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Literal
 
 from rabbitmq_management_sdk.exceptions import TopologyParseError
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import PolicyApplyTo
+from rabbitmq_management_sdk.topology._policy_eligibility import _queue_policy_eligible
 from rabbitmq_management_sdk.topology.models import NodeId, NodeKind
 
 if TYPE_CHECKING:
@@ -95,10 +96,8 @@ def _policies_that_can_set(
 ) -> tuple[ClusterExportPolicy, ...]:
     """Return policies that could set one topology-relevant definition key.
 
-    Without an observed broker selection, compatible vhost and ``apply-to``
-    scope show only that a policy might apply. The caller must require that
-    selection instead of approximating Erlang's matching semantics with
-    Python's regular-expression engine.
+    The vhost, scope and definition keys can rule out a policy. Only the
+    broker's selection tells us which pattern matched and won.
     """
     return tuple(
         policy
@@ -106,6 +105,7 @@ def _policies_that_can_set(
         if policy.vhost == vhost
         and _apply_to_matches(policy.apply_to, kind, queue_type)
         and getattr(policy.definition, definition_field) is not None
+        and (queue_type is None or _queue_policy_eligible(queue_type, policy.definition.root))
     )
 
 
@@ -137,8 +137,9 @@ def resolve_dead_letter_values(
 ) -> tuple[str | None, str | None]:
     """Resolve dead-letter settings from direct arguments and policy evidence.
 
-    A direct queue argument takes precedence for its individual setting. An
-    observed, selected regular user policy supplies any missing setting.
+    Streams have no dead-letter route. For other queues a direct argument
+    takes precedence for its individual setting. An observed, selected
+    regular user policy supplies any missing setting.
     """
     observed, selected_policy = _observed_user_policy(
         node_id=queue_id,
@@ -146,6 +147,9 @@ def resolve_dead_letter_values(
         policies=policies,
         user_policy_selections=user_policy_selections,
     )
+    # Validate any reported selection above, but streams cannot dead-letter.
+    if queue_type == "stream":
+        return None, None
     if observed:
         return (
             declared_exchange

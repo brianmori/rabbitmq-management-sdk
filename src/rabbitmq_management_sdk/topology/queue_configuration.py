@@ -11,6 +11,7 @@ from rabbitmq_management_sdk._capture_text import _is_opaque_capture_text, _is_r
 from rabbitmq_management_sdk.exceptions import TopologyParseError
 from rabbitmq_management_sdk.resources.v4.common import DeadLetterStrategy, OverflowBehaviour
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QuorumQueueResponse
+from rabbitmq_management_sdk.topology._policy_eligibility import _queue_policy_eligible
 from rabbitmq_management_sdk.topology.models import (
     _PLACEMENT_TAG_KEYS,
     ConfigurationEvidence,
@@ -241,7 +242,10 @@ class _Resolver:
                     "does not identify exactly one compatible captured policy"
                 )
             return _entry(matches[0], key, source, name, minimum=minimum)
-        if not malformed and not any(key in values for _, values in candidates):
+        # Without a selector, only eligible definitions can hide a setting.
+        if not malformed and not any(
+            key in values and _queue_policy_eligible(self.queue_type, values) for _, values in candidates
+        ):
             return _state(ConfigurationStatus.UNSET)
         reason = (
             ConfigurationUncertainty.OPERATOR_POLICY_SELECTION_NOT_CAPTURED

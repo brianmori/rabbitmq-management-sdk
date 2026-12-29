@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Literal
 from rabbitmq_management_sdk._capture_text import _is_opaque_capture_text, _is_redaction_placeholder
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import QueueType
 from rabbitmq_management_sdk.resources.v4.policies.schemas.common import PolicyApplyTo
+from rabbitmq_management_sdk.topology._policy_eligibility import _QUEUE_POLICY_ELIGIBILITY_KEYS, _excluded_queue_types
 from rabbitmq_management_sdk.topology.models import (
     _PREDECLARED_EXCHANGE_TYPES,
     NodeId,
@@ -70,39 +71,6 @@ _TIE_SETTING_RESOURCE_TYPES = {
     "message-ttl": _CLASSIC_AND_QUORUM,
     "overflow": _CLASSIC_AND_QUORUM,
 }
-# A queue rejects the entire policy when its definition contains any of the
-# queue type's unsupported keys. These are the exclusions for the modeled policy keys.
-_STREAM_POLICY_KEYS = frozenset({"max-age", "stream-max-segment-size-bytes", "initial-cluster-size"})
-_QUORUM_POLICY_KEYS = frozenset(
-    {"delivery-limit", "dead-letter-strategy", "max-in-memory-length", "max-in-memory-bytes", "target-group-size"}
-)
-_CLASSIC_POLICY_KEYS = frozenset(
-    {
-        "max-priority",
-        "queue-mode",
-        "queue-master-locator",
-        "ha-mode",
-        "ha-params",
-        "ha-sync-mode",
-        "ha-promote-on-shutdown",
-        "ha-promote-on-failure",
-    }
-)
-_UNSUPPORTED_QUEUE_POLICY_KEYS = {
-    "classic": _STREAM_POLICY_KEYS | _QUORUM_POLICY_KEYS,
-    "quorum": _STREAM_POLICY_KEYS | _CLASSIC_POLICY_KEYS,
-    "stream": _CLASSIC_POLICY_KEYS
-    | _QUORUM_POLICY_KEYS
-    | {
-        "expires",
-        "message-ttl",
-        "dead-letter-exchange",
-        "dead-letter-routing-key",
-        "max-length",
-        "overflow",
-    },
-}
-_QUEUE_POLICY_ELIGIBILITY_KEYS = frozenset().union(*_UNSUPPORTED_QUEUE_POLICY_KEYS.values())
 
 
 @dataclass(frozen=True, slots=True)
@@ -302,12 +270,6 @@ def _unambiguous_declarations(topology: ClusterTopology) -> list[PolicyDeclarati
 def _pattern_group_key(declaration: PolicyDeclaration) -> tuple[str | None, str, PolicyKind, str]:
     policy = declaration.id
     return policy.cluster_id, policy.vhost, policy.kind, declaration.pattern
-
-
-def _excluded_queue_types(settings: Collection[str]) -> tuple[str, ...]:
-    return tuple(
-        queue_type for queue_type, keys in _UNSUPPORTED_QUEUE_POLICY_KEYS.items() if not keys.isdisjoint(settings)
-    )
 
 
 def capture_policy_inventory(

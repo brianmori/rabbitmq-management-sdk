@@ -471,6 +471,7 @@ class ConfigurationUncertainty(StrEnum):
     INVALID_VALUE = "invalid_value"
     CONFLICTING_EVIDENCE = "conflicting_evidence"
     ARGUMENTS_NOT_CAPTURED = "arguments_not_captured"
+    OBSERVATIONS_NOT_CAPTURED = "observations_not_captured"
     POLICY_DEFINITIONS_NOT_CAPTURED = "policy_definitions_not_captured"
     OPERATOR_POLICY_DEFINITIONS_NOT_CAPTURED = "operator_policy_definitions_not_captured"
     UNSUPPORTED_QUEUE_TYPE = "unsupported_queue_type"
@@ -519,6 +520,32 @@ class ConfigurationValue[T: str | int]:
             ),
         )
         object.__setattr__(self, "uncertainties", tuple(sorted(set(self.uncertainties), key=lambda item: item.value)))
+
+
+@dataclass(frozen=True, slots=True)
+class StreamInitialOffset(ConfigurationValue[int]):
+    """Applied offset status and per-source evidence for the creation argument.
+
+    ``declared_argument`` and ``observed_argument`` describe the captured
+    inputs independently of broker-version applicability. A known input is a
+    captured integer. An unset input means the inspected map omitted the key.
+    """
+
+    declared_argument: ConfigurationValue[int] = field(default_factory=ConfigurationValue)
+    observed_argument: ConfigurationValue[int] = field(default_factory=ConfigurationValue)
+
+    def __post_init__(self) -> None:
+        """Validate the applied state and both immutable integer inputs."""
+        ConfigurationValue.__post_init__(self)
+        if self.value is not None and type(self.value) is not int:
+            raise TopologyValidationError("StreamInitialOffset.value must be an integer")
+        for name, argument in (
+            ("declared_argument", self.declared_argument),
+            ("observed_argument", self.observed_argument),
+        ):
+            _require_instance(argument, ConfigurationValue, f"StreamInitialOffset.{name}")
+            if argument.value is not None and type(argument.value) is not int:
+                raise TopologyValidationError(f"StreamInitialOffset.{name} value must be an integer")
 
 
 @dataclass(frozen=True, slots=True)
@@ -652,8 +679,8 @@ class QueueLimitsConfiguration:
     """Captured queue limits and stream retention, with separate units.
 
     The length limit counts messages. Size limits are in bytes, and time
-    values are in milliseconds. Stream settings describe log retention and
-    preserve segment size inputs as evidence for the creation-time setting.
+    values are in milliseconds. Stream settings include log retention and
+    captured inputs for the creation-time segment size and initial log offset.
     """
 
     broker_version: str | None = None
@@ -665,10 +692,14 @@ class QueueLimitsConfiguration:
     stream_max_age_ms: ConfigurationValue[int] = field(default_factory=ConfigurationValue)
     stream_max_length_bytes: ConfigurationValue[int] = field(default_factory=ConfigurationValue)
     stream_max_segment_size_bytes: ConfigurationValue[int] = field(default_factory=ConfigurationValue)
+    stream_initial_offset: StreamInitialOffset = field(default_factory=StreamInitialOffset)
 
     def __post_init__(self) -> None:
         """Check the scalar type of each frozen configuration value."""
         _require_optional_instance(self.broker_version, str, "QueueLimitsConfiguration.broker_version")
+        _require_instance(
+            self.stream_initial_offset, StreamInitialOffset, "QueueLimitsConfiguration.stream_initial_offset"
+        )
         for name in (
             "max_length",
             "max_length_bytes",

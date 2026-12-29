@@ -37,7 +37,7 @@ class RabbitMQClient:
       _version: Semantic version of the RabbitMQ server.
 
     Raises:
-        TransportError: If TLS certificate loading fails during initialization.
+        TransportError: If the management URL is invalid or TLS certificate loading fails.
     """
 
     def __init__(self, config: Config) -> None:

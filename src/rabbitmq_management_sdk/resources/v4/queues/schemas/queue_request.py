@@ -7,6 +7,7 @@ from pydantic import Field, model_validator
 
 from rabbitmq_management_sdk.resources.base import RabbitMQRequest
 from rabbitmq_management_sdk.resources.v4.common import (
+    _MAX_STREAM_INITIAL_OFFSET,
     DeadLetterStrategy,
     DelayedRetryType,
     OverflowBehaviour,
@@ -19,7 +20,6 @@ from rabbitmq_management_sdk.resources.v4.common import (
 
 # RabbitMQ applies this ten-year ceiling to declaration TTL and expiry.
 _MAX_QUEUE_EXPIRY_MS = 315_360_000_000
-_MAX_STREAM_INITIAL_OFFSET = 2**62 - 1
 
 
 class QuorumQueueOverflow(StrEnum):

@@ -85,7 +85,7 @@ class PolicyManager:
             name: The raw name of the dedicated policy.
             stream_name: The raw name of an existing stream in this virtual host.
             max_age: Positive duration with a unit such as ``7D`` or ``24h``.
-            max_length_bytes: Retention size limit in bytes.
+            max_length_bytes: Nonnegative integer retention limit in bytes.
             priority: Finite regular policy priority, including fractions.
 
         Raises:
@@ -100,6 +100,11 @@ class PolicyManager:
         # Queue responses depend on the policy schemas, so resolve this dependency at call time.
         from rabbitmq_management_sdk.resources.v4.queues.services import QueueManager  # noqa: PLC0415
 
+        # Both settings are required here, although general policy fields are optional.
+        if type(max_length_bytes) is not int or max_length_bytes < 0:
+            raise RabbitMQError("Invalid stream retention settings (max_length_bytes must be a nonnegative integer)")
+        if not isinstance(max_age, str):
+            raise RabbitMQError("Invalid stream retention settings (max_age must be a duration string)")
         pattern = rf"\A{re.escape(stream_name)}\z"
         try:
             request = PolicyRequest(

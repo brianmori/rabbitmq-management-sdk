@@ -95,6 +95,7 @@ def test_classic_policy_minimum_and_argument_overflow(version: str) -> None:
     assert config.stream_max_age_ms.status == ConfigurationStatus.NOT_APPLICABLE
     assert config.stream_max_length_bytes.status == ConfigurationStatus.NOT_APPLICABLE
     assert config.stream_max_segment_size_bytes.status == ConfigurationStatus.NOT_APPLICABLE
+    assert config.stream_initial_offset.status == ConfigurationStatus.NOT_APPLICABLE
     assert set(config.max_length.evidence) == {
         ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-max-length", 10),
         ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "max-length", 3, "regular"),
@@ -262,6 +263,46 @@ def test_zero_null_and_invalid_expiry_are_distinct() -> None:
     assert config.max_length_bytes.evidence[0].value is None
     assert config.queue_expiry_ms.uncertainties == (ConfigurationUncertainty.INVALID_VALUE,)
     assert config.queue_expiry_ms.evidence[0].value == 0
+
+
+@pytest.mark.parametrize("observed_fields", [None, {}, {"policy": "", "operator_policy": ""}])
+def test_ineligible_policies_leave_stream_retention_intact_without_selectors(
+    observed_fields: dict[str, object] | None,
+) -> None:
+    auditor = _audit(
+        "stream",
+        arguments={"x-max-length-bytes": 500},
+        regular={"message-ttl": 1000, "max-length-bytes": 100, "max-age": "1D"},
+        operator={"max-length": 1, "max-length-bytes": 50},
+        observed_fields=observed_fields,
+    )
+    (row,) = auditor.stream_retention()
+    assert row.status is StreamRetentionStatus.CONFIGURED
+    assert row.stream_max_age_ms.status is ConfigurationStatus.UNSET
+    assert row.stream_max_length_bytes.value == 500
+    assert row.stream_max_length_bytes.evidence == (
+        ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-max-length-bytes", 500),
+    )
+
+
+@pytest.mark.parametrize("operator", [False, True])
+def test_eligible_stream_policy_still_needs_selection_evidence(operator: bool) -> None:
+    eligible: dict[str, object] = {"max-length-bytes": 100}
+    excluded: dict[str, object] = {"max-length-bytes": 50, "message-ttl": 1000}
+    auditor = _audit(
+        "stream",
+        arguments={"x-max-length-bytes": 500},
+        regular=excluded if operator else eligible,
+        operator=eligible if operator else excluded,
+    )
+    (row,) = auditor.stream_retention()
+    assert row.status is StreamRetentionStatus.INDETERMINATE
+    reason = (
+        ConfigurationUncertainty.OPERATOR_POLICY_SELECTION_NOT_CAPTURED
+        if operator
+        else ConfigurationUncertainty.POLICY_SELECTION_NOT_CAPTURED
+    )
+    assert row.stream_max_length_bytes.uncertainties == (reason,)
 
 
 @pytest.mark.parametrize("age, milliseconds", [("1M", 2_592_000_000), ("1m", 60_000), ("7D", 604_800_000)])
@@ -446,6 +487,140 @@ def test_stream_retention_keeps_observed_segment_argument_when_declaration_argum
             ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-stream-max-segment-size-bytes", 100_000_000
         ),
     )
+
+
+@pytest.mark.parametrize("offset", [0, 42, 9007199254740993, 2**62 - 1])
+def test_stream_initial_offset_keeps_exact_declaration_and_observation(offset: int) -> None:
+    arguments = {"x-queue-type": "stream", "x-max-age": "2h", "x-stream-initial-offset": offset}
+    auditor = _audit("stream", version="4.4.2", arguments=arguments, observed_fields={"arguments": arguments})
+
+    (row,) = auditor.stream_retention()
+    setting = row.stream_initial_offset
+    assert setting is _one(auditor).configuration.stream_initial_offset
+    assert setting.status == ConfigurationStatus.UNKNOWN
+    assert setting.value is None
+    assert setting.declared_argument.value == setting.observed_argument.value == offset
+    assert setting.uncertainties == (ConfigurationUncertainty.STREAM_CREATION_CONFIGURATION_NOT_CAPTURED,)
+    assert set(setting.evidence) == {
+        ConfigurationEvidence(ConfigurationSource.QUEUE_ARGUMENT, "x-stream-initial-offset", offset),
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-stream-initial-offset", offset),
+    }
+
+
+@pytest.mark.parametrize(
+    "declared,observed,extra_uncertainties",
+    [
+        ({}, {}, set()),
+        ({}, None, {ConfigurationUncertainty.OBSERVATIONS_NOT_CAPTURED}),
+        ({"x-stream-initial-offset": None}, {}, {ConfigurationUncertainty.CAPTURED_NULL}),
+        ({}, {"x-stream-initial-offset": None}, {ConfigurationUncertainty.CAPTURED_NULL}),
+        (
+            {"x-stream-initial-offset": 0},
+            {"x-stream-initial-offset": 42},
+            {ConfigurationUncertainty.CONFLICTING_EVIDENCE},
+        ),
+        ({"x-stream-initial-offset": True}, {"x-stream-initial-offset": "1"}, {ConfigurationUncertainty.INVALID_VALUE}),
+        (
+            {"x-stream-initial-offset": -1},
+            {"x-stream-initial-offset": 2**62},
+            {ConfigurationUncertainty.INVALID_VALUE, ConfigurationUncertainty.CONFLICTING_EVIDENCE},
+        ),
+    ],
+)
+def test_stream_initial_offset_distinguishes_capture_inputs(
+    declared: dict[str, object], observed: dict[str, object] | None, extra_uncertainties: set[ConfigurationUncertainty]
+) -> None:
+    auditor = _audit(
+        "stream",
+        version="4.4.2",
+        arguments=declared,
+        observed_fields={"arguments": {"x-queue-type": "stream", **observed}} if observed is not None else None,
+    )
+    (row,) = auditor.stream_retention()
+    setting = row.stream_initial_offset
+    assert setting.status == ConfigurationStatus.UNKNOWN
+    assert setting.value is None
+    assert (
+        set(setting.uncertainties)
+        == {ConfigurationUncertainty.STREAM_CREATION_CONFIGURATION_NOT_CAPTURED} | extra_uncertainties
+    )
+    key = "x-stream-initial-offset"
+    assert {(item.source, item.key, item.value) for item in setting.evidence} == {
+        (source, key, arguments[key])
+        for source, arguments in (
+            (ConfigurationSource.QUEUE_ARGUMENT, declared),
+            (ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, observed or {}),
+        )
+        if key in arguments and (arguments[key] is None or type(arguments[key]) is int)
+    }
+
+
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.9"])
+def test_inapplicable_stream_initial_offset_distinguishes_observation_availability(version: str) -> None:
+    unavailable = _audit("stream", version=version)
+    omitted = _audit("stream", version=version, observed_fields={})
+    captured_null = _audit(
+        "stream",
+        version=version,
+        observed_fields={"arguments": {"x-queue-type": "stream", "x-stream-initial-offset": None}},
+    )
+
+    missing, absent, null = (
+        ClusterAuditor.from_topology(auditor.topology).stream_retention()[0].stream_initial_offset
+        for auditor in (unavailable, omitted, captured_null)
+    )
+    assert missing != absent
+    assert all(setting.status == ConfigurationStatus.NOT_APPLICABLE for setting in (missing, absent, null))
+    assert all(setting.value is None for setting in (missing, absent, null))
+    assert missing.observed_argument.status == ConfigurationStatus.UNKNOWN
+    assert missing.observed_argument.uncertainties == (ConfigurationUncertainty.OBSERVATIONS_NOT_CAPTURED,)
+    assert absent.observed_argument.status == ConfigurationStatus.UNSET
+    assert absent.observed_argument.evidence == ()
+    assert null.observed_argument.status == ConfigurationStatus.UNKNOWN
+    assert null.observed_argument.uncertainties == (ConfigurationUncertainty.CAPTURED_NULL,)
+    assert null.observed_argument.evidence == (
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-stream-initial-offset", None),
+    )
+
+
+@pytest.mark.parametrize(
+    "version,reason",
+    [
+        ("4.2.9", None),
+        ("4.3.9", None),
+        (None, ConfigurationUncertainty.BROKER_VERSION_NOT_CAPTURED),
+        ("4.5.0", ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
+        ("unknown", ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
+    ],
+)
+def test_stream_initial_offset_keeps_observed_input_independently_of_version(
+    version: str | None, reason: ConfigurationUncertainty | None
+) -> None:
+    auditor = _audit(
+        "stream",
+        version=version,
+        omit_arguments=True,
+        observed_fields={"arguments": {"x-queue-type": "stream", "x-stream-initial-offset": 42}},
+    )
+
+    (row,) = auditor.stream_retention()
+    setting = row.stream_initial_offset
+    assert setting.evidence == (
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-stream-initial-offset", 42),
+    )
+    assert setting.declared_argument.uncertainties == (ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,)
+    assert setting.observed_argument.value == 42
+    assert setting.value is None
+    if reason is None:
+        assert setting.status == ConfigurationStatus.NOT_APPLICABLE
+        assert setting.uncertainties == ()
+    else:
+        assert setting.status == ConfigurationStatus.UNKNOWN
+        assert set(setting.uncertainties) == {
+            ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,
+            ConfigurationUncertainty.STREAM_CREATION_CONFIGURATION_NOT_CAPTURED,
+            reason,
+        }
 
 
 @pytest.mark.parametrize(

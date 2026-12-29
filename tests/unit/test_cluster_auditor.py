@@ -206,6 +206,7 @@ def test_topology_finding_types_are_exported_and_old_report_arguments_still_work
         "BindingDurabilityKind",
         "QueueDeclarationCompatibility",
         "QueueDeclarationStatus",
+        "StreamInitialOffset",
         "StreamRetention",
         "StreamRetentionStatus",
         "VhostPermissionsInventory",

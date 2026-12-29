@@ -24,6 +24,7 @@ Each row exposes `queue`, `queue_type`, `configuration`, and
 | `stream_max_age_ms` | Milliseconds | Age threshold for stream segments. |
 | `stream_max_length_bytes` | Bytes | Size threshold for the stream log. |
 | `stream_max_segment_size_bytes` | Bytes | Evidence for the segment size setting at stream creation. |
+| `stream_initial_offset` | Log offset | Captured `x-stream-initial-offset` declaration and observation evidence. |
 
 On RabbitMQ 4.2, 4.3, and 4.4, declare a quorum queue's byte limit, message TTL, and
 unused-queue expiry through `QuorumQueueRequest`. The audit exposes the
@@ -75,6 +76,34 @@ and byte limits determine the classification, and sizing thresholds depend on
 the caller's workload. [RabbitMQ 4.2 stream settings](https://www.rabbitmq.com/docs/4.2/streams#declaring-a-rabbitmq-stream),
 [4.2.9 creation-time precedence](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_stream_queue.erl#L1188-L1226),
 and [4.3.8 creation-time precedence](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_stream_queue.erl#L1197-L1235).
+
+## Read captured stream initial offsets
+
+`StreamRetention.stream_initial_offset` exposes the same immutable
+`StreamInitialOffset` stored on `QueueNode.queue_limits.stream_initial_offset`.
+It is available after `ClusterAuditor.from_topology()`. The evidence tuple
+holds exact captured integers and explicit nulls from `queue_argument` and
+`observed_queue_argument` sources. For example, when a declaration and a
+matching observation both contain `x-stream-initial-offset: 0`, each source
+contributes its own evidence entry with value `0`.
+
+RabbitMQ 4.4 introduced the initial log offset at creation. Its supported
+range is `0` through `2**62 - 1`. An audit capture describes configuration at
+capture time, so the applied offset remains `unknown` with
+`stream_creation_configuration_not_captured`. Mismatched captured integers
+add `conflicting_evidence`. For captured RabbitMQ 4.2 and 4.3, the applied
+setting is `not_applicable`. Missing or unsupported versions keep
+applicability uncertain. [Stream declaration and broker sources](stream-lifecycle.md#set-the-initial-log-offset-at-creation)
+
+`declared_argument` and `observed_argument` are `ConfigurationValue[int]`
+inputs that describe what each capture supplied on every broker version.
+A valid integer is `known` as a captured input. An inspected argument map
+with the key omitted is `unset`. An unavailable matching observation is
+`unknown` with `observations_not_captured`. Explicit null contributes a null
+evidence entry and `captured_null`. Other echoed JSON types stay in the source
+capture and contribute `invalid_value` to the corresponding input.
+The consumer argument `x-stream-offset` selects where consumption starts.
+Age and byte limits continue to determine the stream's retention status.
 
 ## How effective settings are resolved
 
@@ -132,6 +161,13 @@ source, and selected policy names when their definitions supplied values.
   resolve missing selections. The SDK relies on the broker to match patterns.
 - `not_applicable` records a setting outside a supported queue type's
   feature set.
+
+When a regular or operator policy selection is missing, the resolver checks
+the [whole policy definition](policy-inventory.md#compare-settings-in-a-potential-tie).
+For example, a stream declaring `x-max-length-bytes=500` keeps that limit if
+the only candidate policy sets both `max-length-bytes` and `message-ttl`.
+Streams reject that entire policy. A policy setting only `max-length-bytes`
+can still leave the limit unknown until the capture establishes what applied.
 
 Capture the arguments, regular policies, and runtime parameters, plus the
 complete queue and exchange observation pair when selection evidence is
