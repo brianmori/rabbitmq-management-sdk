@@ -227,8 +227,11 @@ bundle. Definitions retain literal custom argument keys and the original
 `x-max-age` spelling. When two captures of the same queue contain different
 offset declarations, `compare_captures()` reports `arguments` as a changed
 queue attribute. Normalized stream configuration keeps integer and null
-evidence from both sources for topology-only replay.
-[Stream offset evidence](queue-limits.md#read-captured-stream-initial-offsets) · [Capture comparison](capture-comparison.md)
+evidence from both sources for topology-only replay. The same applies to
+`x-stream-max-segment-size-bytes`. The `stream_configuration_evidence`
+comparison also detects changes confined to queue observations, including a
+disagreement with an unchanged declaration. It works with existing bundles.
+[Stream offset evidence](queue-limits.md#read-captured-stream-initial-offsets) · [Compare stream configuration evidence](capture-comparison.md#compare-stream-configuration-evidence)
 
 For RabbitMQ 4.4 quorum member placement, retain `x-member-placement-tag` in
 queue arguments and `member-placement-tag` in regular and operator policy

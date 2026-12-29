@@ -189,6 +189,11 @@ distinguish an explicit null from absence, or read a historical value of a
 different type. The Python name `initial_offset` stays a literal custom key
 when it appears in an exported argument map.
 
+`StreamQueueResponse.stream_max_segment_size` accepts an integer or null
+under `x-stream-max-segment-size-bytes`. Queue reads reject booleans,
+floating-point numbers and numeric strings for this field. This preserves
+integer identity when [comparing stream inputs](capture-comparison.md#compare-stream-configuration-evidence).
+
 `QueueResponse` exposes quorum runtime statistics introduced in RabbitMQ 4.3 when captured.
 `messages_by_priority` maps integer priorities to ready-message counts.
 `messages_active_priorities` counts occupied priority levels, and

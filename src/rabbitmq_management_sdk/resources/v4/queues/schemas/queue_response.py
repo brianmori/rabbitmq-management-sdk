@@ -58,7 +58,7 @@ class StreamQueueResponse(RabbitMQResponse):
     queue_type: Literal["stream"] = Field(alias="x-queue-type")
     max_length_bytes: _CapturedMaxLengthBytes | None = Field(None, alias="x-max-length-bytes")
     max_age: str | None = Field(None, alias="x-max-age")
-    stream_max_segment_size: int | None = Field(None, alias="x-stream-max-segment-size-bytes")
+    stream_max_segment_size: StrictInt | None = Field(None, alias="x-stream-max-segment-size-bytes")
     initial_cluster_size: int | None = Field(None, alias="x-initial-cluster-size")
     # Older brokers can echo arbitrary JSON for this formerly unknown argument.
     initial_offset: JsonValue = Field(None, alias="x-stream-initial-offset")

@@ -18,6 +18,7 @@ from rabbitmq_management_sdk.topology import (
     NodeKind,
     QueueLimits,
     StreamRetentionStatus,
+    StreamSegmentSize,
 )
 
 pytestmark = pytest.mark.unit
@@ -482,11 +483,57 @@ def test_stream_retention_keeps_observed_segment_argument_when_declaration_argum
     assert result.status == StreamRetentionStatus.MISSING
     assert result.stream_max_age_ms.status == ConfigurationStatus.UNSET
     assert result.stream_max_segment_size_bytes.status == ConfigurationStatus.UNKNOWN
+    assert isinstance(result.stream_max_segment_size_bytes, StreamSegmentSize)
+    assert result.stream_max_segment_size_bytes.declared_argument.uncertainties == (
+        ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,
+    )
+    assert result.stream_max_segment_size_bytes.observed_argument.value == 100_000_000
     assert result.stream_max_segment_size_bytes.evidence == (
         ConfigurationEvidence(
             ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, "x-stream-max-segment-size-bytes", 100_000_000
         ),
     )
+
+
+@pytest.mark.parametrize("value", [False, True, 1.0, "1"])
+def test_stream_observation_rejects_coerced_segment_sizes(value: object) -> None:
+    with pytest.raises(ValidationError, match="x-stream-max-segment-size-bytes"):
+        _observed_queue(
+            "history",
+            "v",
+            type="stream",
+            arguments={"x-queue-type": "stream", "x-stream-max-segment-size-bytes": value},
+        )
+
+
+def test_segment_size_retains_both_arguments_and_current_policy_without_inferring_creation_size() -> None:
+    key = "x-stream-max-segment-size-bytes"
+    policy: dict[str, object] = {"stream-max-segment-size-bytes": 25_000_000}
+    auditor = _audit(
+        "stream",
+        arguments={key: 100_000_000},
+        regular=policy,
+        observed_fields={
+            "policy": "regular",
+            "effective_policy_definition": policy,
+            "arguments": {"x-queue-type": "stream", key: 50_000_000},
+        },
+    )
+    (stream,) = auditor.stream_retention()
+    setting = stream.stream_max_segment_size_bytes
+    assert isinstance(setting, StreamSegmentSize)
+    assert setting.status is ConfigurationStatus.UNKNOWN and setting.value is None
+    assert setting.arguments_conflict
+    assert ConfigurationUncertainty.CONFLICTING_EVIDENCE in setting.uncertainties
+    assert setting.declared_argument.value == 100_000_000
+    assert setting.observed_argument.value == 50_000_000
+    assert {item.source: item.value for item in setting.evidence} == {
+        ConfigurationSource.QUEUE_ARGUMENT: 100_000_000,
+        ConfigurationSource.OBSERVED_QUEUE_ARGUMENT: 50_000_000,
+        ConfigurationSource.REGULAR_POLICY: 25_000_000,
+        ConfigurationSource.EFFECTIVE_POLICY: 25_000_000,
+    }
+    assert stream.status is StreamRetentionStatus.MISSING
 
 
 @pytest.mark.parametrize("offset", [0, 42, 9007199254740993, 2**62 - 1])

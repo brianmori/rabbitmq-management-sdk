@@ -23,6 +23,8 @@ if TYPE_CHECKING:
         ConfigurationValue,
         PolicySelection,
         QuorumPlacement,
+        StreamInitialOffset,
+        StreamSegmentSize,
         TopologyEdge,
     )
     from rabbitmq_management_sdk.topology.permission_operations import PermissionOperationComparison
@@ -296,6 +298,31 @@ class QueueSettingsComparison:
     def indeterminate(self) -> bool:
         """Whether scope or unknown setting evidence limits the comparison."""
         return self.evidence.indeterminate or bool(self.unavailable)
+
+
+@dataclass(frozen=True, slots=True)
+class StreamConfigurationEvidenceChange:
+    """Two captures of a creation setting on a shared stream, including input gaps."""
+
+    queue: NodeId
+    setting: Literal["stream_initial_offset", "stream_max_segment_size_bytes"]
+    before: StreamInitialOffset | StreamSegmentSize
+    after: StreamInitialOffset | StreamSegmentSize
+
+
+@dataclass(frozen=True, slots=True)
+class StreamConfigurationEvidenceComparison:
+    """Overlapping evidence changes, conflicts and gaps in queue and setting order."""
+
+    changed: tuple[StreamConfigurationEvidenceChange, ...] = ()
+    conflicts: tuple[StreamConfigurationEvidenceChange, ...] = ()
+    unavailable: tuple[StreamConfigurationEvidenceChange, ...] = ()
+    evidence: ComparisonEvidence = field(default_factory=ComparisonEvidence)
+
+    @property
+    def indeterminate(self) -> bool:
+        """Whether a scope gap, disagreement or unavailable input limits comparison."""
+        return self.evidence.indeterminate or bool(self.conflicts or self.unavailable)
 
 
 type _VhostCapacityField = Literal["max_queues", "max_connections", "captured_queue_count"]
@@ -596,3 +623,6 @@ class CaptureComparison:
     quorum_resilience: QuorumResilienceComparison | None = None
     permission_operations: tuple[PermissionOperationComparison, ...] = ()
     publication_reachability: tuple[PublicationReachabilityComparison, ...] = ()
+    stream_configuration_evidence: StreamConfigurationEvidenceComparison = field(
+        default_factory=StreamConfigurationEvidenceComparison
+    )
