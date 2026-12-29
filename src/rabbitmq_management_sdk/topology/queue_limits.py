@@ -15,6 +15,8 @@ from rabbitmq_management_sdk.topology.models import (
     ConfigurationValue,
     QueueLimitsConfiguration,
     StreamInitialOffset,
+    StreamSegmentSize,
+    _stream_arguments_conflict,
 )
 from rabbitmq_management_sdk.topology.ordering import node_sort_key
 from rabbitmq_management_sdk.topology.queue_configuration import (
@@ -50,6 +52,7 @@ _NOT_APPLICABLE: ConfigurationValue[Never] = ConfigurationValue(
 _OFFSET_NOT_APPLICABLE = StreamInitialOffset(status=ConfigurationStatus.NOT_APPLICABLE, uncertainties=())
 _STANDARD_TYPES = frozenset({"classic", "quorum", "stream"})
 _STREAM_INITIAL_OFFSET_KEY = "x-stream-initial-offset"
+_SEGMENT_SIZE_KEY = "stream-max-segment-size-bytes"
 
 
 def _stream_age_ms(setting: _Value) -> ConfigurationValue[int]:
@@ -66,50 +69,63 @@ def _stream_age_ms(setting: _Value) -> ConfigurationValue[int]:
     return cast("ConfigurationValue[int]", _derived(age, "stream_max_age_ms", setting))
 
 
-def _stream_segment_size(resolver: _Resolver) -> ConfigurationValue[int]:
-    key = "stream-max-segment-size-bytes"
-    argument = resolver._argument(f"x-{key}", minimum=None)
-    policy = resolver._policy(key, minimum=None)
-    # A policy at creation can override the argument. A snapshot has no policy history.
-    return ConfigurationValue(
-        evidence=(*argument.evidence, *policy.evidence),
-        uncertainties=(
-            ConfigurationUncertainty.STREAM_CREATION_CONFIGURATION_NOT_CAPTURED,
-            *argument.uncertainties,
-            *policy.uncertainties,
-        ),
-    )
-
-
-def _offset_argument(arguments: Mapping[str, object], source: ConfigurationSource) -> ConfigurationValue[int]:
+def _stream_argument(arguments: Mapping[str, object], source: ConfigurationSource, key: str) -> ConfigurationValue[int]:
     """Keep exact integers and nulls from a single captured argument map."""
-    value = arguments.get(_STREAM_INITIAL_OFFSET_KEY)
+    value = arguments.get(key)
     if value is not None and type(value) is not int:
         return ConfigurationValue(uncertainties=(ConfigurationUncertainty.INVALID_VALUE,))
-    setting = _entry(arguments, _STREAM_INITIAL_OFFSET_KEY, source, minimum=0)
-    if type(value) is int and value > _MAX_STREAM_INITIAL_OFFSET:
+    setting = _entry(arguments, key, source, minimum=0)
+    if key == _STREAM_INITIAL_OFFSET_KEY and type(value) is int and value > _MAX_STREAM_INITIAL_OFFSET:
         return ConfigurationValue(evidence=setting.evidence, uncertainties=(ConfigurationUncertainty.INVALID_VALUE,))
     return cast("ConfigurationValue[int]", setting)
 
 
-def _stream_initial_offset(resolver: _Resolver, version: str | None, minor: int | None) -> StreamInitialOffset:
+def _stream_arguments(resolver: _Resolver, key: str) -> tuple[ConfigurationValue[int], ConfigurationValue[int]]:
     declared = (
-        _offset_argument(resolver.queue.arguments.root, ConfigurationSource.QUEUE_ARGUMENT)
+        _stream_argument(resolver.queue.arguments.root, ConfigurationSource.QUEUE_ARGUMENT, key)
         if "arguments" in resolver.queue.model_fields_set
         else ConfigurationValue(uncertainties=(ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,))
     )
     observed_arguments = resolver._observed_arguments
     observed = (
-        _offset_argument(observed_arguments, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT)
+        _stream_argument(observed_arguments, ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, key)
         if observed_arguments is not None
         else ConfigurationValue(uncertainties=(ConfigurationUncertainty.OBSERVATIONS_NOT_CAPTURED,))
     )
+    return declared, observed
+
+
+def _stream_segment_size(resolver: _Resolver) -> StreamSegmentSize:
+    declared, observed = _stream_arguments(resolver, f"x-{_SEGMENT_SIZE_KEY}")
+    policy = resolver._policy(_SEGMENT_SIZE_KEY, minimum=0)
+    # Preserve the normal argument precedence while retaining both inputs for comparison.
+    argument = declared
+    if "arguments" not in resolver.queue.model_fields_set and resolver._observed_arguments is not None:
+        argument = observed
+    uncertainties = (
+        ConfigurationUncertainty.STREAM_CREATION_CONFIGURATION_NOT_CAPTURED,
+        *argument.uncertainties,
+        *policy.uncertainties,
+    )
+    if _stream_arguments_conflict(declared, observed):
+        uncertainties += (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+    policy_evidence = tuple(item for item in policy.evidence if not isinstance(item.value, str))
+    return StreamSegmentSize(
+        evidence=(*declared.evidence, *observed.evidence, *policy_evidence),
+        uncertainties=uncertainties,
+        declared_argument=declared,
+        observed_argument=observed,
+    )
+
+
+def _stream_initial_offset(resolver: _Resolver, version: str | None, minor: int | None) -> StreamInitialOffset:
+    declared, observed = _stream_arguments(resolver, _STREAM_INITIAL_OFFSET_KEY)
     evidence = (*declared.evidence, *observed.evidence)
     if minor in (2, 3):
         setting = _state(ConfigurationStatus.NOT_APPLICABLE, evidence)
     else:
         uncertainties = (*declared.uncertainties, *observed.uncertainties)
-        if declared.evidence and observed.evidence and declared.evidence[0].value != observed.evidence[0].value:
+        if _stream_arguments_conflict(declared, observed):
             uncertainties += (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
         setting = _unknown(ConfigurationUncertainty.STREAM_CREATION_CONFIGURATION_NOT_CAPTURED, evidence, uncertainties)
         if minor is None:
@@ -168,7 +184,7 @@ def resolve_queue_limits(
             )
     else:
         stream_age = cast("ConfigurationValue[int]", unsupported_type("max-age"))
-        stream_segment_size = cast("ConfigurationValue[int]", unsupported_type("stream-max-segment-size-bytes"))
+        stream_segment_size = cast("ConfigurationValue[int]", unsupported_type(_SEGMENT_SIZE_KEY))
         stream_initial_offset = StreamInitialOffset(uncertainties=(ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE,))
         overflow = cast("ConfigurationValue[str]", unsupported_type("overflow"))
 

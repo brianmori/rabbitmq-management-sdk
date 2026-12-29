@@ -379,10 +379,12 @@ Graph algorithms read `ClusterTopology.all_node_ids` and map back through
 Quorum delivery settings are frozen metadata on `QueueNode.quorum_delivery`.
 Limits and retention are frozen metadata on `QueueNode.queue_limits`. Both
 use captured policy evidence, and quorum overflow is shared between them.
-Stream metadata retains resolved age and byte retention, declaration or
-policy evidence for segment size, and declaration and observation evidence
-for the initial log offset. See the [queue limits guide](queue-limits.md) for
-per-type rules.
+Stream metadata retains resolved age and byte retention. It keeps declared
+and observed arguments separately for both maximum segment size and initial
+log offset, along with current policy evidence for segment size. This lets
+[capture comparison](capture-comparison.md#compare-stream-configuration-evidence)
+identify conflicting inputs after topology transfer. See the
+[queue limits guide](queue-limits.md) for per-type rules.
 The parser resolves arguments captured on 4.2, 4.3, and 4.4 and observed policy evidence,
 retaining sources, nulls, and uncertainty. Missing global timeout defaults
 stay unknown. This metadata changes resource attributes without changing

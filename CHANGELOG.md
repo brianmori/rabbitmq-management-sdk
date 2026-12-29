@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Compare declared and observed stream initial offsets and maximum segment
+  sizes in `stream_configuration_evidence`. Review changes, conflicts and
+  missing inputs separately from effective retention limits.
 - Check effective quorum delivery limits, delayed retry selectors, consumer
   timeouts, and dead-letter strategies in policy contracts. The same conditions
   work in standalone audits, aggregate reports, and capture comparisons.
@@ -22,6 +25,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject booleans, floats and numeric strings in stream segment size
+  observations to prevent false matches with integer declarations.
 - Prevent dead-letter arguments and policies on streams from creating false
   routes and message loops in topology audits.
 - Exclude policies with unsupported settings for a queue type when checking

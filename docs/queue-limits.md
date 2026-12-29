@@ -61,12 +61,15 @@ Import `StreamRetention` and `StreamRetentionStatus` from
 A stream declared with `x-max-age: "7D"` has a resolved age limit of
 604,800,000 milliseconds when that declaration supplies the effective value.
 
-`stream_max_segment_size_bytes.evidence` can contain the declared
-`x-stream-max-segment-size-bytes` argument, the selected regular policy's
-`stream-max-segment-size-bytes`, and the reported effective policy entry. A
-matching queue observation can supply the argument when the definitions
-argument map was omitted. Each entry preserves its wire key, value, source,
-and selected policy name where known.
+For parsed streams, `stream_max_segment_size_bytes` is a `StreamSegmentSize`
+from `rabbitmq_management_sdk.topology`. It keeps the declared and observed
+`x-stream-max-segment-size-bytes` arguments separately, even when both maps
+are present. Its `evidence` also includes the selected regular policy's
+`stream-max-segment-size-bytes` and the reported effective policy entry
+when captured. Each entry preserves its wire key, value, source and selected
+policy name where known. Hand-built topologies can still supply a plain
+`ConfigurationValue[int]`. Use `isinstance(setting, StreamSegmentSize)` to
+check for the per-source fields.
 
 A creation-time policy can override the argument. Current policy selection can
 reflect a later change, including removal of a policy that applied at creation.
@@ -95,13 +98,19 @@ add `conflicting_evidence`. For captured RabbitMQ 4.2 and 4.3, the applied
 setting is `not_applicable`. Missing or unsupported versions keep
 applicability uncertain. [Stream declaration and broker sources](stream-lifecycle.md#set-the-initial-log-offset-at-creation)
 
-`declared_argument` and `observed_argument` are `ConfigurationValue[int]`
-inputs that describe what each capture supplied on every broker version.
+For both initial offset and segment size, `declared_argument` and
+`observed_argument` are `ConfigurationValue[int]` inputs that describe
+what each capture supplied on every broker version.
 A valid integer is `known` as a captured input. An inspected argument map
 with the key omitted is `unset`. An unavailable matching observation is
 `unknown` with `observations_not_captured`. Explicit null contributes a null
-evidence entry and `captured_null`. Other echoed JSON types stay in the source
-capture and contribute `invalid_value` to the corresponding input.
+evidence entry and `captured_null`. Other echoed offset types stay in the
+source capture and contribute `invalid_value` to the corresponding input.
+The `arguments_conflict` property flags differing explicit values, including
+an integer paired with an explicit null. An omitted key alone leaves it false.
+[Compare stream configuration evidence](capture-comparison.md#compare-stream-configuration-evidence)
+to see when a disagreement arose or cleared.
+
 The consumer argument `x-stream-offset` selects where consumption starts.
 Age and byte limits continue to determine the stream's retention status.
 

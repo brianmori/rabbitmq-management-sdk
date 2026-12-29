@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from rabbitmq_management_sdk.client._capture_sanitization import _SHOVEL_SETTING_TYPES, CaptureSanitizer
 from rabbitmq_management_sdk.client._permission_exposure_comparison import compare_permission_exposure
 from rabbitmq_management_sdk.client._quorum_resilience_comparison import compare_quorum_resilience
+from rabbitmq_management_sdk.client._stream_evidence_comparison import compare_stream_evidence
 from rabbitmq_management_sdk.client._vhost_capacity_comparison import compare_vhost_capacity
 from rabbitmq_management_sdk.client.audit_capture import AuditCapture, _captured_cluster_ids
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
@@ -33,6 +34,7 @@ from rabbitmq_management_sdk.topology.comparison import (
     QuorumResilienceComparisonRequest,
     RoutingContractComparison,
     RoutingContractOutcome,
+    StreamConfigurationEvidenceComparison,
 )
 from rabbitmq_management_sdk.topology.dead_letter import (
     _captured_exchange_ids,
@@ -416,9 +418,9 @@ def _effective_queue_settings(
     }
 
 
-def _compare_effective_queue_settings(
+def _compare_queue_settings(
     before: _Input, after: _Input, cluster_id: str, scope: _Vhosts, evidence: ComparisonEvidence
-) -> QueueSettingsComparison:
+) -> tuple[QueueSettingsComparison, StreamConfigurationEvidenceComparison]:
     before_topology, after_topology = before.auditor.topology, after.auditor.topology
     old = {
         replace(queue.id, cluster_id=cluster_id): queue
@@ -430,14 +432,14 @@ def _compare_effective_queue_settings(
         for queue in after_topology.queues
         if _in_scope(queue.id.vhost, scope)
     }
-    shared = old.keys() & new.keys()
+    shared = sorted(old.keys() & new.keys(), key=node_sort_key)
     if not shared:
-        return QueueSettingsComparison(evidence=evidence)
+        return QueueSettingsComparison(evidence=evidence), StreamConfigurationEvidenceComparison(evidence=evidence)
 
     old_edges, new_edges = _dead_letter_edges(before_topology), _dead_letter_edges(after_topology)
     old_exchanges, new_exchanges = _captured_exchange_ids(before_topology), _captured_exchange_ids(after_topology)
     changed, unavailable = [], []
-    for identity in sorted(shared, key=node_sort_key):
+    for identity in shared:
         left_queue, right_queue = old[identity], new[identity]
         left_settings = _effective_queue_settings(left_queue, old_edges.get(left_queue.id, ()), old_exchanges)
         right_settings = _effective_queue_settings(right_queue, new_edges.get(right_queue.id, ()), new_exchanges)
@@ -448,7 +450,9 @@ def _compare_effective_queue_settings(
                 unavailable.append(QueueSettingChange(identity, setting, left, right))
             elif (left.status, left.value) != (right.status, right.value):
                 changed.append(QueueSettingChange(identity, setting, left, right))
-    return QueueSettingsComparison(tuple(changed), tuple(unavailable), evidence)
+    effective = QueueSettingsComparison(tuple(changed), tuple(unavailable), evidence)
+    streams = compare_stream_evidence(((key, old[key], new[key]) for key in shared), evidence)
+    return effective, streams
 
 
 def _map_contract(contract: RoutingContract, source_id: str | None, target_id: str | None) -> RoutingContract:
@@ -590,6 +594,10 @@ def compare_captures(  # noqa: PLR0913
     publication_reachability: PermissionOperationBatch | None = None,
 ) -> CaptureComparison:
     """Compare declarations, grants, vhost capacity, settings, and contract outcomes offline.
+
+    Shared streams report initial offset and segment size evidence separately
+    from effective retention limits. Captures cannot establish the values
+    applied at stream creation.
 
     Args:
         before: Baseline audit input.
@@ -740,6 +748,7 @@ def _compare(
     queue_declarations = _compare_declarations(
         nodes(before, NodeKind.QUEUE), nodes(after, NodeKind.QUEUE), node_sort_key, evidence("queues")
     )
+    effective, streams = _compare_queue_settings(before, after, cluster_id, scope, evidence("queues"))
     return CaptureComparison(
         cluster_id=cluster_id,
         before_vhosts=tuple(sorted(before.vhosts)) if before.vhosts is not None else None,
@@ -775,9 +784,8 @@ def _compare(
                 strict=True,
             )
         ),
-        effective_queue_settings=_compare_effective_queue_settings(
-            before, after, cluster_id, scope, evidence("queues")
-        ),
+        effective_queue_settings=effective,
+        stream_configuration_evidence=streams,
         policy_contracts=tuple(
             PolicyContractComparison(contract, left, right)
             for contract, left, right in zip(

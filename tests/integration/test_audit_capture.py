@@ -446,7 +446,8 @@ def test_stream_initial_offset_round_trips_sanitized_captures(
 ) -> None:
     vhost = "/streams"
     password_hash = "synthetic-stream-capture-hash"
-    observed_arguments = {"x-queue-type": "stream", "x-max-age": "1D", **offsets}
+    segment_key = "x-stream-max-segment-size-bytes"
+    observed_arguments = {"x-queue-type": "stream", "x-max-age": "1D", segment_key: 100_000_000, **offsets}
     exported_arguments = {**observed_arguments, "initial_offset": {"literal": [None]}, "plugin-null": None}
 
     def save(name: str, declaration: dict[str, Any], observation: dict[str, Any]) -> AuditCapture:
@@ -476,7 +477,9 @@ def test_stream_initial_offset_round_trips_sanitized_captures(
         assert data["queues"][0]["arguments"] == observation
         loaded = AuditCapture.load(path)
         assert loaded.manifest.broker_version == version
-        assert compare_captures(capture, loaded).queues.attributes == ()
+        replayed = compare_captures(capture, loaded)
+        assert replayed.queues.attributes == ()
+        assert replayed.stream_configuration_evidence.changed == ()
         replay_path = tmp_path / f"{name}-replay.json"
         loaded.save(replay_path)
         assert json.loads(replay_path.read_text(encoding="utf-8")) == data
@@ -490,12 +493,45 @@ def test_stream_initial_offset_round_trips_sanitized_captures(
     after = save(
         "after",
         {**exported_arguments, "x-stream-initial-offset": 43},
-        {**observed_arguments, "x-stream-initial-offset": 43},
+        {**observed_arguments, "x-stream-initial-offset": 43, segment_key: 50_000_000},
     )
-    (change,) = compare_captures(before, after).queues.attributes
-    assert change.identity == NodeId(vhost, "archive", NodeKind.QUEUE, "broker")
+    _assert_stream_evidence_replay(before, after, typed_offset, invalid_offset=bool(offsets) and typed_offset is None)
+
+
+def _assert_stream_evidence_replay(
+    before: AuditCapture, after: AuditCapture, typed_offset: int | None, *, invalid_offset: bool
+) -> None:
+    comparison = compare_captures(before, after)
+    (change,) = comparison.queues.attributes
+    assert change.identity == NodeId("/streams", "archive", NodeKind.QUEUE, "broker")
     assert change.changed_fields == ("arguments",)
     assert change.indeterminate_fields == ()
+    inputs = comparison.stream_configuration_evidence
+    initial, segment = inputs.changed
+    assert initial.setting == "stream_initial_offset"
+    assert initial.before.declared_argument.value == typed_offset
+    assert initial.after.declared_argument.value == initial.after.observed_argument.value == 43
+    assert initial.after.status is (
+        ConfigurationStatus.UNKNOWN if after.manifest.broker_version == "4.4.2" else ConfigurationStatus.NOT_APPLICABLE
+    )
+    assert segment.setting == "stream_max_segment_size_bytes"
+    assert segment.after.declared_argument.value == 100_000_000
+    assert segment.after.observed_argument.value == 50_000_000
+    assert inputs.conflicts == (segment,)
+    assert ConfigurationUncertainty.POLICY_DEFINITIONS_NOT_CAPTURED in segment.after.uncertainties
+    assert inputs.unavailable == ((initial, segment) if invalid_offset else (segment,))
+    assert not comparison.effective_queue_settings.changed
+
+    left, right = (
+        ClusterAuditor.from_topology(pickle.loads(pickle.dumps(bundle.to_auditor().topology)))
+        for bundle in (before, after)
+    )
+    transferred = left.compare(right).stream_configuration_evidence
+    assert transferred.changed == inputs.changed
+    assert transferred.conflicts == inputs.conflicts
+    assert transferred.unavailable == inputs.unavailable
+    gap = (ComparisonGap.DEFINITIONS_NOT_CAPTURED,)
+    assert transferred.evidence == ComparisonEvidence(gap, gap)
 
 
 _PROVENANCE_CLUSTER = "synthetic-definitions-cluster"

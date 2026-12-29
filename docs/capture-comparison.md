@@ -766,6 +766,90 @@ Missing timeout defaults can make `settings.indeterminate` true even when
 the delivery limit change is confirmed. A topology without retained quorum
 configuration leaves these settings unknown.
 
+## Compare stream configuration evidence
+
+Both definitions exports declare an initial offset of zero for the stream
+`events/history`. The second queue observation reports 42. To see the
+disagreement, compare the two inputs for that stream. This example uses
+in-memory captures and needs only the installed SDK.
+
+```python
+from rabbitmq_management_sdk import ClusterAuditor, QueueResponse, compare_captures
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
+    ClusterDefinitionsResponse,
+)
+
+
+def snapshot(observed_offset: int) -> ClusterAuditor:
+    arguments = {"x-queue-type": "stream", "x-stream-initial-offset": 0}
+    queue = {
+        "name": "history",
+        "vhost": "events",
+        "durable": True,
+        "auto_delete": False,
+        "arguments": arguments,
+    }
+    definitions = ClusterDefinitionsResponse.model_validate({
+        "global_parameters": [{"name": "internal_cluster_id", "value": "example"}],
+        "rabbitmq_version": "4.4.2",
+        "queues": [queue],
+        "policies": [],
+        "parameters": [],
+    })
+    observed = QueueResponse.model_validate({
+        **queue,
+        "type": "stream",
+        "node": "rabbit@captured",
+        "state": "running",
+        "policy": None,
+        "operator_policy": None,
+        "arguments": {**arguments, "x-stream-initial-offset": observed_offset},
+    })
+    return ClusterAuditor(definitions, queues=[observed], exchanges=[])
+
+
+result = compare_captures(snapshot(0), snapshot(42))
+evidence = result.stream_configuration_evidence
+for row in evidence.changed:
+    print(row.setting, row.before.observed_argument.value, "->", row.after.observed_argument.value)
+    print("declared", row.after.declared_argument.value, "conflict", row.after.arguments_conflict)
+    print("applied", row.after.status)
+assert result.effective_queue_settings.changed == ()
+```
+
+```text
+stream_initial_offset 0 -> 42
+declared 0 conflict True
+applied unknown
+```
+
+`stream_configuration_evidence` covers `stream_initial_offset` and
+`stream_max_segment_size_bytes` for queues identified as streams in both
+captures within the shared vhost scope. Rows are ordered by queue identity
+and setting. Each row has a `before` and an `after` with separate
+`declared_argument` and `observed_argument` values. For segment size,
+inspect each side's `evidence` for the selected policy name and current
+policy values. A policy can legitimately differ from the declaration.
+
+The three collections can overlap.
+
+| Collection | When a row appears |
+| --- | --- |
+| `changed` | The retained inputs, sources, applicability or uncertainty changed. Gaining or losing an observation counts. |
+| `conflicts` | Either capture contains a disagreement between the arguments or other conflicting evidence, such as a mismatch between the selected and effective policies. A persistent conflict appears here even if nothing changed. |
+| `unavailable` | Either side has an unknown input or a gap such as an uncaptured policy selection. A captured null is unknown. An inspected map that omits the key is `unset`. |
+
+Conflicts, unavailable inputs and scope or queue-section gaps make
+`evidence.indeterminate` true. Missing creation history alone still allows
+the comparison. Even matching inputs cannot establish what the broker
+applied at creation. RabbitMQ 4.2 and 4.3 can echo an initial offset while
+the applied setting is `not_applicable`.
+[Stream input and version rules](queue-limits.md#read-captured-stream-initial-offsets)
+
+Use `effective_queue_settings` for age and total byte retention and
+`queues` for declaration changes. A shared queue identity can refer to a
+stream recreated under the same name between captures.
+
 ## Read the comparison
 
 | Result field | Evidence and order |
@@ -780,6 +864,7 @@ configuration leaves these settings unknown.
 | `quorum_resilience` | Opt-in comparison of retained quorum placement, caller domain assignments, and modeled failure scenarios within the shared vhost scope. An omitted request gives `None`. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
 | `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, including quorum delivery configuration, with before-and-after values and resolution evidence. |
+| `stream_configuration_evidence` | Changed, conflicting and unavailable initial offset and segment size inputs for shared streams, ordered by queue identity and setting. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |
 | `policy_contracts` | Before and after verdicts in caller order, with each condition's policy selection or effective setting evidence. An outcome outside that side's vhost projection has no `result` and reports `undetermined` with an `outside_shared_scope` gap. |
 

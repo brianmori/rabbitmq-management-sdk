@@ -49,6 +49,9 @@ from rabbitmq_management_sdk.topology import (
     RoutingIssue,
     RoutingUncertainty,
     RoutingVerdict,
+    StreamConfigurationEvidenceComparison,
+    StreamInitialOffset,
+    StreamSegmentSize,
     VhostCapacity,
     VhostCapacityComparison,
     VhostLimit,
@@ -1468,6 +1471,210 @@ def test_effective_queue_settings_compare_resolved_values_when_policy_name_is_un
     assert transferred.changed == effective.changed
     assert transferred.unavailable == ()
     assert transferred.evidence == ComparisonEvidence(before=(ComparisonGap.DEFINITIONS_NOT_CAPTURED,))
+
+
+def _stream_capture(
+    declared: dict[str, object] | None,
+    observed: dict[str, object] | None,
+    *,
+    version: str = "4.4.2",
+) -> ClusterAuditor:
+    queue = _queue("history", _VHOST, **(declared or {}))
+    if declared is None:
+        del queue["arguments"]
+    definitions = _capture(rabbitmq_version=version, vhosts=[_vhost(_VHOST, "stream")], queues=[queue], bindings=[])
+    if observed is None:
+        return ClusterAuditor(definitions)
+    observation = _observed_queue(
+        "history",
+        _VHOST,
+        type="stream",
+        arguments={"x-queue-type": "stream", **observed},
+        policy=None,
+        operator_policy=None,
+    )
+    return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+
+def test_stream_comparison_detects_observed_segment_conflict_under_unchanged_declaration() -> None:
+    key = "x-stream-max-segment-size-bytes"
+    before = _stream_capture({key: 100}, {key: 100})
+    after = _stream_capture({key: 100}, {key: 200})
+    comparison = before.compare(after)
+    assert comparison.queues.attributes == ()
+    assert comparison.effective_queue_settings.changed == comparison.effective_queue_settings.unavailable == ()
+    evidence = comparison.stream_configuration_evidence
+    (change,) = evidence.changed
+    assert change.queue == NodeId(_VHOST, "history", NodeKind.QUEUE, _CLUSTER)
+    assert change.setting == "stream_max_segment_size_bytes"
+    assert isinstance(change.after, StreamSegmentSize)
+    assert change.before.value is change.after.value is None
+    assert change.before.status is change.after.status is ConfigurationStatus.UNKNOWN
+    assert change.before.declared_argument.value == change.after.declared_argument.value == 100
+    assert (change.before.observed_argument.value, change.after.observed_argument.value) == (100, 200)
+    assert not change.before.arguments_conflict and change.after.arguments_conflict
+    assert evidence.conflicts == (change,)
+    assert evidence.indeterminate and not evidence.unavailable
+    persistent = after.compare(after).stream_configuration_evidence
+    assert not persistent.changed and persistent.conflicts[0].after == change.after
+    resolved = after.compare(before).stream_configuration_evidence
+    assert resolved.changed == resolved.conflicts
+    assert resolved.changed[0].before == change.after
+    assert resolved.changed[0].after == change.before
+
+
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.9", "4.4.2"])
+def test_stream_offset_evidence_tracks_exact_echoes_independently_of_applicability(version: str) -> None:
+    key = "x-stream-initial-offset"
+    before = _stream_capture({key: 0}, {key: 0}, version=version)
+    after = _stream_capture({key: 0}, {key: 2**62 - 1}, version=version)
+    report = compare_captures(before, after).stream_configuration_evidence
+    (row,) = report.changed
+    assert report.conflicts == (row,)
+    assert row.setting == "stream_initial_offset"
+    assert isinstance(row.before, StreamInitialOffset)
+    assert row.after.declared_argument.value == row.before.observed_argument.value == 0
+    assert row.after.observed_argument.value == 2**62 - 1
+    assert row.after.arguments_conflict
+    assert row.after.status is (
+        ConfigurationStatus.UNKNOWN if version == "4.4.2" else ConfigurationStatus.NOT_APPLICABLE
+    )
+    assert report == pickle.loads(pickle.dumps(report))
+    with pytest.raises(FrozenInstanceError):
+        row.queue = NodeId(_VHOST, "other", NodeKind.QUEUE, _CLUSTER)  # type: ignore[misc]
+
+
+def test_stream_evidence_distinguishes_unavailable_omitted_and_null_inputs() -> None:
+    key = "x-stream-initial-offset"
+    missing = _stream_capture(None, None)
+    unset = _stream_capture({}, {})
+    null = _stream_capture({}, {key: None})
+    gained = missing.compare(unset).stream_configuration_evidence
+    assert gained.changed == gained.unavailable
+    assert [row.setting for row in gained.changed] == ["stream_initial_offset", "stream_max_segment_size_bytes"]
+    for row in gained.changed:
+        assert row.before.declared_argument.uncertainties == (ConfigurationUncertainty.ARGUMENTS_NOT_CAPTURED,)
+        assert row.before.observed_argument.uncertainties == (ConfigurationUncertainty.OBSERVATIONS_NOT_CAPTURED,)
+        assert row.after.declared_argument.status is row.after.observed_argument.status is ConfigurationStatus.UNSET
+    assert unset.compare(unset).stream_configuration_evidence == StreamConfigurationEvidenceComparison()
+    unknown = unset.compare(null).stream_configuration_evidence
+    (change,) = unknown.changed
+    assert unknown.unavailable == (change,) and not unknown.conflicts
+    assert change.after.observed_argument.uncertainties == (ConfigurationUncertainty.CAPTURED_NULL,)
+    assert change.after.observed_argument.evidence == (
+        ConfigurationEvidence(ConfigurationSource.OBSERVED_QUEUE_ARGUMENT, key, None),
+    )
+
+
+@pytest.mark.parametrize("key", ["x-stream-initial-offset", "x-stream-max-segment-size-bytes"])
+def test_stream_evidence_distinguishes_a_conflicting_null_from_an_omitted_key(key: str) -> None:
+    before = _stream_capture({key: 42}, {})
+    after = _stream_capture({key: 42}, {key: None})
+    evidence = before.compare(after).stream_configuration_evidence
+    (change,) = evidence.changed
+    assert evidence.unavailable == evidence.conflicts == (change,)
+    assert not change.before.arguments_conflict
+    assert change.after.arguments_conflict
+    assert change.after.observed_argument.uncertainties == (ConfigurationUncertainty.CAPTURED_NULL,)
+
+
+def test_stream_evidence_uses_mapped_id_shared_scope_and_resolved_types() -> None:
+    def capture(cluster: str | None, offset: int, other_type: str) -> ClusterAuditor:
+        return ClusterAuditor(
+            _capture(
+                cluster,
+                rabbitmq_version="4.4.2",
+                bindings=[],
+                vhosts=[_vhost(vhost, "stream") for vhost in ("b", "a", "outside")],
+                queues=[
+                    *[_queue("log", vhost, **{"x-stream-initial-offset": offset}) for vhost in ("b", "a", "outside")],
+                    _queue("changed-type", "a", **{"x-queue-type": other_type}),
+                    _queue(f"only-{offset}", "a"),
+                ],
+            )
+        )
+
+    before, after = capture(None, 0, "classic"), capture(_CLUSTER, 42, "stream")
+    for left, right in ((before, after), (after, before)):
+        evidence = compare_captures(
+            left, right, cluster_id=_CLUSTER, before_vhosts=["b", "a", "outside"], after_vhosts=["a", "b"]
+        ).stream_configuration_evidence
+        assert [row.queue for row in evidence.changed] == [
+            NodeId(vhost, "log", NodeKind.QUEUE, _CLUSTER) for vhost in ("a", "b")
+        ]
+        assert [(row.queue.vhost, row.queue.name, row.setting) for row in evidence.unavailable] == [
+            (vhost, "log", setting)
+            for vhost in ("a", "b")
+            for setting in ("stream_initial_offset", "stream_max_segment_size_bytes")
+        ]
+        assert evidence.evidence.before == evidence.evidence.after == (ComparisonGap.OUTSIDE_SHARED_SCOPE,)
+
+
+def test_stream_evidence_keeps_missing_topology_metadata_unknown() -> None:
+    queue = QueueNode(NodeId(_VHOST, "history", NodeKind.QUEUE, _CLUSTER), "stream", True)
+    topology = ClusterTopology(frozenset(), frozenset({queue}), frozenset(), frozenset(), cluster_id=_CLUSTER)
+    auditor = ClusterAuditor.from_topology(topology)
+    evidence = auditor.compare(auditor).stream_configuration_evidence
+    assert evidence.indeterminate and not evidence.changed and not evidence.conflicts
+    assert len(evidence.unavailable) == 2
+    assert all(
+        row.before.uncertainties == (ConfigurationUncertainty.CONFIGURATION_NOT_CAPTURED,)
+        for row in evidence.unavailable
+    )
+
+
+@pytest.mark.parametrize("key", ["x-stream-initial-offset", "x-stream-max-segment-size-bytes"])
+def test_stream_evidence_keeps_malformed_text_unavailable(key: str) -> None:
+    before = _stream_capture({key: "[redacted 1]"}, {})
+    after = _stream_capture({key: "[redacted 2]"}, {})
+    evidence = before.compare(after).stream_configuration_evidence
+    assert not evidence.changed and not evidence.conflicts
+    (row,) = evidence.unavailable
+    assert row.after.declared_argument.uncertainties == (ConfigurationUncertainty.INVALID_VALUE,)
+    assert "redacted" not in repr(evidence)
+
+
+def test_stream_evidence_compares_policy_values_and_provenance_without_claiming_applied_sizes() -> None:
+    key = "stream-max-segment-size-bytes"
+
+    def capture(policy: str, size: int, effective: int) -> ClusterAuditor:
+        arguments = {"x-queue-type": "stream", f"x-{key}": 100}
+        return ClusterAuditor(
+            _capture(
+                rabbitmq_version="4.4.2",
+                queues=[_queue("history", _VHOST, **arguments)],
+                bindings=[],
+                policies=[_policy(policy, ".*", "streams", 1, vhost=_VHOST, definition={key: size})],
+            ),
+            queues=[
+                _observed_queue(
+                    "history",
+                    _VHOST,
+                    type="stream",
+                    arguments=arguments,
+                    policy=policy,
+                    operator_policy=None,
+                    effective_policy_definition={key: effective},
+                )
+            ],
+            exchanges=[],
+        )
+
+    before = capture("sizing", 50, 50)
+    after = capture("sizing", 25, 25)
+    evidence = before.compare(after).stream_configuration_evidence
+    assert not evidence.indeterminate
+    (row,) = evidence.changed
+    assert row.setting == "stream_max_segment_size_bytes"
+    assert row.before.value is row.after.value is None
+    assert ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, key, 50, "sizing") in row.before.evidence
+    assert ConfigurationEvidence(ConfigurationSource.EFFECTIVE_POLICY, key, 25) in row.after.evidence
+    renamed = after.compare(capture("new", 25, 25)).stream_configuration_evidence
+    assert renamed.changed[0].before == row.after
+    conflict = after.compare(capture("sizing", 25, 10)).stream_configuration_evidence
+    assert conflict.changed == conflict.conflicts
+    assert not conflict.conflicts[0].after.arguments_conflict
+    assert ConfigurationUncertainty.CONFLICTING_EVIDENCE in conflict.conflicts[0].after.uncertainties
 
 
 def test_effective_quorum_delivery_limit_changes_under_the_same_policy() -> None:

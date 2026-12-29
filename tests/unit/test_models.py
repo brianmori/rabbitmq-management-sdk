@@ -74,6 +74,7 @@ from rabbitmq_management_sdk.topology import (
     ShovelNode,
     ShovelTransport,
     StreamInitialOffset,
+    StreamSegmentSize,
     TopicBindingCompatibility,
     TopologyEdge,
     TopologyNode,
@@ -568,10 +569,19 @@ class TestQueueLimitsConfiguration:
         with pytest.raises(TopologyValidationError, match="max_length has the wrong scalar type"):
             QueueLimitsConfiguration(max_length=invalid)  # type: ignore[arg-type]
 
-    def test_initial_offset_rejects_string_argument_values(self) -> None:
+    @pytest.mark.parametrize("setting", [StreamInitialOffset, StreamSegmentSize])
+    def test_stream_setting_requires_integer_arguments(
+        self, setting: type[StreamInitialOffset] | type[StreamSegmentSize]
+    ) -> None:
         invalid = ConfigurationValue("0", ConfigurationStatus.KNOWN, (), ())
-        with pytest.raises(TopologyValidationError, match=r"StreamInitialOffset\.observed_argument value"):
-            StreamInitialOffset(observed_argument=invalid)  # type: ignore[arg-type]
+        with pytest.raises(TopologyValidationError, match=rf"{setting.__name__}\.observed_argument value"):
+            setting(observed_argument=invalid)  # type: ignore[arg-type]
+        zero = ConfigurationValue(0, ConfigurationStatus.KNOWN, (), ())
+        assert not setting(declared_argument=zero).arguments_conflict
+        assert not setting(declared_argument=zero, observed_argument=zero).arguments_conflict
+        unequal = setting(declared_argument=zero, observed_argument=replace(zero, value=42))
+        assert unequal.arguments_conflict
+        assert pickle.loads(pickle.dumps(unequal)) == unequal
 
 
 class TestQueueNode:

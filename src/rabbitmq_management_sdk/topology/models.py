@@ -522,14 +522,19 @@ class ConfigurationValue[T: str | int]:
         object.__setattr__(self, "uncertainties", tuple(sorted(set(self.uncertainties), key=lambda item: item.value)))
 
 
-@dataclass(frozen=True, slots=True)
-class StreamInitialOffset(ConfigurationValue[int]):
-    """Applied offset status and per-source evidence for the creation argument.
+def _stream_arguments_conflict(declared: ConfigurationValue[int], observed: ConfigurationValue[int]) -> bool:
+    """Compare explicit values, including captured nulls and out-of-range integers."""
+    if declared.value is not None and observed.value is not None:
+        return declared.value != observed.value
+    # Each captured argument contributes one entry. Omission contributes none.
+    if not declared.evidence or not observed.evidence:
+        return False
+    return declared.evidence[0].value != observed.evidence[0].value
 
-    ``declared_argument`` and ``observed_argument`` describe the captured
-    inputs independently of broker-version applicability. A known input is a
-    captured integer. An unset input means the inspected map omitted the key.
-    """
+
+@dataclass(frozen=True, slots=True)
+class _StreamCreationSetting(ConfigurationValue[int]):
+    """Applied state and independent declaration and observation inputs."""
 
     declared_argument: ConfigurationValue[int] = field(default_factory=ConfigurationValue)
     observed_argument: ConfigurationValue[int] = field(default_factory=ConfigurationValue)
@@ -537,15 +542,40 @@ class StreamInitialOffset(ConfigurationValue[int]):
     def __post_init__(self) -> None:
         """Validate the applied state and both immutable integer inputs."""
         ConfigurationValue.__post_init__(self)
+        setting = type(self).__name__
         if self.value is not None and type(self.value) is not int:
-            raise TopologyValidationError("StreamInitialOffset.value must be an integer")
+            raise TopologyValidationError(f"{setting}.value must be an integer")
         for name, argument in (
             ("declared_argument", self.declared_argument),
             ("observed_argument", self.observed_argument),
         ):
-            _require_instance(argument, ConfigurationValue, f"StreamInitialOffset.{name}")
+            _require_instance(argument, ConfigurationValue, f"{setting}.{name}")
             if argument.value is not None and type(argument.value) is not int:
-                raise TopologyValidationError(f"StreamInitialOffset.{name} value must be an integer")
+                raise TopologyValidationError(f"{setting}.{name} value must be an integer")
+
+    @property
+    def arguments_conflict(self) -> bool:
+        """Whether the declaration and matching observation report different explicit values."""
+        return _stream_arguments_conflict(self.declared_argument, self.observed_argument)
+
+
+@dataclass(frozen=True, slots=True)
+class StreamInitialOffset(_StreamCreationSetting):
+    """Applied offset status and per-source evidence for the creation argument.
+
+    ``declared_argument`` and ``observed_argument`` describe the captured
+    inputs independently of broker-version applicability. A known input is a
+    captured integer. An unset input means the inspected map omitted the key.
+    """
+
+
+@dataclass(frozen=True, slots=True)
+class StreamSegmentSize(_StreamCreationSetting):
+    """Maximum segment size inputs in bytes, including current policy evidence.
+
+    The applied setting remains unknown without creation history. Current
+    policies can differ from both arguments without an argument conflict.
+    """
 
 
 _QUORUM_RETRY_TYPES = frozenset({"disabled", "all", "failed", "returned"})

@@ -30,6 +30,7 @@ from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import S
 from rabbitmq_management_sdk.topology import (
     ConfigurationEvidence,
     ConfigurationSource,
+    ConfigurationStatus,
     NodeId,
     NodeKind,
     StreamRetentionStatus,
@@ -185,6 +186,37 @@ def test_stream_redeclaration_with_equivalent_max_age_preserves_original_spellin
     comparison = compare_captures(before, after, cluster_id=cluster_id)
     assert not comparison.queues.evidence.indeterminate
     assert queue_id not in {change.identity for change in comparison.queues.attributes}
+
+
+def test_compare_stream_creation_inputs_after_recreation(live_client: RabbitMQClient, live_vhost: str) -> None:
+    name = "recreated-stream"
+    supports_offset = live_client.version.minor >= 4
+    captures = []
+    for size, offset in ((100_000_000, 0), (50_000_000, 42)):
+        arguments = StreamQueueRequest(stream_max_segment_size=size, initial_offset=offset if supports_offset else None)
+        live_client.queues.create(name, QueueRequest(arguments=arguments))
+        captures.append(live_client.collect_audit_capture())
+        live_client.queues.delete(name)
+
+    before, after = captures
+    result = compare_captures(
+        before,
+        after,
+        cluster_id=before.manifest.cluster_id or after.manifest.cluster_id or "disposable-stream-broker",
+        before_vhosts=[live_vhost],
+        after_vhosts=[live_vhost],
+    )
+    evidence = result.stream_configuration_evidence
+    assert not evidence.indeterminate
+    assert result.effective_queue_settings.changed == ()
+    expected = {"stream_max_segment_size_bytes": (100_000_000, 50_000_000)}
+    if supports_offset:
+        expected["stream_initial_offset"] = (0, 42)
+    assert [change.setting for change in evidence.changed] == sorted(expected)
+    for change in evidence.changed:
+        assert change.before.status is change.after.status is ConfigurationStatus.UNKNOWN
+        assert (change.before.declared_argument.value, change.after.declared_argument.value) == expected[change.setting]
+        assert (change.before.observed_argument.value, change.after.observed_argument.value) == expected[change.setting]
 
 
 def test_stream_retention_preserves_zero_byte_limit(live_client: RabbitMQClient) -> None:

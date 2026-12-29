@@ -37,6 +37,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
 - [List configured dynamic shovels by virtual host](../README.md#shovels).
 - [Configure quorum queues on RabbitMQ 4.3 and 4.4](quorum-queue-configuration.md).
 - [Inspect queue limits](queue-limits.md), [classify stream retention](queue-limits.md#classify-stream-retention), and [read captured stream initial offsets](queue-limits.md#read-captured-stream-initial-offsets).
+- [Compare stream configuration evidence](capture-comparison.md#compare-stream-configuration-evidence) to find changes or disagreements in initial offsets and maximum segment sizes.
 - [Inventory captured vhost permissions and limits](vhost-permissions.md) and [look up a principal across vhosts](vhost-permissions.md#look-up-a-principal-across-vhosts).
 - [Summarize captured grant scope and literal wildcard fields by principal](vhost-permissions.md#summarize-captured-permission-exposure).
 - [Find resources that selected a policy](policy-inventory.md), review
