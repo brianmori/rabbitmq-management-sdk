@@ -8,7 +8,7 @@ from dataclasses import replace
 import pytest
 from tests.shared.parser_fixtures import _exchange, _observed_queue, _policy, _queue, _response, _vhost
 
-from rabbitmq_management_sdk import ClusterAuditor, TopologyAnalysisError
+from rabbitmq_management_sdk import ClusterAuditor, DeadLetterStrategy, DelayedRetryType, TopologyAnalysisError
 from rabbitmq_management_sdk.topology import (
     ClusterTopology,
     ConfigurationEvidence,
@@ -42,6 +42,196 @@ _WORKER = NodeId("v", "worker", NodeKind.QUEUE, _CLUSTER)
 _REGULAR = PolicyId("v", "budget", PolicyKind.REGULAR, _CLUSTER)
 _OPERATOR = replace(_REGULAR, kind=PolicyKind.OPERATOR)
 _PARKING = NodeId("v", "parking", NodeKind.EXCHANGE, _CLUSTER)
+
+
+def _quorum_auditor(version: str | None, **arguments: object) -> ClusterAuditor:
+    return ClusterAuditor(
+        _response(
+            rabbitmq_version=version,
+            global_parameters=[{"name": "internal_cluster_id", "value": _CLUSTER}],
+            queues=[_queue("worker", "v", **{"x-queue-type": "quorum", **arguments})],
+        )
+    )
+
+
+def test_quorum_contract_detects_unlimited_delivery_under_the_same_policy() -> None:
+    def snapshot(limit: int, **observations: object) -> ClusterAuditor:
+        return ClusterAuditor(
+            _response(
+                rabbitmq_version="4.4.2",
+                global_parameters=[{"name": "internal_cluster_id", "value": _CLUSTER}],
+                queues=[_queue("worker", "v", **{"x-queue-type": "quorum"})],
+                policies=[_policy("budget", ".*", "quorum_queues", 1, vhost="v", definition={"delivery-limit": limit})],
+            ),
+            queues=[_observed_queue("worker", "v", policy="budget", operator_policy=None, **observations)],
+            exchanges=[],
+        )
+
+    contract = PolicyContract(
+        "finite deliveries",
+        _WORKER,
+        (PolicyCondition.selects_policy(_REGULAR), PolicyCondition.delivery_limit_at_most(5)),
+    )
+    before, after = snapshot(5), snapshot(-1)
+    (comparison,) = before.compare(after, policy_contracts=[contract]).policy_contracts
+    assert comparison.before.verdict is RoutingVerdict.SATISFIED
+    assert comparison.after.verdict is RoutingVerdict.VIOLATED
+    assert comparison.after.result is not None
+    selection, limit = comparison.after.result.conditions
+    assert selection.verdict is RoutingVerdict.SATISFIED
+    assert limit.verdict is RoutingVerdict.VIOLATED
+    assert limit.evidence == ConfigurationValue(
+        -1,
+        ConfigurationStatus.KNOWN,
+        (ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "delivery-limit", -1, "budget"),),
+        (),
+    )
+    conflicting = snapshot(5, effective_policy_definition={"delivery-limit": 1})
+    (uncertain,) = conflicting.evaluate_policy_contracts([contract])
+    assert uncertain.verdict is RoutingVerdict.UNDETERMINED
+    evidence = uncertain.conditions[1].evidence
+    assert isinstance(evidence, ConfigurationValue)
+    assert evidence.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+    assert {item.value for item in evidence.evidence} == {1, 5}
+
+
+def test_quorum_contract_uses_effective_retry_and_strategy_after_fallback() -> None:
+    auditor = _quorum_auditor(
+        "4.3.9",
+        **{
+            "x-delayed-retry-type": "failed",
+            "x-dead-letter-exchange": "parking",
+            "x-dead-letter-strategy": "at-least-once",
+            "x-consumer-timeout": 120_000,
+            "x-consumer-disconnected-timeout": 60_000,
+        },
+    )
+    contracts = (
+        PolicyContract(
+            "effective settings",
+            _WORKER,
+            (
+                PolicyCondition.delayed_retry_type_is("disabled"),
+                PolicyCondition.dead_letter_strategy_is("at-most-once"),
+                PolicyCondition.consumer_timeout_at_most(120_000),
+                PolicyCondition.delivery_limit_at_most(20),
+            ),
+        ),
+        PolicyContract(
+            "requested settings and tighter ceilings",
+            _WORKER,
+            (
+                PolicyCondition.delayed_retry_type_is(DelayedRetryType.FAILED),
+                PolicyCondition.dead_letter_strategy_is(DeadLetterStrategy.AT_LEAST_ONCE),
+                PolicyCondition.consumer_timeout_at_most(119_999),
+                PolicyCondition.delivery_limit_at_most(19),
+            ),
+        ),
+    )
+    passing, failing = auditor.evaluate_policy_contracts(contracts)
+    assert passing.verdict is RoutingVerdict.SATISFIED
+    assert all(row.verdict is RoutingVerdict.VIOLATED for row in failing.conditions)
+    (queue,) = auditor.quorum_delivery_configuration()
+    config = queue.configuration
+    for result in (passing, failing):
+        assert tuple(row.evidence for row in result.conditions) == (
+            config.delayed_retry_type,
+            config.effective_dead_letter_strategy,
+            config.consumer_timeout,
+            config.delivery_limit,
+        )
+    assert auditor.audit(policy_contracts=contracts).policy_contracts == (passing, failing)
+
+
+def test_quorum_contract_accepts_zero_and_enabled_settings() -> None:
+    auditor = _quorum_auditor(
+        "4.4.2",
+        **{
+            "x-delivery-limit": 0,
+            "x-consumer-timeout": 0,
+            "x-delayed-retry-type": "returned",
+            "x-delayed-retry-min": 500,
+            "x-dead-letter-exchange": "",
+            "x-dead-letter-strategy": "at-least-once",
+            "x-overflow": "reject-publish",
+        },
+    )
+    contract = PolicyContract(
+        "delivery",
+        _WORKER,
+        (
+            PolicyCondition.delivery_limit_at_most(0),
+            PolicyCondition.consumer_timeout_at_most(0),
+            PolicyCondition.delayed_retry_type_is("returned"),
+            PolicyCondition.dead_letter_strategy_is("at-least-once"),
+        ),
+    )
+    (result,) = auditor.evaluate_policy_contracts([contract])
+    assert result.verdict is RoutingVerdict.SATISFIED
+
+
+def test_quorum_contract_distinguishes_inapplicable_unknown_and_disabled() -> None:
+    contract = PolicyContract(
+        "queue settings",
+        _WORKER,
+        (
+            PolicyCondition.delayed_retry_type_is("disabled"),
+            PolicyCondition.consumer_timeout_at_most(120_000),
+            PolicyCondition.dead_letter_strategy_is("disabled"),
+        ),
+    )
+    before = _quorum_auditor("4.2.9", **{"x-consumer-timeout": 120_000})
+    after = _quorum_auditor("4.3.9")
+    (comparison,) = before.compare(after, policy_contracts=[contract]).policy_contracts
+    assert comparison.before.verdict is RoutingVerdict.VIOLATED
+    assert comparison.before.result is not None
+    for row in comparison.before.result.conditions[:2]:
+        assert row.verdict is RoutingVerdict.VIOLATED
+        assert isinstance(row.evidence, ConfigurationValue)
+        assert row.evidence.status is ConfigurationStatus.NOT_APPLICABLE
+    assert comparison.after.verdict is RoutingVerdict.UNDETERMINED
+    assert comparison.after.result is not None
+    retry, timeout, strategy = comparison.after.result.conditions
+    assert retry.verdict is strategy.verdict is RoutingVerdict.SATISFIED
+    assert isinstance(timeout.evidence, ConfigurationValue)
+    assert timeout.evidence.uncertainties == (ConfigurationUncertainty.BROKER_DEFAULT_NOT_CAPTURED,)
+    (unversioned,) = _quorum_auditor(None).evaluate_policy_contracts([contract])
+    assert all(row.verdict is RoutingVerdict.UNDETERMINED for row in unversioned.conditions)
+
+
+@pytest.mark.parametrize("queue_type", ["classic", "stream", "quorum", "plugin"])
+def test_quorum_contract_on_hand_built_nodes(queue_type: str) -> None:
+    queue = QueueNode(_WORKER, queue_type, True)
+    auditor = ClusterAuditor.from_topology(
+        ClusterTopology(frozenset(), frozenset({queue}), frozenset(), frozenset(), cluster_id=_CLUSTER)
+    )
+    conditions = (
+        PolicyCondition.delivery_limit_at_most(5),
+        PolicyCondition.consumer_timeout_at_most(120_000),
+        PolicyCondition.delayed_retry_type_is("disabled"),
+        PolicyCondition.dead_letter_strategy_is("disabled"),
+    )
+    result, missing = auditor.evaluate_policy_contracts(
+        [
+            PolicyContract("worker", _WORKER, conditions),
+            PolicyContract("missing", replace(_WORKER, name="absent"), conditions),
+        ]
+    )
+    assert missing.verdict is RoutingVerdict.UNDETERMINED
+    assert all(row.evidence is None for row in missing.conditions)
+    for row in result.conditions:
+        assert isinstance(row.evidence, ConfigurationValue)
+        if queue_type in {"classic", "stream"}:
+            assert row.verdict is RoutingVerdict.VIOLATED
+            assert row.evidence.status is ConfigurationStatus.NOT_APPLICABLE
+        else:
+            assert row.verdict is RoutingVerdict.UNDETERMINED
+            reason = (
+                ConfigurationUncertainty.CONFIGURATION_NOT_CAPTURED
+                if queue_type == "quorum"
+                else ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE
+            )
+            assert row.evidence.uncertainties == (reason,)
 
 
 def test_policy_contracts_match_selected_names_and_effective_settings() -> None:

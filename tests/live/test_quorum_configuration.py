@@ -24,7 +24,14 @@ from rabbitmq_management_sdk import (
     RabbitMQClient,
 )
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QuorumQueueResponse
-from rabbitmq_management_sdk.topology import ConfigurationSource
+from rabbitmq_management_sdk.topology import (
+    ConfigurationSource,
+    NodeId,
+    NodeKind,
+    PolicyCondition,
+    PolicyContract,
+    RoutingVerdict,
+)
 
 if TYPE_CHECKING:
     from tests.conftest import RabbitSettings
@@ -116,6 +123,13 @@ def test_quorum_queue_and_policy_configuration_round_trip(
         assert results["policy-queue"].delayed_retry_type.value == retry_type
         assert results["policy-queue"].consumer_timeout.value == 180_000
         assert results["policy-queue"].consumer_disconnected_timeout.value == 90_000
+        contract = PolicyContract(
+            "retry policy",
+            NodeId(live_vhost, "policy-queue", NodeKind.QUEUE, auditor.cluster_id),
+            (PolicyCondition.delayed_retry_type_is(retry_type), PolicyCondition.consumer_timeout_at_most(180_000)),
+        )
+        (outcome,) = auditor.evaluate_policy_contracts([contract])
+        assert outcome.verdict is RoutingVerdict.SATISFIED
         if retry_type != DelayedRetryType.DISABLED:
             assert configured.delayed_retry_min.value == 1000
             assert configured.delayed_retry_max.value == 30_000

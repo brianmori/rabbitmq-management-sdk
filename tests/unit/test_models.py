@@ -268,6 +268,27 @@ class TestRoutingContract:
 
 
 class TestPolicyContract:
+    @pytest.mark.parametrize(
+        "kind", [PolicyConditionKind.DELIVERY_LIMIT_AT_MOST, PolicyConditionKind.CONSUMER_TIMEOUT_AT_MOST]
+    )
+    @pytest.mark.parametrize("invalid", [-1, False, True, 1.5, "5", None])
+    def test_quorum_ceilings_require_nonnegative_integers(self, kind: PolicyConditionKind, invalid: object) -> None:
+        with pytest.raises(TopologyValidationError, match="nonnegative integer"):
+            PolicyCondition(kind, invalid)  # type: ignore[arg-type]
+
+    @pytest.mark.parametrize(
+        ("kind", "invalid"),
+        [
+            (PolicyConditionKind.DELAYED_RETRY_TYPE_IS, "at-most-once"),
+            (PolicyConditionKind.DELAYED_RETRY_TYPE_IS, 1),
+            (PolicyConditionKind.DEAD_LETTER_STRATEGY_IS, "failed"),
+            (PolicyConditionKind.DEAD_LETTER_STRATEGY_IS, ""),
+        ],
+    )
+    def test_quorum_settings_require_valid_choices(self, kind: PolicyConditionKind, invalid: str | int) -> None:
+        with pytest.raises(TopologyValidationError, match=kind.value):
+            PolicyCondition(kind, invalid)
+
     def test_conditions_validate_payload_types(self) -> None:
         with pytest.raises(TopologyValidationError, match="nonnegative integer"):
             PolicyCondition.byte_limit_at_most(True)

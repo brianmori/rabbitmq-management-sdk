@@ -14,6 +14,8 @@ from rabbitmq_management_sdk.topology.dead_letter import (
     _dead_letter_edges,
 )
 from rabbitmq_management_sdk.topology.models import (
+    _EFFECTIVE_DEAD_LETTER_STRATEGIES,
+    _QUORUM_RETRY_TYPES,
     ConfigurationStatus,
     ConfigurationUncertainty,
     ConfigurationValue,
@@ -25,7 +27,7 @@ from rabbitmq_management_sdk.topology.models import (
     QueueNode,
 )
 from rabbitmq_management_sdk.topology.queue_configuration import _comparable_setting
-from rabbitmq_management_sdk.topology.queue_limits import _retained_queue_limits
+from rabbitmq_management_sdk.topology.queue_limits import _NOT_APPLICABLE, _retained_queue_limits
 from rabbitmq_management_sdk.topology.routing_contracts import RoutingVerdict, _combined_verdict
 
 if TYPE_CHECKING:
@@ -41,14 +43,18 @@ class PolicyConditionKind(StrEnum):
     SELECTS_POLICY = "selects_policy"
     BYTE_LIMIT_AT_MOST = "byte_limit_at_most"
     DEAD_LETTER_EXCHANGE_IS = "dead_letter_exchange_is"
+    DELIVERY_LIMIT_AT_MOST = "delivery_limit_at_most"
+    DELAYED_RETRY_TYPE_IS = "delayed_retry_type_is"
+    CONSUMER_TIMEOUT_AT_MOST = "consumer_timeout_at_most"
+    DEAD_LETTER_STRATEGY_IS = "dead_letter_strategy_is"
 
 
 @dataclass(frozen=True, slots=True)
 class PolicyCondition:
-    """One condition and the policy identity, byte ceiling, or exchange identity it expects."""
+    """One condition and its required identity, ceiling, or effective setting."""
 
     kind: PolicyConditionKind
-    expected: PolicyId | int | NodeId
+    expected: PolicyId | int | NodeId | str
 
     def __post_init__(self) -> None:
         if not isinstance(self.kind, PolicyConditionKind):
@@ -57,10 +63,20 @@ class PolicyCondition:
             not isinstance(self.expected, PolicyId) or not self.expected.name
         ):
             raise TopologyValidationError("selects_policy requires a PolicyId with a nonempty name")
-        if self.kind is PolicyConditionKind.BYTE_LIMIT_AT_MOST and (
-            type(self.expected) is not int or self.expected < 0
+        if self.kind in {
+            PolicyConditionKind.BYTE_LIMIT_AT_MOST,
+            PolicyConditionKind.DELIVERY_LIMIT_AT_MOST,
+            PolicyConditionKind.CONSUMER_TIMEOUT_AT_MOST,
+        } and (type(self.expected) is not int or self.expected < 0):
+            raise TopologyValidationError(f"{self.kind} requires a nonnegative integer")
+        if self.kind is PolicyConditionKind.DELAYED_RETRY_TYPE_IS and (
+            not isinstance(self.expected, str) or self.expected not in _QUORUM_RETRY_TYPES
         ):
-            raise TopologyValidationError("byte_limit_at_most requires a nonnegative integer")
+            raise TopologyValidationError("delayed_retry_type_is requires disabled, all, failed, or returned")
+        if self.kind is PolicyConditionKind.DEAD_LETTER_STRATEGY_IS and (
+            not isinstance(self.expected, str) or self.expected not in _EFFECTIVE_DEAD_LETTER_STRATEGIES
+        ):
+            raise TopologyValidationError("dead_letter_strategy_is requires disabled, at-most-once, or at-least-once")
         if self.kind is PolicyConditionKind.DEAD_LETTER_EXCHANGE_IS and (
             not isinstance(self.expected, NodeId) or self.expected.kind != NodeKind.EXCHANGE
         ):
@@ -80,6 +96,34 @@ class PolicyCondition:
     def dead_letter_exchange_is(cls, exchange: NodeId) -> PolicyCondition:
         """Require the specified configured dead-letter exchange."""
         return cls(PolicyConditionKind.DEAD_LETTER_EXCHANGE_IS, exchange)
+
+    @classmethod
+    def delivery_limit_at_most(cls, limit: int) -> PolicyCondition:
+        """Require a finite quorum delivery limit at or below the ceiling."""
+        return cls(PolicyConditionKind.DELIVERY_LIMIT_AT_MOST, limit)
+
+    @classmethod
+    def delayed_retry_type_is(cls, retry_type: str) -> PolicyCondition:
+        """Require the effective quorum retry selector after checking the retry minimum.
+
+        Args:
+            retry_type: One of ``disabled``, ``all``, ``failed``, or ``returned``.
+        """
+        return cls(PolicyConditionKind.DELAYED_RETRY_TYPE_IS, retry_type)
+
+    @classmethod
+    def consumer_timeout_at_most(cls, timeout_ms: int) -> PolicyCondition:
+        """Require a quorum queue acknowledgement timeout at or below the millisecond ceiling."""
+        return cls(PolicyConditionKind.CONSUMER_TIMEOUT_AT_MOST, timeout_ms)
+
+    @classmethod
+    def dead_letter_strategy_is(cls, strategy: str) -> PolicyCondition:
+        """Require the effective quorum dead-letter strategy after exchange and overflow checks.
+
+        Args:
+            strategy: One of ``disabled``, ``at-most-once``, or ``at-least-once``.
+        """
+        return cls(PolicyConditionKind.DEAD_LETTER_STRATEGY_IS, strategy)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +178,37 @@ class PolicyContractResult:
         return _combined_verdict(result.verdict for result in self.conditions)
 
 
+def _queue_setting(queue: QueueNode, kind: PolicyConditionKind) -> _ResolvedSetting:
+    """Read retained configuration for a scalar condition without resolving policies again."""
+    if kind is PolicyConditionKind.BYTE_LIMIT_AT_MOST:
+        limits = _retained_queue_limits(queue)
+        limit = limits.stream_max_length_bytes if queue.queue_type == "stream" else limits.max_length_bytes
+        if limit.value is not None and limit.value < 0:
+            return ConfigurationValue(evidence=limit.evidence, uncertainties=(ConfigurationUncertainty.INVALID_VALUE,))
+        return limit
+
+    if queue.queue_type in {"classic", "stream"}:
+        return _NOT_APPLICABLE
+    if queue.queue_type != "quorum":
+        return ConfigurationValue(uncertainties=(ConfigurationUncertainty.UNSUPPORTED_QUEUE_TYPE,))
+    delivery = queue.quorum_delivery
+    if delivery is None:
+        return ConfigurationValue()
+    setting: _ResolvedSetting
+    match kind:
+        case PolicyConditionKind.DELIVERY_LIMIT_AT_MOST:
+            setting = delivery.delivery_limit
+        case PolicyConditionKind.DELAYED_RETRY_TYPE_IS:
+            setting = delivery.delayed_retry_type
+        case PolicyConditionKind.CONSUMER_TIMEOUT_AT_MOST:
+            setting = delivery.consumer_timeout
+        case PolicyConditionKind.DEAD_LETTER_STRATEGY_IS:
+            setting = delivery.effective_dead_letter_strategy
+        case _:
+            raise TopologyAnalysisError(f"Unsupported queue setting condition {kind}")
+    return setting
+
+
 def _evaluate_condition(
     condition: PolicyCondition,
     resource: NodeId,
@@ -154,16 +229,17 @@ def _evaluate_condition(
 
     if queue is None:
         return PolicyConditionResult(condition, RoutingVerdict.UNDETERMINED)
-    if isinstance(expected, int):
-        limits = _retained_queue_limits(queue)
-        limit = limits.stream_max_length_bytes if queue.queue_type == "stream" else limits.max_length_bytes
-        if limit.value is not None and limit.value < 0:
-            limit = ConfigurationValue(evidence=limit.evidence, uncertainties=(ConfigurationUncertainty.INVALID_VALUE,))
-        actual = _comparable_setting(limit)
-        satisfied = isinstance(actual.value, int) and actual.value <= expected
-    else:
+    actual: _ResolvedSetting
+    if isinstance(expected, NodeId):
         actual = _comparable_dead_letter_exchange(queue, dead_letters, captured_exchanges)
         satisfied = actual.value == expected.name
+    else:
+        actual = _comparable_setting(_queue_setting(queue, condition.kind))
+        if isinstance(expected, int):
+            # Negative delivery limits are unlimited and exceed every finite ceiling.
+            satisfied = isinstance(actual.value, int) and 0 <= actual.value <= expected
+        else:
+            satisfied = actual.value == expected
     if actual.status is ConfigurationStatus.UNKNOWN:
         return PolicyConditionResult(condition, RoutingVerdict.UNDETERMINED, actual)
     return PolicyConditionResult(condition, RoutingVerdict.SATISFIED if satisfied else RoutingVerdict.VIOLATED, actual)

@@ -253,6 +253,9 @@ including targets that appear only in resource observations. These reference
 rows describe declarations independently of graph routes.
 [Caller-defined policy contracts](policy-inventory.md#check-caller-defined-policy-contracts)
 use the retained selector rows and effective queue configuration.
+[Quorum delivery conditions](policy-inventory.md#check-quorum-delivery-policy-contracts)
+read the resolved settings on `QueueNode.quorum_delivery`, including after
+trusted topology transfer.
 
 Queue and exchange snapshots are an optional all-or-nothing pair at the public
 facade. They must be complete lists from the same broker and capture window.

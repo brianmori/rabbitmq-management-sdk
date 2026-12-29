@@ -46,7 +46,8 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   review [policy shadowing](policy-inventory.md#review-policy-shadowing), and check
   [exchanges named by policies](policy-inventory.md#check-exchanges-named-by-a-policy).
 - [Check caller-defined policy contracts](policy-inventory.md#check-caller-defined-policy-contracts)
-  for selected policies, byte limits, and configured dead-letter exchanges.
+  for selected policies, byte limits, configured dead-letter exchanges, and
+  [quorum delivery settings](policy-inventory.md#check-quorum-delivery-policy-contracts).
 - [Review binding durability and queue and topic binding redeclaration compatibility](declaration-compatibility.md).
 
 ## Capture and implementation reference

@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Check effective quorum delivery limits, delayed retry selectors, consumer
+  timeouts, and dead-letter strategies in policy contracts. The same conditions
+  work in standalone audits, aggregate reports, and capture comparisons.
 - Compare effective quorum delivery limits, counting rules, delayed retry,
   consumer timeouts, and dead-letter strategy in `effective_queue_settings`.
   Missing timeout defaults can now make this comparison indeterminate.
