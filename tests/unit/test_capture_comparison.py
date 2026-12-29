@@ -37,6 +37,7 @@ from rabbitmq_management_sdk.topology import (
     PolicyKind,
     PolicySelection,
     PolicySelectionStatus,
+    QueueNode,
     QuorumFailureDomainChange,
     QuorumFailureScenario,
     QuorumNodeTag,
@@ -1469,6 +1470,126 @@ def test_effective_queue_settings_compare_resolved_values_when_policy_name_is_un
     assert transferred.evidence == ComparisonEvidence(before=(ComparisonGap.DEFINITIONS_NOT_CAPTURED,))
 
 
+def test_effective_quorum_delivery_limit_changes_under_the_same_policy() -> None:
+    def capture(limit: int) -> ClusterAuditor:
+        policy = _policy("work", ".*", "quorum_queues", 1, vhost=_VHOST, definition={"delivery-limit": limit})
+        return ClusterAuditor(
+            _capture(
+                rabbitmq_version="4.4.2",
+                vhosts=[_vhost(_VHOST, "quorum")],
+                queues=[_queue("worker", _VHOST), _queue("archive", _VHOST, **{"x-delivery-limit": 1})],
+                policies=[policy],
+            ),
+            queues=[
+                _observed_queue(name, _VHOST, policy="work", operator_policy=None) for name in ("worker", "archive")
+            ],
+            exchanges=[],
+        )
+
+    before, after = capture(20), capture(5)
+    report = before.compare(after)
+    assert report.regular_policies.attributes[0].changed_fields == ("definition",)
+    assert report.policy_selections.changed == ()
+    settings = report.effective_queue_settings
+    (change,) = settings.changed
+    assert change.queue == NodeId(_VHOST, "worker", NodeKind.QUEUE, _CLUSTER)
+    assert (change.setting, change.before.value, change.after.value) == ("delivery_limit", 20, 5)
+    assert change.after.evidence == (
+        ConfigurationEvidence(ConfigurationSource.REGULAR_POLICY, "delivery-limit", 5, "work"),
+    )
+    assert settings.indeterminate
+    assert [(row.queue.name, row.setting) for row in settings.unavailable] == [
+        (queue, setting)
+        for queue in ("archive", "worker")
+        for setting in ("consumer_disconnected_timeout", "consumer_timeout")
+    ]
+    assert all(
+        row.before.uncertainties == row.after.uncertainties == (ConfigurationUncertainty.BROKER_DEFAULT_NOT_CAPTURED,)
+        for row in settings.unavailable
+    )
+
+
+def _delivery_capture(version: str, **arguments: object) -> ClusterAuditor:
+    return ClusterAuditor(
+        _capture(
+            rabbitmq_version=version,
+            queues=[_queue("worker", _VHOST, **{"x-queue-type": "quorum", **arguments})],
+            bindings=[],
+        )
+    )
+
+
+def test_effective_quorum_settings_compare_version_rules_and_derived_retry_bound() -> None:
+    before = _delivery_capture("4.2.9")
+    after = _delivery_capture(
+        "4.3.9",
+        **{
+            "x-delayed-retry-type": "failed",
+            "x-delayed-retry-min": 500,
+            "x-consumer-timeout": 120_000,
+            "x-consumer-disconnected-timeout": 60_000,
+        },
+    )
+    settings = before.compare(after).effective_queue_settings
+    assert not settings.indeterminate
+    assert [(row.setting, row.before.value, row.after.value) for row in settings.changed] == [
+        ("consumer_disconnected_timeout", None, 60_000),
+        ("consumer_timeout", None, 120_000),
+        ("delayed_retry_max", None, 500),
+        ("delayed_retry_min", None, 500),
+        ("delayed_retry_type", None, "failed"),
+        ("delivery_count_basis", "acquired", "failed"),
+    ]
+    assert all(row.before.status is ConfigurationStatus.NOT_APPLICABLE for row in settings.changed[:-1])
+    assert (
+        ConfigurationEvidence(ConfigurationSource.DERIVED, "retry_maximum_from_minimum", 500)
+        in settings.changed[2].after.evidence
+    )
+
+
+def test_effective_quorum_settings_exclude_ineffective_retry_and_strategy_requests() -> None:
+    exchange = {"x-dead-letter-exchange": "events"}
+    requests = {**exchange, "x-dead-letter-strategy": "at-least-once", "x-delayed-retry-type": "all"}
+    default = _delivery_capture("4.4.2", **exchange)
+    fallback = _delivery_capture("4.4.2", **requests)
+    enabled = _delivery_capture("4.4.2", **requests, **{"x-overflow": "reject-publish"})
+
+    assert default.compare(fallback).effective_queue_settings.changed == ()
+    settings = fallback.compare(enabled).effective_queue_settings
+    assert [(row.setting, row.before.value, row.after.value) for row in settings.changed] == [
+        ("effective_dead_letter_strategy", "at-most-once", "at-least-once"),
+        ("overflow", "drop-head", "reject-publish"),
+    ]
+    assert (
+        ConfigurationEvidence(ConfigurationSource.DERIVED, "at_least_once_fallback", "at-most-once")
+        in settings.changed[0].before.evidence
+    )
+
+
+def test_effective_quorum_settings_require_shared_quorum_queues_and_retained_evidence() -> None:
+    identity = NodeId(_VHOST, "worker", NodeKind.QUEUE, _CLUSTER)
+    queue = QueueNode(identity, "quorum", True)
+    manual = ClusterAuditor.from_topology(
+        ClusterTopology(frozenset(), frozenset({queue}), frozenset(), frozenset(), cluster_id=_CLUSTER)
+    )
+    known = _delivery_capture("4.4.2", **{"x-delivery-limit": 5})
+    unsupported = _delivery_capture("4.1.0", **{"x-delivery-limit": 9})
+    for capture, reason in (
+        (manual, ConfigurationUncertainty.CONFIGURATION_NOT_CAPTURED),
+        (unsupported, ConfigurationUncertainty.UNSUPPORTED_BROKER_VERSION),
+    ):
+        settings = known.compare(capture).effective_queue_settings
+        assert settings.changed == ()
+        (limit,) = (row for row in settings.unavailable if row.setting == "delivery_limit")
+        assert limit.before.value == 5
+        assert limit.after.uncertainties == (reason,)
+
+    classic = ClusterAuditor(_capture(rabbitmq_version="4.4.2", queues=[_queue("worker", _VHOST)], bindings=[]))
+    for before, after in ((classic, known), (known, classic)):
+        settings = before.compare(after).effective_queue_settings
+        assert settings.changed == settings.unavailable == ()
+
+
 def test_effective_queue_settings_distinguish_unavailable_from_unset() -> None:
     definitions = _capture(
         rabbitmq_version="4.2.9",
@@ -1551,14 +1672,27 @@ def test_effective_settings_keep_conflicting_dead_letter_sources_unavailable(que
     after = capture("different")
     outcome = before.compare(after).effective_queue_settings
     assert outcome.changed == ()
-    (row,) = outcome.unavailable
-    assert row.setting == "dead_letter_exchange"
+    unavailable = {row.setting: row for row in outcome.unavailable}
+    if queue_type == "quorum":
+        assert tuple(unavailable) == (
+            "consumer_disconnected_timeout",
+            "consumer_timeout",
+            "dead_letter_exchange",
+            "effective_dead_letter_strategy",
+        )
+        strategy = unavailable["effective_dead_letter_strategy"]
+        assert strategy.before.value == "at-most-once"
+        assert strategy.after.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+    else:
+        assert tuple(unavailable) == ("dead_letter_exchange",)
+    row = unavailable["dead_letter_exchange"]
     assert row.before.value == "parking"
     assert row.after.status is ConfigurationStatus.UNKNOWN
     assert row.after.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
     assert {item.value for item in row.after.evidence} == {"parking", "different"}
     assert not after.topology.edges
-    assert before.compare(ClusterAuditor.from_topology(after.topology)).effective_queue_settings.unavailable == (row,)
+    transferred = before.compare(ClusterAuditor.from_topology(after.topology)).effective_queue_settings
+    assert transferred.unavailable == outcome.unavailable
 
 
 @pytest.mark.parametrize(

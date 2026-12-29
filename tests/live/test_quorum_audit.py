@@ -106,7 +106,7 @@ def test_delivery_limit_policy_changes_on_existing_queue(
                 ),
             )
 
-        def check_audit(name: str, policy_limit: int | None, argument: int | None = None) -> None:
+        def check_audit(name: str, policy_limit: int | None, argument: int | None = None) -> ClusterAuditor:
             def selected() -> bool:
                 queue = client.queues.get(name, disable_stats=True)
                 effective = queue.effective_policy_definition
@@ -152,6 +152,7 @@ def test_delivery_limit_policy_changes_on_existing_queue(
                     ConfigurationSource.QUEUE_ARGUMENT, "x-delivery-limit", argument
                 )
                 assert argument_evidence in limit.evidence
+            return auditor
 
         def set_limit(limit: int) -> None:
             client.policies.create(
@@ -169,7 +170,7 @@ def test_delivery_limit_policy_changes_on_existing_queue(
         _probe_delivery_limit(management_api, live_vhost, "work", "before-policy", 20)
 
         set_limit(3)
-        check_audit("work", 3)
+        finite = check_audit("work", 3)
         _probe_delivery_limit(management_api, live_vhost, "work", "finite-policy", 3)
 
         declare_source("conflicting", 1)
@@ -177,7 +178,18 @@ def test_delivery_limit_policy_changes_on_existing_queue(
         _probe_delivery_limit(management_api, live_vhost, "conflicting", "conflicting-argument", 1)
 
         set_limit(-1)
-        check_audit("work", -1)
+        unlimited = check_audit("work", -1)
+        comparison = finite.compare(
+            unlimited,
+            cluster_id=finite.cluster_id or unlimited.cluster_id or f"disposable-{live_vhost}",
+            before_vhosts=[live_vhost],
+            after_vhosts=[live_vhost],
+        )
+        assert comparison.policy_selections.changed == ()
+        assert [
+            (row.queue.name, row.setting, row.before.value, row.after.value)
+            for row in comparison.effective_queue_settings.changed
+        ] == [("work", "delivery_limit", 3, -1)]
         _probe_delivery_limit(management_api, live_vhost, "work", "unlimited-policy", -1)
 
         client.policies.delete("limit")

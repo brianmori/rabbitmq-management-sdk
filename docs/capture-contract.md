@@ -347,6 +347,8 @@ archive of raw JSON: unknown model fields may already have been ignored. See
 `not_applicable`. A finding without a value is not automatically disabled or
 compliant. The [quorum audit guide](quorum-queue-auditing.md#values-and-evidence)
 defines the current result contract and setting-specific policy resolution.
+The [quorum delivery comparison](capture-comparison.md#compare-quorum-delivery-configuration)
+uses this retained evidence for saved captures and topology-only replay.
 See [queue limits and retention](queue-limits.md#read-capture-evidence) for
 the field presence and effective policy evidence used by the limits audit.
 See the [vhost permissions and limits inventory](vhost-permissions.md) for
