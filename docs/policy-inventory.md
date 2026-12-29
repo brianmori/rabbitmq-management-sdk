@@ -410,6 +410,9 @@ the queue's cluster and vhost.
 | `PolicyCondition.byte_limit_at_most(limit)` | The effective byte limit is configured and at or below the supplied nonnegative integer. Streams use their effective byte retention limit. |
 | `PolicyCondition.dead_letter_exchange_is(exchange_id)` | The configured dead-letter exchange has the specified identity. Use `""` as the default exchange name. |
 
+For delivery limits, retry, timeouts and dead lettering on quorum queues,
+see [quorum delivery policy contracts](#check-quorum-delivery-policy-contracts).
+
 The byte and exchange predicates use the queue's resolved configuration.
 [Queue limits](queue-limits.md) explains the precedence of policy and
 declaration inputs. A matching configured name satisfies the dead-letter
@@ -485,3 +488,78 @@ after file replay or trusted `from_topology()` transfer.
 Pass the same batch as `policy_contracts` when comparing captures to inspect
 each contract's before and after verdicts along with each condition's evidence.
 [Offline comparison example](capture-comparison.md#compare-policy-contract-outcomes)
+
+## Check quorum delivery policy contracts
+
+A queue can keep selecting the same policy while its delivery limit changes
+from 5 to unlimited. Combine `selects_policy(...)` with
+`delivery_limit_at_most(5)` to catch that change. The selection still
+satisfies its condition, but the unlimited value violates the contract.
+
+These four conditions read the queue's [resolved quorum settings](quorum-queue-auditing.md#values-and-evidence).
+
+| Constructor | Requirement |
+| --- | --- |
+| `PolicyCondition.delivery_limit_at_most(limit)` | The effective delivery limit is finite and at most `limit`. Any negative captured value means unlimited. |
+| `PolicyCondition.delayed_retry_type_is(retry_type)` | The effective retry selector equals `disabled`, `all`, `failed`, or `returned`. A requested selector can resolve to `disabled` without a positive retry minimum. |
+| `PolicyCondition.consumer_timeout_at_most(timeout_ms)` | The queue's acknowledgement timeout in milliseconds is at most `timeout_ms`. The disconnected-consumer timeout is a separate setting. |
+| `PolicyCondition.dead_letter_strategy_is(strategy)` | The effective strategy equals `disabled`, `at-most-once`, or `at-least-once`. Dead lettering is disabled when no dead-letter exchange is configured. Incompatible overflow can reduce `at-least-once` to `at-most-once`. |
+
+Both ceilings accept nonnegative integers, including zero. Invalid choices,
+negative ceilings and booleans raise `TopologyValidationError`.
+
+Run this example from the repository root with the SDK installed. The
+[RabbitMQ 4.4.2 capture](../tests/integration/quorum-configuration/4.4.2/README.md#what-the-fixtures-record)
+shows an operator policy setting the effective delivery limit to 25. The
+contract allows at most 20.
+
+```python
+import json
+from pathlib import Path
+
+from rabbitmq_management_sdk import ClusterAuditor, ExchangeResponse, QueueResponse
+from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
+from rabbitmq_management_sdk.topology import ConfigurationValue, NodeId, NodeKind, PolicyCondition, PolicyContract
+
+path = Path("tests/integration/quorum-configuration/4.4.2/operator-configuration.json")
+capture = json.loads(path.read_text(encoding="utf-8"))
+auditor = ClusterAuditor(
+    ClusterDefinitionsResponse.model_validate(capture["definitions"]),
+    queues=[QueueResponse.model_validate(row) for row in capture["queues"]],
+    exchanges=[ExchangeResponse.model_validate(row) for row in capture["exchanges"]],
+)
+queue = NodeId("captured", "configured", NodeKind.QUEUE, auditor.cluster_id)
+contract = PolicyContract(
+    "Worker delivery",
+    queue,
+    (
+        PolicyCondition.delivery_limit_at_most(20),
+        PolicyCondition.delayed_retry_type_is("returned"),
+        PolicyCondition.consumer_timeout_at_most(120_000),
+        PolicyCondition.dead_letter_strategy_is("disabled"),
+    ),
+)
+(result,) = auditor.evaluate_policy_contracts([contract])
+for row in result.conditions:
+    if isinstance(row.evidence, ConfigurationValue):
+        print(row.condition.kind, row.evidence.value, row.verdict)
+print(result.contract.name, result.verdict)
+```
+
+```text
+delivery_limit_at_most 25 violated
+delayed_retry_type_is returned satisfied
+consumer_timeout_at_most 120000 satisfied
+dead_letter_strategy_is disabled satisfied
+Worker delivery violated
+```
+
+The conditions require a quorum queue. Classic queues and streams yield
+`not_applicable` evidence and a violation. On 4.2, delayed retry and the
+queue-owned timeout are also inapplicable, even when the capture contains a
+[legacy channel timeout](quorum-queue-configuration.md#related-43-behavior-changes).
+An unknown setting leaves the condition `undetermined`, including when a
+global timeout default was omitted or selected and effective policies
+disagree. Inspect the setting's `evidence` and `uncertainties` for the cause.
+The verdict describes captured configuration. Use [dead-letter coverage](dead-letter-coverage.md)
+to check whether a configured exchange can route a message.

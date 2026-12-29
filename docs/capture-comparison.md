@@ -624,6 +624,11 @@ An observation-only queue can satisfy a selection condition. A topology-only
 auditor can supply the evidence retained on its graph after trusted transfer.
 [Policy contract rules](policy-inventory.md#check-caller-defined-policy-contracts)
 
+The same `policy_contracts` batch accepts [quorum delivery conditions](policy-inventory.md#check-quorum-delivery-policy-contracts).
+For example, a change from a delivery limit of 5 to unlimited changes
+`PolicyCondition.delivery_limit_at_most(5)` from `satisfied` to `violated`,
+even when the queue still selects the same policy.
+
 ## Review effective changes after a policy edit
 
 A queue can keep selecting `retention` while its effective message TTL drops

@@ -1310,7 +1310,18 @@ def test_compare_quorum_delivery_after_saved_bundle_and_trusted_graph_transfer(
         return AuditCapture.load(path)
 
     before, after = saved("configuration.json"), saved("operator-configuration.json")
-    settings = compare_captures(before, after, cluster_id="broker").effective_queue_settings
+    contract = PolicyContract(
+        "delivery requirements",
+        NodeId("captured", "configured", NodeKind.QUEUE),
+        (
+            PolicyCondition.delivery_limit_at_most(20),
+            PolicyCondition.delayed_retry_type_is("all"),
+            PolicyCondition.consumer_timeout_at_most(120_000),
+            PolicyCondition.dead_letter_strategy_is("disabled"),
+        ),
+    )
+    comparison = compare_captures(before, after, cluster_id="broker", policy_contracts=[contract])
+    settings = comparison.effective_queue_settings
     assert [(row.setting, row.before.value, row.after.value) for row in settings.changed] == [
         ("delayed_retry_max", 30_000, 8_000),
         ("delayed_retry_type", "all", "returned"),
@@ -1328,11 +1339,24 @@ def test_compare_quorum_delivery_after_saved_bundle_and_trusted_graph_transfer(
     assert timeout.before.value == 60_000
     assert timeout.after.uncertainties == (ConfigurationUncertainty.BROKER_DEFAULT_NOT_CAPTURED,)
 
+    (outcome,) = comparison.policy_contracts
+    assert outcome.contract.queue == limit.queue
+    assert outcome.before.verdict is RoutingVerdict.SATISFIED
+    assert outcome.after.verdict is RoutingVerdict.VIOLATED
+    assert outcome.after.result is not None
+    cap, retry, consumer_timeout, strategy = outcome.after.result.conditions
+    assert cap.verdict is retry.verdict is RoutingVerdict.VIOLATED
+    assert cap.evidence == limit.after
+    assert retry.evidence == settings.changed[1].after
+    assert consumer_timeout.verdict is strategy.verdict is RoutingVerdict.SATISFIED
+
     left, right = (
         ClusterAuditor.from_topology(pickle.loads(pickle.dumps(bundle.to_auditor().topology)))
         for bundle in (before, after)
     )
-    transferred = left.compare(right, cluster_id="broker").effective_queue_settings
+    replayed = left.compare(right, cluster_id="broker", policy_contracts=[contract])
+    assert replayed.policy_contracts == comparison.policy_contracts
+    transferred = replayed.effective_queue_settings
     assert transferred.changed == settings.changed
     assert transferred.unavailable == settings.unavailable
     gap = (ComparisonGap.DEFINITIONS_NOT_CAPTURED,)

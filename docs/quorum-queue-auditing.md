@@ -23,7 +23,8 @@ quorum node without this metadata produces unknown settings.
 
 Use [capture comparison](capture-comparison.md#compare-quorum-delivery-configuration)
 to see which queues changed effective delivery settings after a policy edit
-or broker upgrade.
+or broker upgrade. Use [quorum delivery policy contracts](policy-inventory.md#check-quorum-delivery-policy-contracts)
+to check whether a queue meets your delivery requirements in either capture.
 
 ## Values and evidence
 

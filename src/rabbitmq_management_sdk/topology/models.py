@@ -548,9 +548,13 @@ class StreamInitialOffset(ConfigurationValue[int]):
                 raise TopologyValidationError(f"StreamInitialOffset.{name} value must be an integer")
 
 
+_QUORUM_RETRY_TYPES = frozenset({"disabled", "all", "failed", "returned"})
+_EFFECTIVE_DEAD_LETTER_STRATEGIES = frozenset({"disabled", "at-most-once", "at-least-once"})
+
+
 @dataclass(frozen=True, slots=True)
 class QuorumDeliveryConfiguration:
-    """Queue-level delivery configuration supported for captured 4.2/4.3.
+    """Queue-level delivery configuration for captured RabbitMQ 4.2, 4.3, and 4.4.
 
     Timeouts and retry bounds use milliseconds. Consumer-level overrides and
     runtime activity are outside this value. Missing global timeout settings
@@ -610,12 +614,12 @@ class QuorumDeliveryConfiguration:
                 if setting.value < minimum:
                     raise TopologyValidationError(f"QuorumDeliveryConfiguration.{name} has an invalid duration")
         domains = {
-            "configured_retry_type": {"disabled", "all", "failed", "returned"},
-            "delayed_retry_type": {"disabled", "all", "failed", "returned"},
+            "configured_retry_type": _QUORUM_RETRY_TYPES,
+            "delayed_retry_type": _QUORUM_RETRY_TYPES,
             "delivery_count_basis": {"acquired", "failed"},
             "dead_letter_strategy": {"at-most-once", "at-least-once"},
             "overflow": {"drop-head", "reject-publish"},
-            "effective_dead_letter_strategy": {"disabled", "at-most-once", "at-least-once"},
+            "effective_dead_letter_strategy": _EFFECTIVE_DEAD_LETTER_STRATEGIES,
         }
         for name, domain in domains.items():
             if (value := getattr(self, name).value) is not None and value not in domain:

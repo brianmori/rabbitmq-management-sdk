@@ -26,7 +26,12 @@ from rabbitmq_management_sdk.topology import (
     ConfigurationSource,
     ConfigurationStatus,
     ConfigurationUncertainty,
+    NodeId,
+    NodeKind,
+    PolicyCondition,
+    PolicyContract,
     QuorumConfigurationIssue,
+    RoutingVerdict,
 )
 
 if TYPE_CHECKING:
@@ -179,22 +184,33 @@ def test_delivery_limit_policy_changes_on_existing_queue(
 
         set_limit(-1)
         unlimited = check_audit("work", -1)
-        comparison = finite.compare(
-            unlimited,
-            cluster_id=finite.cluster_id or unlimited.cluster_id or f"disposable-{live_vhost}",
-            before_vhosts=[live_vhost],
-            after_vhosts=[live_vhost],
-        )
-        assert comparison.policy_selections.changed == ()
-        assert [
-            (row.queue.name, row.setting, row.before.value, row.after.value)
-            for row in comparison.effective_queue_settings.changed
-        ] == [("work", "delivery_limit", 3, -1)]
+        _check_limit_comparison(finite, unlimited, live_vhost)
         _probe_delivery_limit(management_api, live_vhost, "work", "unlimited-policy", -1)
 
         client.policies.delete("limit")
         check_audit("work", None)
         _probe_delivery_limit(management_api, live_vhost, "work", "after-removal", 20)
+
+
+def _check_limit_comparison(finite: ClusterAuditor, unlimited: ClusterAuditor, vhost: str) -> None:
+    contract = PolicyContract(
+        "bounded deliveries", NodeId(vhost, "work", NodeKind.QUEUE), (PolicyCondition.delivery_limit_at_most(3),)
+    )
+    comparison = finite.compare(
+        unlimited,
+        cluster_id=finite.cluster_id or unlimited.cluster_id or f"disposable-{vhost}",
+        before_vhosts=[vhost],
+        after_vhosts=[vhost],
+        policy_contracts=[contract],
+    )
+    assert comparison.policy_selections.changed == ()
+    assert [
+        (row.queue.name, row.setting, row.before.value, row.after.value)
+        for row in comparison.effective_queue_settings.changed
+    ] == [("work", "delivery_limit", 3, -1)]
+    (outcome,) = comparison.policy_contracts
+    assert outcome.before.verdict is RoutingVerdict.SATISFIED
+    assert outcome.after.verdict is RoutingVerdict.VIOLATED
 
 
 def _probe_delivery_limit(api: ManagementAPI, vhost: str, queue: str, payload: str, limit: int) -> None:
@@ -254,3 +270,9 @@ def test_audit_reports_broker_dead_letter_and_overflow_fallback(live_client: Rab
     assert result.configuration.dead_letter_strategy.value == "at-least-once"
     assert result.configuration.effective_dead_letter_strategy.value == "at-most-once"
     assert QuorumConfigurationIssue.AT_LEAST_ONCE_FALLBACK in result.issues
+    contract = PolicyContract(
+        "required strategy", result.queue, (PolicyCondition.dead_letter_strategy_is(DeadLetterStrategy.AT_LEAST_ONCE),)
+    )
+    (outcome,) = auditor.evaluate_policy_contracts([contract])
+    assert outcome.verdict is RoutingVerdict.VIOLATED
+    assert outcome.conditions[0].evidence == result.configuration.effective_dead_letter_strategy
