@@ -63,6 +63,16 @@ unless an existing routing-evidence requirement applies. Contradictory effective
 policy evidence remains unknown. Invalid explicit selected-policy references
 remain topology parsing errors.
 
+An effective policy can fill a missing selector only when its value is
+consistent with the known selection. For example, if a regular policy sets a
+delivery limit of 5 and the operator selector is missing, an effective limit of
+3 is possible. A limit of 10, unlimited deliveries or an effective map that
+omits the limit conflicts with the selection. The audit retains the evidence
+and reports `conflicting_evidence`. The comparison lists the setting as
+`unavailable`, and a delivery-limit condition is `undetermined`. The same
+check respects the higher retry minimum and lower retry maximum when merging
+regular and operator policies.
+
 To look up which captured resources selected a declaration, use the
 [policy inventory](policy-inventory.md). It reads selection field presence
 independently of setting resolution.

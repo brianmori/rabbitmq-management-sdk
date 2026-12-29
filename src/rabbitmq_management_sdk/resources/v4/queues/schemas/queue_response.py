@@ -34,7 +34,7 @@ class QuorumQueueResponse(RabbitMQResponse):
     queue_type: Literal["quorum"] = Field(alias="x-queue-type")
     message_ttl: StrictInt | None = Field(None, alias="x-message-ttl")
     expires: StrictInt | None = Field(None, alias="x-expires")
-    delivery_limit: int | None = Field(None, alias="x-delivery-limit")
+    delivery_limit: StrictInt | None = Field(None, alias="x-delivery-limit")
     dead_letter_exchange: str | None = Field(None, alias="x-dead-letter-exchange")
     dead_letter_routing_key: str | None = Field(None, alias="x-dead-letter-routing-key")
     dead_letter_strategy: str | None = Field(None, alias="x-dead-letter-strategy")
@@ -46,10 +46,10 @@ class QuorumQueueResponse(RabbitMQResponse):
     # Older brokers can echo arbitrary JSON for this formerly unknown argument.
     member_placement_tag: JsonValue = Field(None, alias="x-member-placement-tag")
     delayed_retry_type: DelayedRetryType | None = Field(None, alias="x-delayed-retry-type")
-    delayed_retry_min: int | None = Field(None, alias="x-delayed-retry-min")
-    delayed_retry_max: int | None = Field(None, alias="x-delayed-retry-max")
-    consumer_timeout: int | None = Field(None, alias="x-consumer-timeout")
-    consumer_disconnected_timeout: int | None = Field(None, alias="x-consumer-disconnected-timeout")
+    delayed_retry_min: StrictInt | None = Field(None, alias="x-delayed-retry-min")
+    delayed_retry_max: StrictInt | None = Field(None, alias="x-delayed-retry-max")
+    consumer_timeout: StrictInt | None = Field(None, alias="x-consumer-timeout")
+    consumer_disconnected_timeout: StrictInt | None = Field(None, alias="x-consumer-disconnected-timeout")
 
 
 class StreamQueueResponse(RabbitMQResponse):

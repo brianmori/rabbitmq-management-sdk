@@ -830,6 +830,8 @@ and setting. Each row has a `before` and an `after` with separate
 `declared_argument` and `observed_argument` values. For segment size,
 inspect each side's `evidence` for the selected policy name and current
 policy values. A policy can legitimately differ from the declaration.
+If either policy source reports a null or malformed size, the row appears
+in `unavailable` even if the other source provides an integer.
 
 The three collections can overlap.
 

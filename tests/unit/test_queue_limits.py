@@ -536,6 +536,30 @@ def test_segment_size_retains_both_arguments_and_current_policy_without_inferrin
     assert stream.status is StreamRetentionStatus.MISSING
 
 
+@pytest.mark.parametrize("value", [None, -1, True, "[redacted 1]"])
+@pytest.mark.parametrize("source", ["selected", "effective"])
+def test_invalid_stream_policy_size_remains_unavailable_with_other_evidence(value: object, source: str) -> None:
+    key = "stream-max-segment-size-bytes"
+    auditor = _audit(
+        "stream",
+        regular={key: value if source == "selected" else 100},
+        observed_fields={
+            "policy": "regular",
+            "effective_policy_definition": {key: value if source == "effective" else 100},
+        },
+    )
+    comparison = auditor.compare(auditor, cluster_id="broker").stream_configuration_evidence
+    assert comparison.indeterminate and not comparison.changed
+    (row,) = comparison.unavailable
+    assert row.setting == "stream_max_segment_size_bytes"
+    expected = ConfigurationUncertainty.CAPTURED_NULL if value is None else ConfigurationUncertainty.INVALID_VALUE
+    assert expected in row.after.uncertainties
+    assert {item.value for item in row.after.evidence} == (
+        {100, value} if value is None or type(value) is int else {100}
+    )
+    assert "redacted" not in repr(row)
+
+
 @pytest.mark.parametrize("offset", [0, 42, 9007199254740993, 2**62 - 1])
 def test_stream_initial_offset_keeps_exact_declaration_and_observation(offset: int) -> None:
     arguments = {"x-queue-type": "stream", "x-max-age": "2h", "x-stream-initial-offset": offset}

@@ -180,6 +180,14 @@ queue expiry. Both fields accept integer durations or explicit nulls and
 reject booleans. A wire dump with `by_alias=True` and `exclude_unset=True`
 preserves explicit nulls and omits absent keys.
 
+By default, both `ExportQueueArguments` and `QuorumQueueResponse` require
+integers or explicit nulls for `x-delivery-limit`, `x-delayed-retry-min`,
+`x-delayed-retry-max`, `x-consumer-timeout` and
+`x-consumer-disconnected-timeout`. Booleans, floats and numeric strings
+fail validation. This prevents a captured `true` from satisfying a
+[delivery limit of one](policy-inventory.md#check-quorum-delivery-policy-contracts).
+The definitions argument model is shared across queue types.
+
 `StreamQueueResponse.initial_offset` preserves the echoed JSON value in
 queue reads with or without statistics. A supported declaration echoes an
 integer. Older brokers can echo other JSON under the same key. In

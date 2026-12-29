@@ -18,7 +18,11 @@ from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import (
 )
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeArgumentsResponse
 from rabbitmq_management_sdk.resources.v4.policies.schemas.policy_response import PolicyDefinitionResponse
-from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import ClassicQueueResponse, QueueResponse
+from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import (
+    ClassicQueueResponse,
+    QueueResponse,
+    QuorumQueueResponse,
+)
 
 pytestmark = pytest.mark.unit
 
@@ -209,6 +213,28 @@ def test_strict_validation_is_honored_at_every_entry_point(
     with pytest.raises(ValidationError) as error:
         validate(strict=True)
     assert error.value.errors()[0]["type"] == "int_type"
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "x-delivery-limit",
+        "x-delayed-retry-min",
+        "x-delayed-retry-max",
+        "x-consumer-timeout",
+        "x-consumer-disconnected-timeout",
+    ],
+)
+@pytest.mark.parametrize("model", [ExportQueueArguments, QuorumQueueResponse])
+def test_quorum_delivery_arguments_require_captured_integers(
+    key: str, model: type[ExportQueueArguments] | type[QuorumQueueResponse]
+) -> None:
+    for invalid in (True, False, 1.0, "1"):
+        with pytest.raises(ValidationError, match=key):
+            model.model_validate({"x-queue-type": "quorum", key: invalid})
+    for valid in (None, 0, 123):
+        raw = {"x-queue-type": "quorum", key: valid}
+        assert model.model_validate_json(json.dumps(raw)).model_dump(by_alias=True, exclude_unset=True) == raw
 
 
 @pytest.mark.parametrize("json_mode", [False, True])

@@ -20,6 +20,7 @@ from rabbitmq_management_sdk.topology.models import (
 )
 from rabbitmq_management_sdk.topology.ordering import node_sort_key
 from rabbitmq_management_sdk.topology.queue_configuration import (
+    _SEGMENT_SIZE_KEY,
     _default,
     _derived,
     _entry,
@@ -52,7 +53,6 @@ _NOT_APPLICABLE: ConfigurationValue[Never] = ConfigurationValue(
 _OFFSET_NOT_APPLICABLE = StreamInitialOffset(status=ConfigurationStatus.NOT_APPLICABLE, uncertainties=())
 _STANDARD_TYPES = frozenset({"classic", "quorum", "stream"})
 _STREAM_INITIAL_OFFSET_KEY = "x-stream-initial-offset"
-_SEGMENT_SIZE_KEY = "stream-max-segment-size-bytes"
 
 
 def _stream_age_ms(setting: _Value) -> ConfigurationValue[int]:

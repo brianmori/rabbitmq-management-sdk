@@ -107,10 +107,14 @@ These sequential requests extend the capture window.
   effective definition is compared as a whole, including an empty map.
   If neither read supplies a field, the gap remains.
 - Each vhost listing must match the cluster listing's queue names in that
-  vhost. The collector checks queue type, argument type, durability,
-  auto-delete and available exclusivity evidence. Conflicting policy values,
-  changed queue sets, invalid pages or failed requests raise `AuditCaptureError`.
-  Retry the entire capture during a quieter window.
+  vhost. The collector checks queue type, durability, auto-delete, available
+  exclusivity evidence and the full set of arguments retained by the queue
+  response models. An added, removed or changed argument can indicate a queue
+  was recreated between reads. An explicit null differs from an omitted key.
+  Declaration or policy conflicts, changed queue sets, invalid pages and
+  failed requests raise `AuditCaptureError`. Retry the entire capture during
+  a quieter window. Replacement with an identical declaration can still go
+  undetected.
 - Only the three policy fields can be added. The original queue order,
   arguments and quorum membership come from the cluster read. Exchange
   observations and policy declarations are unchanged. Normal sanitization
@@ -130,6 +134,12 @@ counters, and the queue names and fields supplied by that read. An empty
 list means the cluster rows needed no extra reads. An empty `supplemented`
 list on a read means it added no usable fields. Version 1 omits this manifest
 field and the Python attribute is `None`.
+
+Version 2 validates the read windows in acquisition order. Definitions come
+first, then the cluster queue and exchange listings, followed by each
+supplemental vhost listing in manifest order. Each read must finish at or
+after its start. The next read may start at the same instant or later.
+Collection and replay reject overlapping or reversed windows.
 
 The manifest records the cluster-wide request paths,
 the UTC start and finish of each endpoint read, the broker's cluster ID and
@@ -166,9 +176,9 @@ with `AuditCaptureError` before returning a capture for replay.
   [4.2.9 version metadata](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit.erl#L1395-L1457),
   [4.3.8 version metadata](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit.erl#L1394-L1456).
 - A manifest version attributed to the definitions must match their resolved
-  version. [Legacy branded manifests](#replay-legacy-branded-product-versions)
-  can retain a matching product claim when definitions supply no broker
-  version. Collection checks the captured overview against the resolved
+  version. Only [legacy version 1 manifests](#replay-legacy-branded-product-versions)
+  can retain a matching branded product claim when definitions supply no
+  broker version. Collection checks the captured overview against the resolved
   version when both exist. Loading also checks any overview claim in the
   manifest against the definitions. Disagreement raises `AuditCaptureError`.
 
