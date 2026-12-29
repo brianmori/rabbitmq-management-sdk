@@ -230,7 +230,12 @@ an `apply_to` scope of `all`. The audit uses the queue policy exclusions shared
 by RabbitMQ 4.2, 4.3, and 4.4 and compares the settings below.
 [RabbitMQ 4.2.9 applicability check](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_queue_type.erl#L426-L432),
 [4.2.9 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.2.9/deps/rabbit/src/rabbit_stream_queue.erl#L1412-L1423),
-[4.3.8 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_stream_queue.erl#L1418-L1432).
+[4.3.8 stream policy exclusions](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_stream_queue.erl#L1418-L1432),
+[4.4.2 regular and operator policy matching](https://github.com/rabbitmq/rabbitmq-server/blob/v4.4.2/deps/rabbit/src/rabbit_policy.erl#L148-L199).
+
+The [queue type exclusions](../src/rabbitmq_management_sdk/topology/_policy_eligibility.py)
+also apply when [resolving routes](topology-graph-construction.md#policy-selection-and-incomplete-captures)
+and [queue settings](queue-limits.md#read-capture-evidence) without broker selections.
 
 | Resource types | Policy keys |
 | --- | --- |

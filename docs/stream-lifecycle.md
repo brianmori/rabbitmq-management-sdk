@@ -70,6 +70,11 @@ scope, priority, and definition.
 }
 ```
 
+The helper requires both a positive duration and a nonnegative integer byte
+limit. Zero bytes is a valid input. Booleans, numeric strings and floats are
+invalid byte limits. Invalid settings raise `RabbitMQError` before the first
+HTTP request.
+
 The priority can be a finite integer or fraction. An existing policy with
 the same name must already use the generated exact pattern, stream scope,
 and supplied priority. The helper updates only

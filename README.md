@@ -105,6 +105,10 @@ with RabbitMQClient(Config(host="localhost", username="guest", password="guest")
     print(scoped_client.version)
 ```
 
+Set `Config.host` to a hostname or IP address and supply the port separately.
+For IPv6, both `host="::1"` and `host="[::1]"` produce the same management URL.
+With the default port and plain HTTP, `Config.base_url` is `http://[::1]:15672/api`.
+
 > The broker must be reachable when the client is constructed (that is when version detection runs).
 > If `/api/overview` is unavailable or its `rabbitmq_version` field is unusable, pin the version with
 > `Config(..., version_override=RabbitMQVersion.parse("4.3.0"))`.

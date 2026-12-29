@@ -23,6 +23,14 @@ if TYPE_CHECKING:
     from types import TracebackType
 
 
+def _management_origin(host: str, port: int, *, tls: bool) -> httpx2.URL:
+    """Build the origin from separate components so IPv6 literals are bracketed once."""
+    try:
+        return httpx2.URL(scheme="https" if tls else "http", host=host, port=port)
+    except httpx2.InvalidURL as exc:
+        raise TransportError("Invalid RabbitMQ management URL") from exc
+
+
 class Httpx2Adapter:
     """HTTP adapter implementation using HTTPX2.
 
@@ -42,14 +50,9 @@ class Httpx2Adapter:
         transport: httpx2.BaseTransport | None = None,
     ) -> None:
 
-        scheme = "http"
-        if ssl_context:
-            scheme = "https"
-        base_url = f"{scheme}://{host}:{port}"
-
         to = timeout or TimeoutConfig()
         self._client = httpx2.Client(
-            base_url=base_url,
+            base_url=_management_origin(host, port, tls=ssl_context is not None),
             timeout=httpx2.Timeout(
                 connect=to.connect,
                 read=to.read,
@@ -104,6 +107,8 @@ class Httpx2Adapter:
             raise RMQTimeoutError(f"Request timed out: {method.upper()} {path}") from e
         except httpx2.NetworkError as e:
             raise RMQConnectionError(f"Network error: {method.upper()} {path}") from e
+        except httpx2.InvalidURL as e:
+            raise TransportError("Invalid HTTP request URL") from e
         except httpx2.HTTPError as e:
             raise TransportError(f"HTTP error: {method.upper()} {path}") from e
 

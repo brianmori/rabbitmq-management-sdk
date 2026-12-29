@@ -146,6 +146,12 @@ password hashes, removes descriptive vhost metadata and observation statistics,
 and retains the global identity parameters and the runtime components used by
 the audit. Grants and their patterns are retained for the permissions audit.
 
+Collection and `AuditCapture.load()` both strip the
+[quorum runtime statistics](resource-models.md#response-parsing) from queue
+observations. These include priority counts, delayed-message counts and
+timestamps, and the `delayed_retry` display string. Queue arguments, effective
+policy definitions and quorum membership remain available for replay.
+
 Shovel URIs keep the authority, vhost, and failover sequence needed by the
 topology parser. Userinfo, unrelated query options, and malformed URI text
 are removed. AMQP 1.0 retains the vhost from the `hostname` query option when
@@ -164,7 +170,9 @@ older brokers. An omitted offset stays absent when saving and replaying the
 bundle. Definitions retain literal custom argument keys and the original
 `x-max-age` spelling. When two captures of the same queue contain different
 offset declarations, `compare_captures()` reports `arguments` as a changed
-queue attribute. [Capture comparison](capture-comparison.md)
+queue attribute. Normalized stream configuration keeps integer and null
+evidence from both sources for topology-only replay.
+[Stream offset evidence](queue-limits.md#read-captured-stream-initial-offsets) · [Capture comparison](capture-comparison.md)
 
 For RabbitMQ 4.4 quorum member placement, retain `x-member-placement-tag` in
 queue arguments and `member-placement-tag` in regular and operator policy
@@ -265,6 +273,7 @@ temporary queues. [Declaration compatibility](declaration-compatibility.md).
 | Queue argument map or policy sections are omitted | The limits audit leaves affected settings unknown unless other captured evidence resolves them. |
 | A quorum observation omits `x-message-ttl` or `x-expires` | Earlier serializers dropped these fields. If the definitions argument map was also omitted, the corresponding limit remains unknown. Replay can recover values from raw observations that still contain them. |
 | A current stream policy reports `stream-max-segment-size-bytes` | The stream retention audit preserves the policy value as evidence. The applied setting requires creation-time or runtime configuration evidence. |
+| A stream observation omits `x-stream-initial-offset` | The observed input is `unset`. An unavailable matching observation gives `observations_not_captured`, and an explicit null gives `captured_null`. This input evidence is retained independently of version applicability. |
 | Dynamic shovel `ack-mode` is omitted versus explicitly null | Omission can use the documented default for a captured 4.2, 4.3, or 4.4 version and supported protocols. Explicit null is invalid evidence. |
 
 These are field-specific meanings, not a universal null convention. Inspect the

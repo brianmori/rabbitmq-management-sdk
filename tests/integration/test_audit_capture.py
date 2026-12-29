@@ -119,6 +119,48 @@ def _page(request: httpx2.Request, rows: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+def test_capture_and_replay_strip_quorum_stats_but_preserve_configuration(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    stats = {
+        "messages": 3,
+        "messages_by_priority": {"5": 2},
+        "messages_active_priorities": 1,
+        "messages_delayed": 1,
+        "next_delayed_at": 1000,
+        "last_delayed_at": 1000,
+        "delayed_retry": "all (min: 1000ms, max: 1000ms)",
+    }
+    queue = _queue("work", "v", **{"x-queue-type": "quorum", "x-delayed-retry-min": 1000})
+    observation = {
+        **queue,
+        "type": "quorum",
+        "node": "rabbit@a",
+        "state": "running",
+        "members": ["rabbit@a"],
+        "effective_policy_definition": {"delayed-retry-min": 1000},
+    }
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json={"rabbitmq_version": "4.4.2", "queues": [queue]})
+        rows = [{**observation, **stats}] if request.url.path == "/api/queues" else []
+        return httpx2.Response(200, json=_page(request, rows))
+
+    path = tmp_path / "capture.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture().save(path)
+    bundle = json.loads(path.read_bytes())
+    assert bundle["queues"] == [observation]
+
+    # Older bundles can still contain the runtime fields.
+    bundle["queues"][0].update(stats)
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    replay = tmp_path / "replay.json"
+    AuditCapture.load(path).save(replay)
+    assert json.loads(replay.read_bytes())["queues"] == [observation]
+
+
 @pytest.mark.parametrize(
     ("version", "offsets", "typed_offset"),
     [

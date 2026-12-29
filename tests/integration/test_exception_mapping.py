@@ -143,6 +143,14 @@ def test_other_http_failures_raise_sdk_transport_error(error_type: type[httpx2.H
 
 
 @pytest.mark.integration
+def test_invalid_request_url_raises_sdk_transport_error() -> None:
+    with _adapter_for() as adapter, pytest.raises(TransportError) as exc_info:
+        adapter.request(method="GET", path="/api/queues/invalid\nhost")
+
+    assert isinstance(exc_info.value.__cause__, httpx2.InvalidURL)
+
+
+@pytest.mark.integration
 def test_redirect_limit_raises_sdk_transport_error() -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         return httpx2.Response(302, headers={"Location": "/api/loop"})

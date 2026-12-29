@@ -187,6 +187,14 @@ def test_stream_redeclaration_with_equivalent_max_age_preserves_original_spellin
     assert queue_id not in {change.identity for change in comparison.queues.attributes}
 
 
+def test_stream_retention_preserves_zero_byte_limit(live_client: RabbitMQClient) -> None:
+    live_client.queues.create("history", QueueRequest(arguments=StreamQueueRequest()))
+    live_client.policies.set_stream_retention(
+        "retention", stream_name="history", max_age="1D", max_length_bytes=0, priority=1
+    )
+    assert live_client.policies.get("retention").definition.max_length_bytes == 0
+
+
 def test_stream_retention_age_syntax(
     live_client: RabbitMQClient, live_vhost: str, management_api: ManagementAPI
 ) -> None:

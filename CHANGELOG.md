@@ -7,6 +7,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Prevent dead-letter arguments and policies on streams from creating false
+  routes and message loops in topology audits.
+- Exclude policies with unsupported settings for a queue type when checking
+  whether missing selections could affect routes or queue limits.
+- Validate both retention settings before `set_stream_retention()` sends any
+  HTTP requests. Byte limits must be nonnegative integers.
+- Strip quorum priority and delayed-message statistics when collecting and
+  loading audit captures.
+- Accept raw and bracketed IPv6 management hosts and report invalid URLs as
+  `TransportError`.
+
 ## [0.10.0] - 2026-12-27
 
 ### Added

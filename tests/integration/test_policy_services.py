@@ -207,7 +207,10 @@ def test_operator_policy_manager_uses_operator_endpoints() -> None:
 @pytest.mark.integration
 @pytest.mark.parametrize("strict", [False, True], ids=["compatibility", "strict"])
 @pytest.mark.parametrize("priority", [12, 12.5], ids=["integer", "fractional"])
-def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: bool, priority: int | float) -> None:
+@pytest.mark.parametrize("byte_limit", [0, 200])
+def test_stream_retention_put_preserves_literal_policy_definition_keys(
+    strict: bool, priority: int | float, byte_limit: int
+) -> None:
     definition = {
         "max-age": "1D",
         "max-length-bytes": 100,
@@ -241,13 +244,13 @@ def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: b
             )
         assert json.loads(request.content) == {
             **scope,
-            "definition": {**definition, "max-age": "7D", "max-length-bytes": 200},
+            "definition": {**definition, "max-age": "7D", "max-length-bytes": byte_limit},
         }
         return httpx2.Response(204)
 
     with _adapter(httpx2.MockTransport(handler)) as adapter:
         PolicyManager(adapter, "team%2Feu", strict).set_stream_retention(
-            "retention%eu", stream_name="orders.eu", max_age="7D", max_length_bytes=200, priority=priority
+            "retention%eu", stream_name="orders.eu", max_age="7D", max_length_bytes=byte_limit, priority=priority
         )
 
     assert calls == [
@@ -258,9 +261,22 @@ def test_stream_retention_put_preserves_literal_policy_definition_keys(strict: b
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(("max_age", "priority"), [("7d", 20), ("7D", float("inf"))], ids=["age", "priority"])
+@pytest.mark.parametrize(
+    ("max_age", "byte_limit", "priority"),
+    [
+        pytest.param("7d", 100, 20, id="age"),
+        pytest.param(None, 100, 20, id="missing-age"),
+        pytest.param("7D", 100, float("inf"), id="priority"),
+        pytest.param("7D", -1, 20, id="negative"),
+        pytest.param("7D", False, 20, id="false"),
+        pytest.param("7D", True, 20, id="true"),
+        pytest.param("7D", 1.0, 20, id="float"),
+        pytest.param("7D", "100", 20, id="string"),
+        pytest.param("7D", None, 20, id="missing-limit"),
+    ],
+)
 def test_stream_retention_rejects_invalid_settings_before_requesting_anything(
-    max_age: str, priority: int | float
+    max_age: str, byte_limit: int, priority: int | float
 ) -> None:
     def handler(request: httpx2.Request) -> httpx2.Response:
         pytest.fail(f"Unexpected {request.method} request to {request.url.path}")
@@ -270,7 +286,7 @@ def test_stream_retention_rejects_invalid_settings_before_requesting_anything(
         pytest.raises(RabbitMQError, match="Invalid stream retention settings"),
     ):
         PolicyManager(adapter, "%2F", False).set_stream_retention(
-            "retention", stream_name="history", max_age=max_age, max_length_bytes=2_000_000, priority=priority
+            "retention", stream_name="history", max_age=max_age, max_length_bytes=byte_limit, priority=priority
         )
 
 

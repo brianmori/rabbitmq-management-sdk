@@ -79,8 +79,20 @@ def test_standalone_files_preserve_complete_profile(profile: tuple[str, str, Aud
         "exchanges.json",
         "provenance.json",
     }
+    expected = {file.name: json.loads((fixture / file.name).read_bytes()) for file in recaptured.iterdir()}
+    # These historical captures predate removal of quorum runtime statistics.
+    # load_profile verifies the original hash before AuditCapture.load sanitizes the bundle.
+    if version in {"4.3.8", "4.4.2"}:
+        metrics = {"messages_by_priority", "messages_active_priorities", "messages_delayed", "delayed_retry"}
+        for queue in expected["queues.json"]:
+            if queue["type"] == "quorum":
+                for key in metrics:
+                    del queue[key]
+        sanitized = tmp_path / "sanitized.json"
+        capture.save(sanitized)
+        expected["provenance.json"]["sha256"] = hashlib.sha256(sanitized.read_bytes()).hexdigest()
     for file in recaptured.iterdir():
-        assert json.loads(file.read_bytes()) == json.loads((fixture / file.name).read_bytes())
+        assert json.loads(file.read_bytes()) == expected[file.name]
     assert load_profile(recaptured).manifest == capture.manifest
     with pytest.raises(FileExistsError, match="Profile directory already exists"):
         save_profile(capture, recaptured, provenance)

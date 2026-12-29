@@ -270,6 +270,39 @@ def test_fractional_tie_consequences_compare_broker_declarations_and_replay_sele
 
 
 @pytest.mark.live
+def test_stream_ignores_mixed_queue_policies_in_definitions_only_audit(
+    live_client: RabbitMQClient, live_vhost: str
+) -> None:
+    live_client.policies.create(
+        "mixed-regular",
+        PolicyRequest(
+            pattern="^history$",
+            priority=1,
+            apply_to=PolicyApplyTo.QUEUES,
+            definition=PolicyDefinition(dead_letter_exchange="parking", max_length_bytes=100_000),
+        ),
+    )
+    live_client.operator_policies.create(
+        "mixed-operator",
+        OperatorPolicyRequest(
+            pattern="^history$",
+            priority=1,
+            apply_to=OperatorPolicyApplyTo.QUEUES,
+            definition=PolicyDefinition(message_ttl=60_000, max_length_bytes=50_000),
+        ),
+    )
+    live_client.queues.create("history", QueueRequest(arguments=StreamQueueRequest(max_length_bytes=1_000_000)))
+    observed = live_client.queues.get("history")
+    assert observed.policy is None
+    assert observed.operator_policy is None
+
+    auditor = ClusterAuditor(live_client.admin.export_definitions())
+    (history,) = (row for row in auditor.stream_retention() if row.queue.vhost == live_vhost)
+    assert history.stream_max_length_bytes.value == 1_000_000
+    assert not any(edge.source == history.queue for edge in auditor.topology.edges)
+
+
+@pytest.mark.live
 def test_tie_consequences_exclude_streams_when_a_policy_includes_message_ttl(
     live_client: RabbitMQClient, live_vhost: str, tmp_path: Path
 ) -> None:

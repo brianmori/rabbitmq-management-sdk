@@ -197,6 +197,8 @@ when it appears in an exported argument map.
 `delayed_retry` preserves the broker's display string. Older responses and
 requests that disable stats can omit these fields. Absent values read as
 `None`, and captured zero counts and empty maps are preserved.
+The [audit capture sanitizer](capture-contract.md#sanitization-in-the-supported-collector)
+removes these runtime fields when collecting or loading a bundle.
 [RabbitMQ 4.3.8 queue metrics](https://github.com/rabbitmq/rabbitmq-server/blob/v4.3.8/deps/rabbit/src/rabbit_quorum_queue.erl#L661-L708)
 
 Unknown resource metadata is normally ignored for forward compatibility.

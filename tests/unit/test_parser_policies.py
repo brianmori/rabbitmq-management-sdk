@@ -165,7 +165,6 @@ class TestPolicyApplyToScopes:
             ("queues", NodeKind.QUEUE, "classic"),
             ("classic_queues", NodeKind.QUEUE, "classic"),
             ("quorum_queues", NodeKind.QUEUE, "quorum"),
-            ("streams", NodeKind.QUEUE, "stream"),
             ("exchanges", NodeKind.EXCHANGE, None),
         ],
     )
@@ -192,6 +191,18 @@ class TestPolicyApplyToScopes:
         (edge,) = topology.edges
         assert edge.target.name == "route-target"
 
+    def test_selected_stream_policy_does_not_create_a_dead_letter_route(self) -> None:
+        response = _scoped_policy_response(apply_to="streams", kind=NodeKind.QUEUE, queue_type="stream")
+        observed = _observed_queue(
+            "resource", "t", type="stream", arguments={"x-queue-type": "stream"}, policy="scoped-route"
+        )
+        auditor = ClusterAuditor(response, queues=[observed], exchanges=[])
+
+        assert not auditor.topology.edges
+        (policy,) = auditor.policy_inventory().policies
+        assert policy.selected_resources == (NodeId("t", "resource", NodeKind.QUEUE),)
+        assert auditor.policy_exchange_references()[0].target.name == "route-target"
+
     @pytest.mark.parametrize(
         ("apply_to", "kind", "queue_type"),
         [
@@ -199,6 +210,7 @@ class TestPolicyApplyToScopes:
             ("classic_queues", NodeKind.QUEUE, "quorum"),
             ("quorum_queues", NodeKind.QUEUE, "classic"),
             ("streams", NodeKind.QUEUE, "classic"),
+            ("classic_queues", NodeKind.QUEUE, "stream"),
             ("exchanges", NodeKind.QUEUE, "classic"),
         ],
     )
@@ -319,6 +331,65 @@ class TestPolicySelectionEvidence:
 
 
 class TestDeadLetterEdges:
+    @pytest.mark.parametrize(
+        ("arguments", "policies"),
+        [
+            pytest.param({"x-dead-letter-exchange": "retry", "x-dead-letter-routing-key": ""}, [], id="arguments"),
+            pytest.param(
+                {}, [_policy("retry", ".*", "queues", 1, definition={"dead-letter-exchange": "retry"})], id="policy"
+            ),
+        ],
+    )
+    def test_stream_cannot_republish_through_a_dead_letter_exchange(
+        self, arguments: dict[str, object], policies: list[dict[str, object]]
+    ) -> None:
+        response = _response(
+            vhosts=[_vhost("t", "stream")],
+            queues=[_queue("history", "t", **arguments)],
+            exchanges=[_exchange("retry", "t", "fanout")],
+            bindings=[_binding("retry", "history", vhost="t")],
+            policies=policies,
+        )
+
+        topology = parse_cluster_topology(response)
+        (binding,) = topology.edges
+        assert binding.kind is EdgeKind.BINDING
+        auditor = ClusterAuditor.from_topology(topology)
+        report = auditor.audit()
+        (coverage,) = report.dead_letter_coverage
+        assert coverage.status is DeadLetterCoverageStatus.NOT_APPLICABLE
+        assert coverage.dead_letter_exchange is None
+        assert coverage.routing_key is None
+        assert report.exchange_routing_coverage[0].destinations == (binding.target,)
+        assert not report.structural_cycles.cycles
+        assert not report.message_loop_candidates.cycles
+        assert auditor.message_loop_candidates() == report.message_loop_candidates
+
+    @pytest.mark.parametrize("queue_type", ["classic", "quorum"])
+    def test_ineligible_mixed_policy_does_not_require_a_dlx_selection(self, queue_type: str) -> None:
+        settings = {"max-age": "1D", "dead-letter-exchange": "dlx", "max-length": 20}
+        response = _response(
+            rabbitmq_version="4.4.2",
+            queues=[_queue("work", "t", **{"x-queue-type": queue_type})],
+            policies=[_policy("mixed", ".*", "all", 0, definition=settings)],
+        )
+        topology = parse_cluster_topology(response)
+        assert not topology.edges
+        (limits,) = ClusterAuditor.from_topology(topology).queue_limits()
+        assert limits.dead_letter_coverage.status is DeadLetterCoverageStatus.NO_DLX
+        assert limits.configuration.max_length.status is ConfigurationStatus.UNSET
+
+    def test_only_eligible_policies_require_selection_for_a_missing_routing_key(self) -> None:
+        queue = _queue("work", "t", **{"x-queue-type": "classic", "x-dead-letter-exchange": "dlx"})
+        mixed = _policy("mixed", ".*", "queues", 0, definition={"delivery-limit": 5, "dead-letter-routing-key": "a"})
+        eligible = _policy("eligible", ".*", "queues", 1, definition={"dead-letter-routing-key": "b"})
+
+        (edge,) = parse_cluster_topology(_response(queues=[queue], policies=[mixed])).edges
+        assert edge.target.name == "dlx"
+        assert edge.routing_key is None
+        with pytest.raises(TopologyParseError, match=r"dead-letter routing key.*may apply \(eligible\)"):
+            parse_cluster_topology(_response(queues=[queue], policies=[mixed, eligible]))
+
     def test_python_spellings_do_not_configure_a_dead_letter_route(self) -> None:
         response = _response(
             vhosts=[_vhost("t")],

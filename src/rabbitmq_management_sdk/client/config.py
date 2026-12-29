@@ -6,6 +6,7 @@ from enum import IntEnum
 from pydantic import BaseModel, Field, FilePath, SecretStr, model_validator
 
 from rabbitmq_management_sdk._paths import quote_path_segment
+from rabbitmq_management_sdk.http_adapter.httpx2 import _management_origin
 
 
 class SSLConfig(BaseModel):
@@ -32,7 +33,7 @@ class Config(BaseModel):
     """Configuration for the RabbitMQ management API client.
 
     Attributes:
-         host: Hostname or IP of the RabbitMQ node.
+         host: Hostname or IP of the RabbitMQ node. IPv6 brackets are optional.
          port: Management API port. Defaults to 15672 (plain).
          username: RabbitMQ management user.
          password: Password for the management user.
@@ -90,8 +91,8 @@ class Config(BaseModel):
     @property
     def base_url(self) -> str:
         """The base URL for API calls."""
-        scheme = "https" if self.ssl_context is not None else "http"
-        return f"{scheme}://{self.host}:{self.port}/api"
+        origin = _management_origin(self.host, self.port, tls=self.ssl_context is not None)
+        return f"{origin}/api"
 
     @model_validator(mode="after")
     def validate_config(self) -> Config:

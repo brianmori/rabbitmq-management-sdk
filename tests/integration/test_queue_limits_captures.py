@@ -155,6 +155,27 @@ def test_queue_limits_from_sanitized_capture(version: str, tmp_path: Path) -> No
 
 
 @pytest.mark.parametrize("version", ["4.2.9", "4.3.8", "4.4.2"])
+def test_stream_declaration_survives_broad_ineligible_policies(version: str, tmp_path: Path) -> None:
+    """Project the captured stream with the non-stream policies widened to all queues."""
+    definitions = json.loads((_CAPTURES / f"rmq-{version}.json").read_bytes())["definitions"]
+    definitions["queues"] = [q for q in definitions["queues"] if q["name"] == "history"]
+    definitions["policies"] = [p for p in definitions["policies"] if p["name"] == "work-policies"]
+    definitions["parameters"] = [p for p in definitions["parameters"] if p["name"] == "orders-operator-policies"]
+    for policy in (definitions["policies"][0], definitions["parameters"][0]["value"]):
+        policy["apply-to"] = "queues"
+        policy["pattern"] = ".*"
+    path = tmp_path / "definitions.json"
+    path.write_text(json.dumps(definitions), encoding="utf-8")
+
+    auditor = ClusterAuditor.from_files(path)
+    (history,) = auditor.stream_retention()
+    assert history.stream_max_age_ms.value == 1_800_000
+    assert history.stream_max_length_bytes.value == 1_000_000
+    assert auditor.dead_letter_coverage()[0].status is DeadLetterCoverageStatus.NOT_APPLICABLE
+    assert not auditor.topology.edges
+
+
+@pytest.mark.parametrize("version", ["4.2.9", "4.3.8", "4.4.2"])
 def test_replay_recovers_quorum_limits_from_observations(version: str, tmp_path: Path) -> None:
     capture = json.loads((_CAPTURES / f"rmq-{version}.json").read_text(encoding="utf-8"))
     observed_work = next(row for row in capture["queues"] if row["name"] == "work")

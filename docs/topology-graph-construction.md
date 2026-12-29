@@ -371,9 +371,10 @@ Graph algorithms read `ClusterTopology.all_node_ids` and map back through
 Quorum delivery settings are frozen metadata on `QueueNode.quorum_delivery`.
 Limits and retention are frozen metadata on `QueueNode.queue_limits`. Both
 use captured policy evidence, and quorum overflow is shared between them.
-Stream metadata retains resolved age and byte retention, and declaration or
-policy evidence for segment size. See the [queue limits guide](queue-limits.md)
-for per-type rules.
+Stream metadata retains resolved age and byte retention, declaration or
+policy evidence for segment size, and declaration and observation evidence
+for the initial log offset. See the [queue limits guide](queue-limits.md) for
+per-type rules.
 The parser resolves arguments captured on 4.2, 4.3, and 4.4 and observed policy evidence,
 retaining sources, nulls, and uncertainty. Missing global timeout defaults
 stay unknown. This metadata changes resource attributes without changing
@@ -422,7 +423,7 @@ are different concerns:
 | Edge kind | Valid direction | Configuration evidence |
 | --- | --- | --- |
 | `BINDING` | exchange → exchange or queue | Definitions binding |
-| `DEAD_LETTER` | queue → exchange | Queue argument and/or selected regular policy |
+| `DEAD_LETTER` | classic or quorum queue → exchange | Queue argument and/or selected regular policy |
 | `ALTERNATE_EXCHANGE` | exchange → exchange | Exchange argument and/or selected regular policy |
 | `SHOVEL` | resource → shovel and shovel → resource | Shovel parameter |
 
@@ -686,6 +687,11 @@ RabbitMQ evaluates policy patterns with its Erlang regular-expression engine.
 The parser does not reproduce that evaluation with Python regular expressions.
 The Management API's selected `policy` value is authoritative.
 
+Streams can receive messages through bindings but cannot dead-letter them.
+Even if a capture includes a dead-letter argument or names a policy with a
+DLX, the parser creates no dead-letter edge from a stream. It still validates
+reported policy names and scopes and retains the selection in the inventory.
+
 ### Direct arguments win per key
 
 Dead-letter configuration is merged per individual key. For example, a queue
@@ -735,7 +741,10 @@ for example, retry type uses policy precedence. See
 
 When no observation exists, `policy_routes.py` checks whether a policy in the
 same vhost and compatible `apply-to` scope could set the missing routing value.
-It deliberately does not test the policy's regex pattern.
+For queues, a [known unsupported key](policy-inventory.md#compare-settings-in-a-potential-tie)
+rules out the entire definition. For example, a policy containing both
+`max-age` and `dead-letter-exchange` cannot supply a DLX to a classic or
+quorum queue. The parser leaves pattern matching to the broker.
 
 If a captured policy could set a missing routing value, the parser needs the
 broker's selection and raises `TopologyParseError` when it is unavailable.
@@ -743,7 +752,7 @@ When the capture itself omits argument maps or the policy section, the graph
 can still be built in cases where selection is unnecessary. Coverage retains
 uncertainty when the missing evidence could hide a route.
 
-For example, a queue with no direct DLX cannot be parsed from definitions alone
+For example, a classic queue with no direct DLX cannot be parsed from definitions alone
 when a same-vhost queue policy could set `dead-letter-exchange`. Supply the
 paired queue and exchange snapshots so `ClusterAuditor` can use the policy name
 RabbitMQ actually selected.
@@ -1042,7 +1051,8 @@ Read the construction path in this order:
    [`quorum.py`](../src/rabbitmq_management_sdk/topology/quorum.py) for advisory
    facts. [`queue_limits.py`](../src/rabbitmq_management_sdk/topology/queue_limits.py)
    resolves queue limits and stream retention. The stream audit classifies the
-   retained age and byte settings and includes the segment size evidence.
+   retained age and byte settings and includes evidence for segment size and
+   the initial log offset.
 7. `resolve_quorum_placement_tag()` in
    [`quorum_placement.py`](../src/rabbitmq_management_sdk/topology/quorum_placement.py)
    retains placement intent for the domain grouping in

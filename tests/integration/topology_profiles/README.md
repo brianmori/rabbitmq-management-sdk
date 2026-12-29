@@ -139,6 +139,11 @@ reconstruct the saved-bundle JSON temporarily, verify its SHA-256 against
 `provenance.json`, and load it through `AuditCapture`. The recapture tool
 writes the standalone files, manifest, and provenance together.
 
+The original 4.3.8 and 4.4.2 profiles include quorum priority and delayed-message
+statistics. After hash verification, `AuditCapture.load()` strips these fields.
+Saving the sanitized bundle produces a new hash while preserving the original
+fixtures and their provenance.
+
 The SDK sanitizes user password hashes and URIs. Each `provenance.json`
 records the image ID, enabled plugins, native probe results, and the capture
 hash. Review sanitization and replay before promoting a new profile.
