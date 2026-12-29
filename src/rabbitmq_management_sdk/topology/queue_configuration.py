@@ -55,6 +55,7 @@ _POLICY_MERGES: dict[str, _Merge] = {
     "member-placement-tag": "right",
 }
 _MAX_DECLARED_EXPIRY_MS = 315_360_000_000
+_SEGMENT_SIZE_KEY = "stream-max-segment-size-bytes"
 _OBSERVED_ARGUMENT_KEYS = {
     "classic": frozenset({"x-dead-letter-exchange", "x-max-length-bytes", "x-message-ttl"}),
     "quorum": frozenset(field.alias for field in QuorumQueueResponse.model_fields.values()),
@@ -179,6 +180,24 @@ def _default(setting: _Value, key: str, value: str | int) -> _Value:
     return _known(value, (ConfigurationEvidence(ConfigurationSource.BROKER_DEFAULT, key, value),))
 
 
+def _policy_conflicts(mode: _Merge, regular: _Value, operator: _Value, merged: _Value, captured: _Value) -> bool:
+    """Check an effective policy against complete or partially known selections."""
+    if merged.status != ConfigurationStatus.UNKNOWN:
+        return (captured.status, captured.value) != (merged.status, merged.value)
+    if captured.status == ConfigurationStatus.UNKNOWN:
+        return False
+    # An unknown selection can tighten a known bound, but cannot erase it.
+    # Merging the reported result with either known bound must leave it unchanged.
+    for selected in (regular, operator):
+        if selected.status != ConfigurationStatus.KNOWN:
+            continue
+        if captured.status == ConfigurationStatus.UNSET:
+            return True
+        if mode in {"min", "max", "limit"} and _merge(selected, captured, mode).value != captured.value:
+            return True
+    return False
+
+
 def _derived(value: str | int, key: str, *inputs: _Value) -> _Value:
     evidence = tuple(item for setting in inputs for item in setting.evidence)
     return _known(value, (*evidence, ConfigurationEvidence(ConfigurationSource.DERIVED, key, value)))
@@ -257,10 +276,12 @@ class _Resolver:
     def _policy(self, key: str, *, minimum: int | None) -> _Value:
         regular = self._selected(key, operator=False, minimum=minimum)
         operator = self._selected(key, operator=True, minimum=minimum)
-        merged = _merge(regular, operator, _POLICY_MERGES.get(key, "left"))
+        mode = _POLICY_MERGES.get(key, "left")
+        merged = _merge(regular, operator, mode)
         if self.observed is None or "effective_policy_definition" not in self.observed.model_fields_set:
             return merged
         effective = self.observed.effective_policy_definition
+        retain_invalid = key in {"member-placement-tag", _SEGMENT_SIZE_KEY}
         if effective is None:
             evidence = merged.evidence
             if key == "member-placement-tag":
@@ -268,41 +289,28 @@ class _Resolver:
             return _unknown(
                 ConfigurationUncertainty.CAPTURED_NULL,
                 evidence,
-                merged.uncertainties if key == "member-placement-tag" else (),
+                merged.uncertainties if retain_invalid else (),
             )
         captured = _entry(effective.root, key, ConfigurationSource.EFFECTIVE_POLICY, minimum=minimum)
         # The effective view can supply missing selection evidence, but cannot
-        # repair a selected null or invalid placement key that still has precedence.
-        if key == "member-placement-tag" and any(
+        # repair a selected null or malformed placement tag or segment size.
+        if retain_invalid and any(
             reason in (ConfigurationUncertainty.CAPTURED_NULL, ConfigurationUncertainty.INVALID_VALUE)
             for reason in merged.uncertainties
         ):
+            reasons = (*merged.uncertainties, *captured.uncertainties)
+            if key == _SEGMENT_SIZE_KEY and captured.status == ConfigurationStatus.KNOWN:
+                reasons += (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
             return replace(
                 merged,
                 evidence=(*merged.evidence, *captured.evidence),
-                uncertainties=(*merged.uncertainties, *captured.uncertainties),
+                uncertainties=reasons,
             )
-        if (
-            minimum is not None
-            and captured.status != ConfigurationStatus.UNKNOWN
-            and any(
-                type(item.value) is int and (type(captured.value) is not int or captured.value > item.value)
-                for item in (regular, operator)
-            )
-        ):
-            return _unknown(ConfigurationUncertainty.CONFLICTING_EVIDENCE, (*merged.evidence, *captured.evidence))
-        if (
-            merged.status != ConfigurationStatus.UNKNOWN
-            and (captured.status != merged.status or captured.value != merged.value)
-        ) or (
-            key == "member-placement-tag"
-            and regular.status == ConfigurationStatus.KNOWN
-            and captured.status == ConfigurationStatus.UNSET
-        ):
+        if _policy_conflicts(mode, regular, operator, merged, captured):
             return _unknown(
                 ConfigurationUncertainty.CONFLICTING_EVIDENCE,
                 (*merged.evidence, *captured.evidence),
-                captured.uncertainties if key == "member-placement-tag" else (),
+                captured.uncertainties if retain_invalid else (),
             )
         return ConfigurationValue(
             captured.value, captured.status, (*merged.evidence, *captured.evidence), captured.uncertainties

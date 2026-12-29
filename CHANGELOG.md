@@ -25,6 +25,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Reject inconsistent queue arguments when supplementing policy observations.
+  Version 2 bundles also reject out-of-order read windows and broker version
+  claims based solely on a branded product version.
+- Keep contradictory delivery limits and retry bounds unknown when one policy
+  selector is missing. Preserve invalid stream segment size evidence when
+  the other policy source supplies a valid value.
+- Reject booleans, floats and numeric strings in captured delivery limits,
+  retry bounds and consumer timeouts in definitions and quorum queue reads.
 - Reject booleans, floats and numeric strings in stream segment size
   observations to prevent false matches with integer declarations.
 - Prevent dead-letter arguments and policies on streams from creating false

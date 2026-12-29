@@ -22,8 +22,11 @@ from rabbitmq_management_sdk.topology import (
     EdgeKind,
     NodeId,
     NodeKind,
+    PolicyCondition,
+    PolicyContract,
     QueueNode,
     QuorumConfigurationIssue,
+    RoutingVerdict,
 )
 
 if TYPE_CHECKING:
@@ -326,6 +329,46 @@ def test_effective_policy_observation_resolves_uncaptured_selection() -> None:
     config = _config(ClusterAuditor(data, queues=[observed], exchanges=[]))
     assert config.delivery_limit.value == 3
     assert {item.source for item in config.delivery_limit.evidence} == {ConfigurationSource.EFFECTIVE_POLICY}
+
+
+@pytest.mark.parametrize("selected", ["regular", "operator"])
+@pytest.mark.parametrize("reported", [None, 10, -1])
+def test_partial_selection_cannot_erase_or_relax_a_delivery_limit(selected: str, reported: int | None) -> None:
+    fields = {"policy" if selected == "regular" else "operator_policy": selected}
+    definitions = _auditor(regular={"delivery-limit": 5}, operator={"delivery-limit": 5}).definitions
+
+    def capture(effective: dict[str, int]) -> ClusterAuditor:
+        observation = _observed_queue("q", "v", **fields, effective_policy_definition=effective)
+        return ClusterAuditor(definitions, queues=[observation], exchanges=[])
+
+    before = capture({"delivery-limit": 5})
+    after = capture({} if reported is None else {"delivery-limit": reported})
+    limit = _config(after).delivery_limit
+    assert limit.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
+    assert {item.value for item in limit.evidence} == ({5} if reported is None else {5, reported})
+    contract = PolicyContract("finite", NodeId("v", "q", NodeKind.QUEUE), (PolicyCondition.delivery_limit_at_most(5),))
+    comparison = before.compare(after, cluster_id="broker", policy_contracts=[contract])
+    assert comparison.policy_contracts[0].before.verdict is RoutingVerdict.SATISFIED
+    assert comparison.policy_contracts[0].after.verdict is RoutingVerdict.UNDETERMINED
+    assert not comparison.effective_queue_settings.changed
+    assert any(row.after == limit for row in comparison.effective_queue_settings.unavailable)
+
+
+@pytest.mark.parametrize("selected", ["regular", "operator"])
+def test_partial_selection_respects_retry_bounds_and_allows_stricter_limits(selected: str) -> None:
+    regular: dict[str, object] = {"delayed-retry-min": 500, "delayed-retry-max": 2000, "delivery-limit": 5}
+    operator: dict[str, object] = {"delayed-retry-min": 1000, "delayed-retry-max": 1500, "delivery-limit": 3}
+    definitions = _auditor(arguments={"x-delayed-retry-type": "all"}, regular=regular, operator=operator).definitions
+    fields = {"policy" if selected == "regular" else "operator_policy": selected}
+    for effective in (operator, {"delayed-retry-min": 50, "delayed-retry-max": 5000, "delivery-limit": 3}):
+        observation = _observed_queue("q", "v", **fields, effective_policy_definition=effective)
+        config = _config(ClusterAuditor(definitions, queues=[observation], exchanges=[]))
+        assert config.delivery_limit.value == 3
+        if effective == operator:
+            assert (config.delayed_retry_min.value, config.delayed_retry_max.value) == (1000, 1500)
+        else:
+            for setting in (config.delayed_retry_type, config.delayed_retry_min, config.delayed_retry_max):
+                assert setting.uncertainties == (ConfigurationUncertainty.CONFLICTING_EVIDENCE,)
 
 
 @pytest.mark.parametrize("key", ["x-delayed-retry-min", "x-consumer-timeout"])

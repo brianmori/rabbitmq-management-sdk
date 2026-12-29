@@ -272,6 +272,16 @@ def test_supplement_without_new_evidence(monkeypatch: pytest.MonkeyPatch, tmp_pa
         ({"effective_policy_definition": None}, {"effective_policy_definition": {}}),
         ({"effective_policy_definition": {}}, {"effective_policy_definition": {"max-length": 1}}),
         ({"effective_policy_definition": {"custom": True}}, {"effective_policy_definition": {"custom": 1}}),
+        (
+            {"arguments": {"x-queue-type": "quorum", "x-delivery-limit": 1}},
+            {"arguments": {"x-queue-type": "quorum", "x-delivery-limit": 100}, "policy": "cap"},
+        ),
+        ({"arguments": {"x-queue-type": "quorum", "x-delivery-limit": 1}}, {"policy": "cap"}),
+        ({}, {"arguments": {"x-queue-type": "quorum", "x-consumer-timeout": None}}),
+        (
+            {"type": "stream", "arguments": {"x-queue-type": "stream", "x-stream-initial-offset": 1}},
+            {"type": "stream", "arguments": {"x-queue-type": "stream", "x-stream-initial-offset": True}},
+        ),
         ({}, {"type": "classic", "arguments": {"x-queue-type": "classic"}}),
         ({}, {"durable": False}),
         ({}, {"exclusive": True}),
@@ -379,6 +389,7 @@ def test_replay_validates_queue_policy_provenance(tmp_path: Path, monkeypatch: p
         {"disable_stats": False},
         {"listing": {**listing, "path": "/api/queues"}},
         {"listing": {**listing, "finished_at": "2000-01-01T00:00:00Z"}},
+        {"listing": {**listing, "started_at": "2000-01-01T00:00:00Z", "finished_at": "2000-01-01T00:01:00Z"}},
         {"listing": {**listing, "pages": [{**page, "item_count": 0}]}},
         {"supplemented": [source, source]},
         {"supplemented": [{**source, "name": "sensitive-value"}]},
@@ -387,6 +398,54 @@ def test_replay_validates_queue_policy_provenance(tmp_path: Path, monkeypatch: p
         {"supplemented": [{**source, "fields": ["operator_policy"]}]},
     ):
         reject(queue_policy_reads=[read | edit])
+
+
+def test_version_two_requires_sequential_read_windows(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    rows = [_queue_row("work", vhost) for vhost in ("a", "b")]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json={"vhosts": []})
+        pages = {"/api/queues": rows, "/api/exchanges": [], "/api/queues/a": rows[:1], "/api/queues/b": rows[1:]}
+        return httpx2.Response(200, json=_page(request, pages[request.url.path]))
+
+    path = tmp_path / "reads.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture(supplement_queue_policies=True).save(path)
+    bundle = json.loads(path.read_bytes())
+    manifest = bundle["manifest"]
+    endpoints = [manifest[key] for key in ("definitions", "queues", "exchanges")]
+    endpoints.extend(read["listing"] for read in manifest["queue_policy_reads"])
+    for i, endpoint in enumerate(endpoints):
+        endpoint.update(started_at=f"2026-01-01T00:00:0{i}Z", finished_at=f"2026-01-01T00:00:0{i + 1}Z")
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    assert AuditCapture.load(path).manifest.schema_version == 2
+    for endpoint in endpoints[1:]:
+        previous = endpoint["started_at"]
+        endpoint["started_at"] = endpoints[0]["started_at"]
+        path.write_text(json.dumps(bundle), encoding="utf-8")
+        with pytest.raises(AuditCaptureError, match="window"):
+            AuditCapture.load(path)
+        endpoint["started_at"] = previous
+
+
+def test_version_two_cannot_claim_a_branded_product_version(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(
+                200, json={"vhosts": [], "product_name": "Example Platform", "product_version": "4.4.2"}
+            )
+        return httpx2.Response(200, json=_page(request, []))
+
+    path = tmp_path / "branded.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture(supplement_queue_policies=True).save(path)
+    assert AuditCapture.load(path).manifest.broker_version is None
+    bundle = json.loads(path.read_bytes())
+    bundle["manifest"].update(broker_version_source="definitions", broker_version="4.4.2")
+    path.write_text(json.dumps(bundle), encoding="utf-8")
+    with pytest.raises(AuditCaptureError, match="broker version"):
+        AuditCapture.load(path)
 
 
 def test_capture_and_replay_strip_quorum_stats_but_preserve_configuration(

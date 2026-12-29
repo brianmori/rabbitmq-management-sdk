@@ -165,7 +165,9 @@ def _check_provenance(bundle: _Bundle) -> None:
         case "definitions":
             # Schema 1 originally recorded even a branded product_version as
             # definitions provenance. Accept that claim for interoperability.
-            recorded_version = version or bundle.definitions.product_version
+            recorded_version = version
+            if manifest.schema_version == 1 and not recorded_version:
+                recorded_version = bundle.definitions.product_version
             if not recorded_version or manifest.broker_version != recorded_version:
                 raise AuditCaptureError("Audit capture manifest and definitions disagree on the broker version")
         case "overview":
@@ -177,7 +179,22 @@ def _check_provenance(bundle: _Bundle) -> None:
             if manifest.broker_version is not None:
                 raise AuditCaptureError("Audit capture manifest is missing the broker version source")
     if manifest.queue_policy_reads is not None:
+        _check_read_windows(manifest)
         _check_queue_policy_reads(manifest.queue_policy_reads, bundle.queues, manifest.queues.requested_page_size)
+
+
+def _check_read_windows(manifest: AuditCaptureManifest) -> None:
+    """Require sequential version 2 reads. Adjacent windows may share a timestamp."""
+    finished = manifest.definitions.started_at
+    for read in (
+        manifest.definitions,
+        manifest.queues,
+        manifest.exchanges,
+        *(entry.listing for entry in manifest.queue_policy_reads or ()),
+    ):
+        if not finished <= read.started_at <= read.finished_at:
+            raise AuditCaptureError("Inconsistent audit capture read windows")
+        finished = read.finished_at
 
 
 def _check_listing(path: _Endpoint, listing: AuditCaptureListing, items: Collection[_Resource]) -> None:
@@ -274,7 +291,7 @@ def _check_queue_policy_reads(
         rows = by_vhost[read.vhost]
         listing = read.listing
         _check_listing(_VHOST_QUEUES, listing, rows.values())
-        if listing.requested_page_size != page_size or listing.finished_at < listing.started_at:
+        if listing.requested_page_size != page_size:
             raise AuditCaptureError("Invalid vhost queue policy listing evidence")
         if not read.supplemented and read.vhost not in incomplete:
             raise AuditCaptureError("Unexpected vhost queue policy read")
@@ -299,7 +316,6 @@ def _merge_queue_policy_fields(
     """Fill field-level gaps without replacing the cluster observation or combining maps."""
     if (
         primary.type != supplemental.type
-        or primary.arguments.queue_type != supplemental.arguments.queue_type
         or primary.durable != supplemental.durable
         or primary.auto_delete != supplemental.auto_delete
         or (
@@ -310,7 +326,11 @@ def _merge_queue_policy_fields(
     ):
         raise AuditCaptureError("Inconsistent queue declarations between cluster and vhost listings")
     original = primary.model_dump(by_alias=True, exclude_unset=True)
-    extra = supplemental.model_dump(by_alias=True, exclude_unset=True, include=set[str](_POLICY_FIELDS))
+    extra = supplemental.model_dump(by_alias=True, exclude_unset=True, include={"arguments", *_POLICY_FIELDS})
+    # Both endpoints return the declaration arguments. A queue can be recreated
+    # under the same name and type between reads. Preserve true versus 1 and absent versus null.
+    if json.dumps(original["arguments"], sort_keys=True) != json.dumps(extra["arguments"], sort_keys=True):
+        raise AuditCaptureError("Inconsistent queue arguments between cluster and vhost listings")
     added: list[_PolicyField] = []
     for field in _POLICY_FIELDS:
         if not _has_policy_field(supplemental, field):

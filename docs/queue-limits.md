@@ -71,6 +71,11 @@ policy name where known. Hand-built topologies can still supply a plain
 `ConfigurationValue[int]`. Use `isinstance(setting, StreamSegmentSize)` to
 check for the per-source fields.
 
+An explicit null or invalid segment size in either the selected policy or
+the effective policy leaves that input unavailable, even when the other
+reports a valid size. The audit retains integer and null evidence and
+records the uncertainty without copying malformed text into the comparison.
+
 A creation-time policy can override the argument. Current policy selection can
 reflect a later change, including removal of a policy that applied at creation.
 The supported captures leave the applied segment size `unknown` and retain the

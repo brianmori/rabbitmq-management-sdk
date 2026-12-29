@@ -4,7 +4,7 @@ from collections.abc import Mapping
 from enum import StrEnum
 from typing import ClassVar, Literal
 
-from pydantic import Field, JsonValue, model_validator
+from pydantic import Field, JsonValue, StrictInt, model_validator
 from typing_extensions import TypedDict
 
 from rabbitmq_management_sdk.resources._argument_map import JsonArgumentEntries, ResponseArgumentMap
@@ -229,12 +229,12 @@ _QueueArgumentFields = TypedDict(
         "x-dead-letter-exchange": str | None,
         "x-dead-letter-routing-key": str | None,
         "x-dead-letter-strategy": DeadLetterStrategy | None,
-        "x-delivery-limit": int | None,
+        "x-delivery-limit": StrictInt | None,
         "x-delayed-retry-type": DelayedRetryType | None,
-        "x-delayed-retry-min": int | None,
-        "x-delayed-retry-max": int | None,
-        "x-consumer-timeout": int | None,
-        "x-consumer-disconnected-timeout": int | None,
+        "x-delayed-retry-min": StrictInt | None,
+        "x-delayed-retry-max": StrictInt | None,
+        "x-consumer-timeout": StrictInt | None,
+        "x-consumer-disconnected-timeout": StrictInt | None,
         "x-max-length": int | None,
         "x-max-length-bytes": _CapturedMaxLengthBytes | None,
         "x-message-ttl": int | None,
