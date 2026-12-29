@@ -7,8 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-30
+
 ### Added
 
+- Preserve declared and observed stream initial offsets in
+  `QueueNode.queue_limits.stream_initial_offset` for offline audits.
 - Compare declared and observed stream initial offsets and maximum segment
   sizes in `stream_configuration_evidence`. Review changes, conflicts and
   missing inputs separately from effective retention limits.
@@ -512,7 +516,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   broker-version detection, Basic-Auth and mTLS support, an exponential-backoff
   retry transport, and a `RabbitMQError` exception hierarchy.
 
-[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.10.0...HEAD
+[Unreleased]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.11.0...HEAD
+[0.11.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.10.0...v0.11.0
 [0.10.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.9.0...v0.10.0
 [0.9.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.8.0...v0.9.0
 [0.8.0]: https://github.com/brianmori/rabbitmq-management-sdk/compare/v0.7.0...v0.8.0
