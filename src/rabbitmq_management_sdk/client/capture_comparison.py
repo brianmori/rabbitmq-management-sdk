@@ -47,6 +47,7 @@ from rabbitmq_management_sdk.topology.models import (
     PolicyKind,
     PolicySelection,
     PolicySelectionStatus,
+    QuorumDeliveryConfiguration,
 )
 from rabbitmq_management_sdk.topology.ordering import edge_sort_key, node_sort_key
 from rabbitmq_management_sdk.topology.parser import _binding_edge
@@ -398,6 +399,18 @@ def _effective_queue_settings(
         "stream_max_age_ms": limits.stream_max_age_ms,
         "stream_max_length_bytes": limits.stream_max_length_bytes,
     }
+    if queue.queue_type == "quorum":
+        delivery = queue.quorum_delivery or QuorumDeliveryConfiguration()
+        settings.update(
+            delivery_limit=delivery.delivery_limit,
+            delivery_count_basis=delivery.delivery_count_basis,
+            delayed_retry_type=delivery.delayed_retry_type,
+            delayed_retry_min=delivery.delayed_retry_min,
+            delayed_retry_max=delivery.delayed_retry_max,
+            consumer_timeout=delivery.consumer_timeout,
+            consumer_disconnected_timeout=delivery.consumer_disconnected_timeout,
+            effective_dead_letter_strategy=delivery.effective_dead_letter_strategy,
+        )
     return {name: _comparable_setting(value) for name, value in settings.items()} | {
         "dead_letter_exchange": _comparable_dead_letter_exchange(queue, dead_letters, captured_exchanges)
     }
@@ -428,7 +441,8 @@ def _compare_effective_queue_settings(
         left_queue, right_queue = old[identity], new[identity]
         left_settings = _effective_queue_settings(left_queue, old_edges.get(left_queue.id, ()), old_exchanges)
         right_settings = _effective_queue_settings(right_queue, new_edges.get(right_queue.id, ()), new_exchanges)
-        for setting in sorted(left_settings):
+        # A queue can keep its identity across a type change. Compare quorum delivery only between quorum queues.
+        for setting in sorted(left_settings.keys() & right_settings.keys()):
             left, right = left_settings[setting], right_settings[setting]
             if ConfigurationStatus.UNKNOWN in (left.status, right.status):
                 unavailable.append(QueueSettingChange(identity, setting, left, right))

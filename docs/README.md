@@ -25,7 +25,7 @@ or [build a four-resource example graph](topology-graph-construction.md#a-small-
   queue can republish rejected or expired messages.
 - [Inspect shovel acknowledgements and transport](shovel-safety.md).
 - [Read captured quorum delivery settings](quorum-queue-auditing.md), including
-  retry, timeout, and delivery limits.
+  retry, timeout, and delivery limits, or [compare them across captures](capture-comparison.md#compare-quorum-delivery-configuration).
 - [Evaluate quorum placement and failure scenarios](quorum-resilience.md), including
   [RabbitMQ 4.4 placement-tag domains](quorum-resilience.md#group-members-by-the-configured-placement-tag).
 - [Compare quorum placement and modeled failures across captures](capture-comparison.md#compare-quorum-resilience-across-captures).

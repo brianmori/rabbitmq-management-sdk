@@ -687,8 +687,9 @@ orders.q message_ttl_ms 3600000 -> 60000
 
 `QueueSettingChange` rows cover queues in both topologies within the shared
 vhost scope. Settings include queue length and byte limits, overflow, message
-TTL, queue expiry, stream age and byte retention, and the configured dead-letter
-exchange. Values reuse the queue resolvers and the normalized dead-letter
+TTL, queue expiry, stream age and byte retention, the configured dead-letter
+exchange, and [quorum delivery settings](#compare-quorum-delivery-configuration).
+Values reuse the queue resolvers and the normalized dead-letter
 configuration. The default exchange is represented by the empty string.
 Routing contracts cover queue destinations reached through exchanges. Use the
 declaration and selection comparisons to investigate the source of a change,
@@ -709,6 +710,57 @@ records a setting outside that queue type's supported features. `changed` and
 `unavailable` are ordered by queue identity and setting name. Queue additions
 and removals remain in the `queues` declaration comparison.
 
+## Compare quorum delivery configuration
+
+Suppose the quorum queue `worker` in vhost `orders` keeps selecting the same
+policy as its delivery limit falls from 20 to 5. The comparison reports
+the lower limit for `worker`. A second queue that sets `x-delivery-limit`
+to 1 keeps its effective limit and produces no change for that setting.
+
+With the SDK installed, save [two audit captures](capture-contract.md#collect-save-and-replay-an-audit-capture)
+from the same cluster as `before.json` and `after.json`. This example assumes
+both include the cluster ID, broker version and selected policy evidence.
+
+```python
+from pathlib import Path
+
+from rabbitmq_management_sdk import AuditCapture, compare_captures
+
+before = AuditCapture.load(Path("before.json"))
+after = AuditCapture.load(Path("after.json"))
+settings = compare_captures(before, after).effective_queue_settings
+for row in settings.changed:
+    if row.setting == "delivery_limit":
+        print(row.queue.vhost, row.queue.name, row.before.value, "->", row.after.value)
+```
+
+```text
+orders worker 20 -> 5
+```
+
+When both captures identify a queue as a quorum queue, the comparison
+includes eight fields from [quorum delivery configuration](quorum-queue-auditing.md#values-and-evidence).
+
+| Settings | What to check |
+| --- | --- |
+| `delivery_limit`, `delivery_count_basis` | A negative limit means unlimited. An upgrade from 4.2 to 4.3 or 4.4 changes the basis from `acquired` to `failed` even if the limit is unchanged. |
+| `delayed_retry_type`, `delayed_retry_min`, `delayed_retry_max` | The effective retry selector and bounds in milliseconds. A missing maximum can inherit the minimum. |
+| `consumer_timeout`, `consumer_disconnected_timeout` | Queue-level timeouts in milliseconds. An uncaptured global default leaves that timeout unknown. |
+| `effective_dead_letter_strategy` | The strategy after accounting for the exchange and overflow. A request for `at-least-once` can resolve to `at-most-once`. |
+
+Inspect `row.before.evidence` and `row.after.evidence` to trace a value to
+arguments, policies, defaults, or a derived rule. A change to a requested
+setting alone produces no change row if the effective status and value
+stay the same. The comparison still reports `overflow` and
+`dead_letter_exchange` separately.
+
+On 4.2, delayed retry and queue-owned timeouts are `not_applicable`. Moving
+from that status to a known value counts as a change. If either side is
+unknown, inspect `settings.unavailable` and each side's `uncertainties`.
+Missing timeout defaults can make `settings.indeterminate` true even when
+the delivery limit change is confirmed. A topology without retained quorum
+configuration leaves these settings unknown.
+
 ## Read the comparison
 
 | Result field | Evidence and order |
@@ -722,7 +774,7 @@ and removals remain in the `queues` declaration comparison.
 | `vhost_capacity` | Vhost queue and connection limits, distinct captured queue counts, and the signed queue limit minus count. Rows retain independent changes and gaps within the shared scope. |
 | `quorum_resilience` | Opt-in comparison of retained quorum placement, caller domain assignments, and modeled failure scenarios within the shared vhost scope. An omitted request gives `None`. |
 | `policy_selections` | Observed regular and operator selection changes for queues and exchanges represented in both inventories. Explicit null records no selection. A missing selector goes into `unavailable`. |
-| `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, with before-and-after values and resolution evidence. |
+| `effective_queue_settings` | Changed or unavailable resolved settings for shared queues, including quorum delivery configuration, with before-and-after values and resolution evidence. |
 | `routing_contracts` | Before and after outcomes in the order you supplied the contracts. Each evaluated outcome contains the usual routing result with condition verdicts, destinations, and routing issues. An outcome blocked by capture evidence reports `undetermined` with its `gaps`. |
 | `policy_contracts` | Before and after verdicts in caller order, with each condition's policy selection or effective setting evidence. An outcome outside that side's vhost projection has no `result` and reports `undetermined` with an `outside_shared_scope` gap. |
 

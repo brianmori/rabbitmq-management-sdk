@@ -21,6 +21,10 @@ Configuration survives trusted same-version pickle transfer and
 hashing without changing `NodeId`, edges, or cycle paths. A manually constructed
 quorum node without this metadata produces unknown settings.
 
+Use [capture comparison](capture-comparison.md#compare-quorum-delivery-configuration)
+to see which queues changed effective delivery settings after a policy edit
+or broker upgrade.
+
 ## Values and evidence
 
 Every `ConfigurationValue` exposes `value`, `status`, `evidence`, and

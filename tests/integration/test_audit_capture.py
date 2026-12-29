@@ -1290,6 +1290,55 @@ def test_compare_vhost_capacity_after_saved_bundle_and_trusted_graph_transfer(
         assert side.captured_queue_count is side.queue_limit_minus_captured_count is None
 
 
+@pytest.mark.parametrize("version", ["4.3.8", "4.4.2"])
+def test_compare_quorum_delivery_after_saved_bundle_and_trusted_graph_transfer(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, version: str
+) -> None:
+    def saved(filename: str) -> AuditCapture:
+        fixture = Path(__file__).parent / "quorum-configuration" / version / filename
+        replay = json.loads(fixture.read_bytes())
+
+        def handler(request: httpx2.Request) -> httpx2.Response:
+            if request.url.path == "/api/definitions":
+                return httpx2.Response(200, json=replay["definitions"])
+            rows = {"/api/queues": replay["queues"], "/api/exchanges": replay["exchanges"]}
+            return httpx2.Response(200, json=_page(request, rows[request.url.path]))
+
+        path = tmp_path / filename
+        with _client(monkeypatch, handler) as client:
+            client.collect_audit_capture().save(path)
+        return AuditCapture.load(path)
+
+    before, after = saved("configuration.json"), saved("operator-configuration.json")
+    settings = compare_captures(before, after, cluster_id="broker").effective_queue_settings
+    assert [(row.setting, row.before.value, row.after.value) for row in settings.changed] == [
+        ("delayed_retry_max", 30_000, 8_000),
+        ("delayed_retry_type", "all", "returned"),
+        ("delivery_limit", 20, 25),
+    ]
+    limit = settings.changed[-1]
+    assert limit.queue == NodeId("captured", "configured", NodeKind.QUEUE, "broker")
+    assert limit.before.evidence == (ConfigurationEvidence(ConfigurationSource.BROKER_DEFAULT, "delivery-limit", 20),)
+    assert (
+        ConfigurationEvidence(ConfigurationSource.OPERATOR_POLICY, "delivery-limit", 25, "operator")
+        in limit.after.evidence
+    )
+    (timeout,) = settings.unavailable
+    assert timeout.setting == "consumer_disconnected_timeout"
+    assert timeout.before.value == 60_000
+    assert timeout.after.uncertainties == (ConfigurationUncertainty.BROKER_DEFAULT_NOT_CAPTURED,)
+
+    left, right = (
+        ClusterAuditor.from_topology(pickle.loads(pickle.dumps(bundle.to_auditor().topology)))
+        for bundle in (before, after)
+    )
+    transferred = left.compare(right, cluster_id="broker").effective_queue_settings
+    assert transferred.changed == settings.changed
+    assert transferred.unavailable == settings.unavailable
+    gap = (ComparisonGap.DEFINITIONS_NOT_CAPTURED,)
+    assert transferred.evidence == ComparisonEvidence(gap, gap)
+
+
 def test_compare_quorum_resilience_after_saved_bundle_and_trusted_graph_transfer(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
