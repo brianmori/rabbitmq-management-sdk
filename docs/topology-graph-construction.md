@@ -228,6 +228,11 @@ uses it to tell whether an unmatched default-exchange key can be
 ruled out in the captured queue declarations. Named exchange observations
 also retain alternate-route gaps when the exchange is outside the graph.
 
+The [optional queue policy reads](capture-contract.md#supplement-missing-queue-policies)
+fill gaps before graph construction. The merged fields follow the same
+selection and precedence rules as other queue observations. The capture
+manifest retains the source of each added field.
+
 `ClusterTopology.policy_inventory` retains declaration headers and explicit
 selection evidence, including the distinction between omitted and null
 observation fields. It retains the types of observation-only queues so a

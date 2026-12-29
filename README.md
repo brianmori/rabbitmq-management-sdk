@@ -357,6 +357,9 @@ the shovel has connected or that its source link is active.
 Collect audit inputs from an open `RabbitMQClient` to inspect circular message
 routes and other configuration risks. You can also
 [save and replay the sanitized capture](docs/capture-contract.md#collect-save-and-replay-an-audit-capture).
+If the cluster listing omits queue policy fields, use
+[`client.collect_audit_capture(supplement_queue_policies=True)`](docs/capture-contract.md#supplement-missing-queue-policies)
+to retrieve them from the affected vhosts.
 
 ```python
 # client is an open RabbitMQClient.

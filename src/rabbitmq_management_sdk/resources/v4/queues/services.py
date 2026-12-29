@@ -29,6 +29,10 @@ class QueueManager:
         self._strict = strict
         self._broker_version = broker_version
 
+    def _for_vhost(self, vhost: str) -> QueueManager:
+        """Reuse the same adapter and settings for a raw vhost from a cluster listing."""
+        return QueueManager(self._ha, quote_path_segment(vhost), self._strict, broker_version=self._broker_version)
+
     def get(self, name: str, *, disable_stats: bool = False) -> QueueResponse:
         """Return one queue by name.
 

@@ -58,6 +58,11 @@ and node are consistently renamed to `captured` and `rabbit@captured-node`.
 The replay records configuration and membership on one node. Node-tag values
 and multi-node replica distribution were outside this experiment.
 
+The current hook uses [supplemental policy collection](../../../../docs/capture-contract.md#supplement-missing-queue-policies)
+and projects the saved queue directly. The [collector regression](../../test_audit_capture.py)
+also replays this example with the three policy fields omitted from the
+cluster response and supplied by the vhost listing.
+
 To regenerate this projection, run the placement test in isolation against
 the disposable 4.4.2 broker. The hook writes a new file in the scratch directory.
 

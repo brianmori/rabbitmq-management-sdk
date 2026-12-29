@@ -173,7 +173,7 @@ class RabbitMQClient:
         """The RabbitMQ server version detected at construction (or the configured override)."""
         return self._version
 
-    def collect_audit_capture(self, *, page_size: int = 100) -> AuditCapture:
+    def collect_audit_capture(self, *, page_size: int = 100, supplement_queue_policies: bool = False) -> AuditCapture:
         """Read cluster definitions and every accessible queue and exchange page.
 
         Requests use this client's configured Management API connection.
@@ -182,15 +182,20 @@ class RabbitMQClient:
 
         Args:
             page_size: Maximum number of resources per page, from 1 to 500.
+            supplement_queue_policies: Fill missing queue policy fields from
+                paginated vhost listings with statistics disabled. Records the
+                additional reads and their contributions in a version 2 bundle.
 
         Raises:
-            AuditCaptureError: If a read fails or page evidence is inconsistent.
+            AuditCaptureError: If a read fails, page evidence is inconsistent,
+                or the two queue listings disagree on identities or policies.
         """
         return AuditCapture._collect(
             self.admin,
             self.queues,
             self.exchanges,
             page_size=page_size,
+            supplement_queue_policies=supplement_queue_policies,
             overview_version=self._overview_version,
             overview_cluster_name=self._overview_cluster_name,
         )

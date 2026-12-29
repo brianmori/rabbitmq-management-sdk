@@ -13,6 +13,8 @@ from rabbitmq_management_sdk.client.audit_capture import (
     AuditCaptureListing,
     AuditCaptureManifest,
     AuditCapturePage,
+    AuditCaptureQueuePolicyFields,
+    AuditCaptureQueuePolicyRead,
     AuditCaptureRead,
 )
 from rabbitmq_management_sdk.client.capture_comparison import compare_captures
@@ -122,6 +124,8 @@ __all__ = [
     "AuditCaptureListing",
     "AuditCaptureManifest",
     "AuditCapturePage",
+    "AuditCaptureQueuePolicyFields",
+    "AuditCaptureQueuePolicyRead",
     "AuditCaptureRead",
     "BadRequestError",
     "BindingDestinationType",

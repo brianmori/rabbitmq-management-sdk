@@ -71,11 +71,67 @@ still hide replacements or visibility gaps. A successful bundle
 records the pages returned to that account during sequential reads. It
 provides no atomic snapshot or verification of total cluster visibility.
 
+### Supplement missing queue policies
+
+In the [RabbitMQ 4.4.2 placement example](../tests/integration/quorum-configuration/4.4.2/README.md#member-placement-tag-replay),
+the cluster listing omitted the selected policies. The queue declared `az`,
+the regular policy specified `region`, and the operator policy specified
+`rack`. The vhost listing supplied both policy names and the effective value
+`rack`. Without those observations the audit reports the tag key as unknown.
+
+To request this additional evidence, use the `config` from the example above.
+
+```python
+from rabbitmq_management_sdk import RabbitMQClient
+
+with RabbitMQClient(config) as client:
+    capture = client.collect_audit_capture(supplement_queue_policies=True)
+
+for read in capture.manifest.queue_policy_reads or ():
+    print(read.vhost, len(read.listing.pages))
+    for source in read.supplemented:
+        print(source.name, source.fields)
+
+auditor = capture.to_auditor()
+```
+
+After the three cluster reads, the collector visits only observed vhosts
+with a gap in `policy`, `operator_policy`, or `effective_policy_definition`.
+It reads every page of `GET /api/queues/{vhost}` with `disable_stats=true`
+and the same `page_size`. The account needs access to those listings.
+There is one paginated listing per affected vhost, in vhost name order.
+These sequential requests extend the capture window.
+
+- An omitted field or empty selector name can be filled. An explicit null
+  remains evidence, including a null selector meaning no selection. An
+  effective definition is compared as a whole, including an empty map.
+  If neither read supplies a field, the gap remains.
+- Each vhost listing must match the cluster listing's queue names in that
+  vhost. The collector checks queue type, argument type, durability,
+  auto-delete and available exclusivity evidence. Conflicting policy values,
+  changed queue sets, invalid pages or failed requests raise `AuditCaptureError`.
+  Retry the entire capture during a quieter window.
+- Only the three policy fields can be added. The original queue order,
+  arguments and quorum membership come from the cluster read. Exchange
+  observations and policy declarations are unchanged. Normal sanitization
+  applies before saving. Replay uses the merged observations offline.
+
 ### Bundle format and publication
 
 The JSON file contains `manifest`, `definitions`, `queues`, and
-`exchanges`. The current bundle format requires the JSON integer `1` for
-`manifest.schema_version`. The manifest records the cluster-wide request paths,
+`exchanges`. The default collector continues to write the JSON integer `1`
+for `manifest.schema_version`. Opting into queue policy reads writes version
+`2`, which requires a reader that supports this feature. `AuditCapture.load()`
+accepts both versions.
+
+In version 2, `manifest.queue_policy_reads` records a raw vhost name,
+`disable_stats`, the listing's logical endpoint, acquisition window and page
+counters, and the queue names and fields supplied by that read. An empty
+list means the cluster rows needed no extra reads. An empty `supplemented`
+list on a read means it added no usable fields. Version 1 omits this manifest
+field and the Python attribute is `None`.
+
+The manifest records the cluster-wide request paths,
 the UTC start and finish of each endpoint read, the broker's cluster ID and
 name when available, and the broker version and its source. The manifest
 uses a version established by the definitions when available and can fall
@@ -177,9 +233,8 @@ evidence from both sources for topology-only replay.
 For RabbitMQ 4.4 quorum member placement, retain `x-member-placement-tag` in
 queue arguments and `member-placement-tag` in regular and operator policy
 definitions. Queue observations can supply the selected policy names and
-`effective_policy_definition`. The default paginated queue endpoint can omit
-these policy fields. The focused 4.4.2 replay also takes policy fields from
-the vhost queue listing with `disable_stats=true` during the same test window.
+`effective_policy_definition`. If the cluster endpoint omits these fields,
+[supplement missing queue policies](#supplement-missing-queue-policies) during collection.
 A captured argument alone cannot establish support, since older brokers can
 echo unfamiliar queue arguments. [4.4.2 replay provenance](../tests/integration/quorum-configuration/4.4.2/README.md#member-placement-tag-replay)
 

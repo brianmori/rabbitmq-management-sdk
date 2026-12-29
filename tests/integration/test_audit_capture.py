@@ -119,6 +119,276 @@ def _page(request: httpx2.Request, rows: list[dict[str, Any]]) -> dict[str, Any]
     }
 
 
+def test_supplement_recovers_placement_from_442_capture(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    fixture = Path(__file__).parent / "quorum-configuration/4.4.2/placement-tags.json"
+    replay = json.loads(fixture.read_bytes())
+    fields = ("policy", "operator_policy", "effective_policy_definition")
+    (full,) = replay["queues"]
+    cluster_row = {key: value for key, value in full.items() if key not in fields}
+    calls = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        calls.append(str(request.url.path))
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json=replay["definitions"])
+        rows = {"/api/queues": [cluster_row], "/api/exchanges": replay["exchanges"], "/api/queues/captured": [full]}
+        if request.url.path == "/api/queues/captured":
+            assert dict(request.url.params) == {"page": "1", "page_size": "100", "disable_stats": "true"}
+        return httpx2.Response(200, json=_page(request, rows[request.url.path]))
+
+    with _client(monkeypatch, handler) as client:
+        basic = client.collect_audit_capture()
+        assert calls == ["/api/definitions", "/api/queues", "/api/exchanges"]
+        (before,) = basic.to_auditor().topology.queues
+        assert before.quorum_member_placement_tag is not None
+        assert before.quorum_member_placement_tag.status is ConfigurationStatus.UNKNOWN
+        enriched = client.collect_audit_capture(supplement_queue_policies=True)
+
+    assert calls[3:] == [*calls[:3], "/api/queues/captured"]
+    basic.save(tmp_path / "basic.json")
+    assert "queue_policy_reads" not in json.loads((tmp_path / "basic.json").read_bytes())["manifest"]
+    path = tmp_path / "enriched.json"
+    enriched.save(path)
+    assert json.loads(path.read_bytes())["queues"] == [full]
+    saved = AuditCapture.load(path)
+    assert saved.manifest == enriched.manifest
+    assert saved.manifest.schema_version == 2
+    assert saved.manifest.queue_policy_reads is not None
+    (read,) = saved.manifest.queue_policy_reads
+    assert read.vhost == "captured" and read.disable_stats
+    assert read.listing.path == "/api/queues/{vhost}"
+    assert read.listing.started_at <= read.listing.finished_at
+    (source,) = read.supplemented
+    assert source.name == "configured" and source.fields == fields
+    for capture in (enriched, saved):
+        auditor = capture.to_auditor()
+        (queue,) = auditor.topology.queues
+        assert queue.quorum_member_placement_tag is not None
+        assert queue.quorum_member_placement_tag.value == "rack"
+        assert {item.policy_name for item in auditor.policy_inventory().selections if item.resource == queue.id} == {
+            "placement-regular",
+            "placement-operator",
+        }
+
+
+def _queue_row(name: str, vhost: str = "/", **fields: object) -> dict[str, Any]:
+    return _observed_queue(name, vhost, **fields).model_dump(mode="json", by_alias=True, exclude_unset=True)
+
+
+def test_supplement_pages_only_incomplete_vhosts_and_preserves_observations(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    vhost = "sales/%2F +λ?#"
+    complete = _queue_row("same", "skip", policy=None, operator_policy=None, effective_policy_definition={})
+    first = _queue_row("same", vhost, policy="", operator_policy=None, members=["a", "b"], leader="a")
+    second = _queue_row("second", vhost, policy=None, effective_policy_definition={"a": 1, "b": None})
+    root = _queue_row("same")
+    original = [first, complete, root, second]
+    secondary = {
+        "/api/queues/%2F": [_queue_row("same", policy=None, operator_policy="", effective_policy_definition=None)],
+        f"/api/queues/{quote(vhost, safe='')}": [
+            _queue_row("second", vhost, operator_policy="op", effective_policy_definition={"b": None, "a": 1}),
+            _queue_row(
+                "same",
+                vhost,
+                policy="winner",
+                effective_policy_definition={"custom": {"password": "never-save"}, "max_length": None},
+                node="other",
+                messages=8,
+            ),
+        ],
+    }
+    requests = []
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        path = request.url.raw_path.partition(b"?")[0].decode()
+        if path == "/api/definitions":
+            return httpx2.Response(200, json={"vhosts": []})
+        if path in {"/api/queues", "/api/exchanges"}:
+            assert "disable_stats" not in request.url.params
+            return httpx2.Response(200, json=_page(request, original if path == "/api/queues" else []))
+        requests.append((path, request.url.params["page"]))
+        assert request.url.params["disable_stats"] == "true" and request.url.params["page_size"] == "1"
+        return httpx2.Response(200, json=_page(request, secondary[path]))
+
+    with _client(monkeypatch, handler) as client:
+        capture = client.collect_audit_capture(page_size=1, supplement_queue_policies=True)
+    root_path, team_path = secondary
+    assert requests == [(root_path, "1"), (team_path, "1"), (team_path, "2")]
+    assert capture.manifest.queue_policy_reads is not None
+    root_read, team_read = capture.manifest.queue_policy_reads
+    assert [root_read.vhost, team_read.vhost] == ["/", vhost]
+    assert [page.page for page in team_read.listing.pages] == [1, 2]
+    assert {row.name: row.fields for row in team_read.supplemented} == {
+        "same": ("policy", "effective_policy_definition"),
+        "second": ("operator_policy",),
+    }
+    assert root_read.supplemented[0].fields == ("policy", "effective_policy_definition")
+    path = tmp_path / "supplemented.json"
+    capture.save(path)
+    assert "never-save" not in path.read_text()
+    merged, unchanged, default, other = json.loads(path.read_bytes())["queues"]
+    assert merged == {
+        **first,
+        "policy": "winner",
+        "effective_policy_definition": {"custom": {"password": "[redacted 1]"}, "max_length": None},
+    }
+    assert unchanged == complete
+    assert default == {**root, "policy": None, "effective_policy_definition": None}
+    assert other == {**second, "operator_policy": "op"}
+    copy = tmp_path / "copy.json"
+    AuditCapture.load(path).save(copy)
+    assert json.loads(copy.read_bytes()) == json.loads(path.read_bytes())
+
+
+@pytest.mark.parametrize("complete", [True, False])
+def test_supplement_without_new_evidence(monkeypatch: pytest.MonkeyPatch, tmp_path: Path, complete: bool) -> None:
+    fields: dict[str, Any] = (
+        {"policy": None, "operator_policy": None, "effective_policy_definition": {}} if complete else {}
+    )
+    rows = [_queue_row("work", **fields)]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json={"vhosts": []})
+        if request.url.path not in {"/api/queues", "/api/exchanges"}:
+            assert not complete
+        return httpx2.Response(200, json=_page(request, [] if request.url.path == "/api/exchanges" else rows))
+
+    path = tmp_path / "capture.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture(supplement_queue_policies=True).save(path)
+    assert json.loads(path.read_bytes())["queues"] == rows
+    reads = AuditCapture.load(path).manifest.queue_policy_reads
+    assert reads is not None and len(reads) == (0 if complete else 1)
+    assert all(not read.supplemented for read in reads)
+
+
+@pytest.mark.parametrize(
+    ("primary", "secondary"),
+    [
+        ({"policy": None}, {"policy": "sensitive-value"}),
+        ({"operator_policy": "sensitive-value"}, {"operator_policy": None}),
+        ({"effective_policy_definition": None}, {"effective_policy_definition": {}}),
+        ({"effective_policy_definition": {}}, {"effective_policy_definition": {"max-length": 1}}),
+        ({"effective_policy_definition": {"custom": True}}, {"effective_policy_definition": {"custom": 1}}),
+        ({}, {"type": "classic", "arguments": {"x-queue-type": "classic"}}),
+        ({}, {"durable": False}),
+        ({}, {"exclusive": True}),
+        ({}, {"name": "different"}),
+        ({}, {"vhost": "other"}),
+    ],
+)
+def test_supplement_rejects_conflicts(
+    monkeypatch: pytest.MonkeyPatch, primary: dict[str, object], secondary: dict[str, object]
+) -> None:
+    row = _queue_row("sensitive-queue")
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json={"vhosts": []})
+        fields = primary if request.url.path == "/api/queues" else secondary
+        rows = [] if request.url.path == "/api/exchanges" else [row | fields]
+        return httpx2.Response(200, json=_page(request, rows))
+
+    with (
+        _client(monkeypatch, handler) as client,
+        pytest.raises(AuditCaptureError, match=r"Conflicting|Inconsistent") as err,
+    ):
+        client.collect_audit_capture(supplement_queue_policies=True)
+    assert "sensitive" not in "".join(traceback.format_exception(err.value))
+
+
+@pytest.mark.parametrize("fault", ["missing", "extra", "duplicate", "denied", "invalid", "counts"])
+def test_supplement_fails_closed_on_incomplete_listings(monkeypatch: pytest.MonkeyPatch, fault: str) -> None:
+    rows = [_queue_row("one"), _queue_row("two")]
+
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json={"vhosts": []})
+        if request.url.path in {"/api/queues", "/api/exchanges"}:
+            return httpx2.Response(200, json=_page(request, rows if request.url.path == "/api/queues" else []))
+        if fault == "missing":
+            return httpx2.Response(200, json=_page(request, rows[:1]))
+        if fault == "extra":
+            return httpx2.Response(200, json=_page(request, [*rows, _queue_row("other")]))
+        page = _page(request, rows)
+        if page["page"] == 2:
+            if fault == "denied":
+                return httpx2.Response(403, json={"reason": "sensitive-body"})
+            if fault == "duplicate":
+                page["items"] = rows[:1]
+            if fault == "invalid":
+                page["items"] = [{"secret": "sensitive-body"}]
+            if fault == "counts":
+                page["total_count"] += 1
+        return httpx2.Response(200, json=page)
+
+    with _client(monkeypatch, handler) as client, pytest.raises(AuditCaptureError, match=r"identities|page 2") as err:
+        client.collect_audit_capture(page_size=1, supplement_queue_policies=True)
+    assert err.value.__context__ is None
+    assert "sensitive-body" not in "".join(traceback.format_exception(err.value))
+    if fault not in {"missing", "extra"}:
+        assert "/api/queues/{vhost} page 2" in str(err.value)
+
+
+@pytest.mark.parametrize("invalid", [1, "false", None])
+def test_supplement_requires_explicit_boolean(monkeypatch: pytest.MonkeyPatch, invalid: object) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        pytest.fail(f"Unexpected request to {request.url.path}")
+
+    with _client(monkeypatch, handler) as client, pytest.raises(AuditCaptureError, match="boolean"):
+        client.collect_audit_capture(supplement_queue_policies=invalid)  # type: ignore[arg-type]
+
+
+def test_replay_validates_queue_policy_provenance(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    def handler(request: httpx2.Request) -> httpx2.Response:
+        if request.url.path == "/api/definitions":
+            return httpx2.Response(200, json={"vhosts": []})
+        if request.url.path == "/api/exchanges":
+            return httpx2.Response(200, json=_page(request, []))
+        row = _queue_row("work") if request.url.path == "/api/queues" else _queue_row("work", policy=None)
+        return httpx2.Response(200, json=_page(request, [row]))
+
+    path = tmp_path / "valid.json"
+    with _client(monkeypatch, handler) as client:
+        client.collect_audit_capture(supplement_queue_policies=True).save(path)
+    bundle = json.loads(path.read_bytes())
+    manifest = bundle["manifest"]
+    (read,) = manifest["queue_policy_reads"]
+    (source,) = read["supplemented"]
+    changed = tmp_path / "changed.json"
+
+    def reject(**changes: object) -> None:
+        altered = {**bundle, "manifest": manifest | changes}
+        changed.write_text(json.dumps(altered), encoding="utf-8")
+        with pytest.raises(AuditCaptureError) as error:
+            AuditCapture.load(changed)
+        assert error.value.__context__ is None
+        assert "sensitive-value" not in "".join(traceback.format_exception(error.value))
+
+    reject(schema_version=1)
+    reject(schema_version=3)
+    reject(queue_policy_reads=None)
+    reject(queue_policy_reads=[])
+    reject(queue_policy_reads=[read, read])
+    listing = read["listing"]
+    (page,) = listing["pages"]
+    for edit in (
+        {"vhost": "sensitive-value"},
+        {"disable_stats": False},
+        {"listing": {**listing, "path": "/api/queues"}},
+        {"listing": {**listing, "finished_at": "2000-01-01T00:00:00Z"}},
+        {"listing": {**listing, "pages": [{**page, "item_count": 0}]}},
+        {"supplemented": [source, source]},
+        {"supplemented": [{**source, "name": "sensitive-value"}]},
+        {"supplemented": [{**source, "fields": ["arguments"]}]},
+        {"supplemented": [{**source, "fields": ["policy", "policy"]}]},
+        {"supplemented": [{**source, "fields": ["operator_policy"]}]},
+    ):
+        reject(queue_policy_reads=[read | edit])
+
+
 def test_capture_and_replay_strip_quorum_stats_but_preserve_configuration(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
