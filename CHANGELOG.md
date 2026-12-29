@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Opt into `collect_audit_capture(supplement_queue_policies=True)` to fill
+  missing queue policy fields from paginated vhost listings. Version 2
+  captures record the extra reads and field sources. Default captures
+  continue to use version 1.
+
 ### Fixed
 
 - Prevent dead-letter arguments and policies on streams from creating false

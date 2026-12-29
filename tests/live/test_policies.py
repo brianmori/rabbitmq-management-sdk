@@ -270,6 +270,49 @@ def test_fractional_tie_consequences_compare_broker_declarations_and_replay_sele
 
 
 @pytest.mark.live
+def test_supplemented_queue_policies_survive_replay(
+    live_client: RabbitMQClient, live_vhost: str, tmp_path: Path
+) -> None:
+    live_client.policies.create(
+        "work-limit",
+        PolicyRequest(
+            pattern="^work", priority=1, apply_to=PolicyApplyTo.QUEUES, definition=PolicyDefinition(max_length=10)
+        ),
+    )
+    live_client.operator_policies.create(
+        "work-cap",
+        OperatorPolicyRequest(
+            pattern="^work",
+            priority=1,
+            apply_to=OperatorPolicyApplyTo.QUEUES,
+            definition=PolicyDefinition(max_length=5),
+        ),
+    )
+    for name in ("work-a", "work-b"):
+        live_client.queues.create(name, QueueRequest(arguments=QuorumQueueRequest()))
+
+    path = tmp_path / "supplemented.json"
+    live_client.collect_audit_capture(page_size=1, supplement_queue_policies=True).save(path)
+    capture = AuditCapture.load(path)
+    assert capture.manifest.schema_version == 2
+    auditor = capture.to_auditor()
+    assert {
+        (row.resource.name, row.kind): row.policy_name
+        for row in auditor.policy_inventory().selections
+        if row.resource.vhost == live_vhost and row.resource.name in {"work-a", "work-b"}
+    } == {
+        (name, kind): policy
+        for name in ("work-a", "work-b")
+        for kind, policy in ((PolicyKind.REGULAR, "work-limit"), (PolicyKind.OPERATOR, "work-cap"))
+    }
+    assert {
+        row.queue.name: row.configuration.max_length.value
+        for row in auditor.queue_limits()
+        if row.queue.vhost == live_vhost
+    } == {"work-a": 5, "work-b": 5}
+
+
+@pytest.mark.live
 def test_stream_ignores_mixed_queue_policies_in_definitions_only_audit(
     live_client: RabbitMQClient, live_vhost: str
 ) -> None:

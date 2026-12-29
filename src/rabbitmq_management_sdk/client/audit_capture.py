@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import json
 import os
+from collections import defaultdict
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
 from tempfile import NamedTemporaryFile
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Final, Literal
 
-from pydantic import AwareDatetime, ConfigDict, field_validator
+from pydantic import AwareDatetime, ConfigDict, Field, StrictBool, field_validator, model_validator
 
 from rabbitmq_management_sdk.client._capture_sanitization import CaptureSanitizer
 from rabbitmq_management_sdk.client.cluster_auditor import ClusterAuditor
@@ -28,6 +29,7 @@ from rabbitmq_management_sdk.resources.base import RabbitMQBase
 from rabbitmq_management_sdk.resources.v4.admin.schemas.export_response import ClusterDefinitionsResponse
 from rabbitmq_management_sdk.resources.v4.exchanges.schemas.exchange_response import ExchangeResponse
 from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
+from rabbitmq_management_sdk.topology.policy_routes import _policy_selection_captured
 from rabbitmq_management_sdk.topology.queue_configuration import captured_broker_versions
 
 if TYPE_CHECKING:
@@ -40,8 +42,12 @@ if TYPE_CHECKING:
     from rabbitmq_management_sdk.topology.models import QuorumPlacementDefault
 
 _MAX_PAGE_SIZE = 500
-type _Endpoint = Literal["/api/definitions", "/api/queues", "/api/exchanges"]
+type _Endpoint = Literal["/api/definitions", "/api/queues", "/api/exchanges", "/api/queues/{vhost}"]
 type _Resource = QueueResponse | ExchangeResponse
+type _PolicyField = Literal["policy", "operator_policy", "effective_policy_definition"]
+_POLICY_FIELDS: tuple[_PolicyField, ...] = ("policy", "operator_policy", "effective_policy_definition")
+_VHOST_QUEUES: Final = "/api/queues/{vhost}"
+_POLICY_READS_VERSION: Final = 2
 
 
 class AuditCaptureRead(RabbitMQBase):
@@ -74,12 +80,32 @@ class AuditCaptureListing(AuditCaptureRead):
     pages: tuple[AuditCapturePage, ...]
 
 
+class AuditCaptureQueuePolicyFields(RabbitMQBase):
+    """Queue name and fields supplied by a supplemental vhost read."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+    fields: tuple[_PolicyField, ...] = Field(min_length=1, max_length=3)
+
+
+class AuditCaptureQueuePolicyRead(RabbitMQBase):
+    """One vhost listing and its contributions to the cluster queue rows."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vhost: str
+    disable_stats: StrictBool
+    listing: AuditCaptureListing
+    supplemented: tuple[AuditCaptureQueuePolicyFields, ...]
+
+
 class AuditCaptureManifest(RabbitMQBase):
     """Provenance for one completed capture, without connection credentials."""
 
     model_config = ConfigDict(extra="forbid")
 
-    schema_version: Literal[1]
+    schema_version: Literal[1, 2]
     scope: Literal["cluster"]
     cluster_id: str | None
     cluster_name: str | None
@@ -88,6 +114,9 @@ class AuditCaptureManifest(RabbitMQBase):
     definitions: AuditCaptureRead
     queues: AuditCaptureListing
     exchanges: AuditCaptureListing
+    queue_policy_reads: tuple[AuditCaptureQueuePolicyRead, ...] | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
 
     @field_validator("schema_version", mode="before")
     @classmethod
@@ -95,6 +124,12 @@ class AuditCaptureManifest(RabbitMQBase):
         if type(value) is not int:
             raise ValueError("schema_version must be an integer")
         return value
+
+    @model_validator(mode="after")
+    def _check_policy_read_version(self) -> AuditCaptureManifest:
+        if (self.schema_version == _POLICY_READS_VERSION) != (self.queue_policy_reads is not None):
+            raise ValueError("Only version 2 captures require queue_policy_reads")
+        return self
 
 
 class _Bundle(RabbitMQBase):
@@ -141,6 +176,8 @@ def _check_provenance(bundle: _Bundle) -> None:
         case None:
             if manifest.broker_version is not None:
                 raise AuditCaptureError("Audit capture manifest is missing the broker version source")
+    if manifest.queue_policy_reads is not None:
+        _check_queue_policy_reads(manifest.queue_policy_reads, bundle.queues, manifest.queues.requested_page_size)
 
 
 def _check_listing(path: _Endpoint, listing: AuditCaptureListing, items: Collection[_Resource]) -> None:
@@ -205,6 +242,118 @@ def _list_resources[T: _Resource](
     raise AuditCaptureError(failure)
 
 
+def _has_policy_field(queue: QueueResponse, field: _PolicyField) -> bool:
+    """A null is explicit evidence. Empty selector names are unavailable."""
+    if field == "effective_policy_definition":
+        return field in queue.model_fields_set
+    return _policy_selection_captured(queue, field)
+
+
+def _index_queue_policies(
+    queues: tuple[QueueResponse, ...],
+) -> tuple[dict[str, dict[str, QueueResponse]], set[str]]:
+    """Group the validated cluster listing and identify vhosts with evidence gaps."""
+    by_vhost: dict[str, dict[str, QueueResponse]] = defaultdict(dict)
+    incomplete = set()
+    for queue in queues:
+        by_vhost[queue.vhost][queue.name] = queue
+        if not all(_has_policy_field(queue, field) for field in _POLICY_FIELDS):
+            incomplete.add(queue.vhost)
+    return by_vhost, incomplete
+
+
+def _check_queue_policy_reads(
+    reads: tuple[AuditCaptureQueuePolicyRead, ...], queues: tuple[QueueResponse, ...], page_size: int
+) -> None:
+    by_vhost, incomplete = _index_queue_policies(queues)
+    seen: set[str] = set()
+    for read in reads:
+        if read.vhost in seen or read.vhost not in by_vhost or not read.disable_stats:
+            raise AuditCaptureError("Invalid vhost queue policy read")
+        seen.add(read.vhost)
+        rows = by_vhost[read.vhost]
+        listing = read.listing
+        _check_listing(_VHOST_QUEUES, listing, rows.values())
+        if listing.requested_page_size != page_size or listing.finished_at < listing.started_at:
+            raise AuditCaptureError("Invalid vhost queue policy listing evidence")
+        if not read.supplemented and read.vhost not in incomplete:
+            raise AuditCaptureError("Unexpected vhost queue policy read")
+        names: set[str] = set()
+        for contribution in read.supplemented:
+            row = rows.get(contribution.name)
+            if (
+                row is None
+                or contribution.name in names
+                or len(set(contribution.fields)) != len(contribution.fields)
+                or not all(_has_policy_field(row, field) for field in contribution.fields)
+            ):
+                raise AuditCaptureError("Invalid supplemented queue policy fields")
+            names.add(contribution.name)
+    if incomplete - seen:
+        raise AuditCaptureError("Missing vhost queue policy read")
+
+
+def _merge_queue_policy_fields(
+    primary: QueueResponse, supplemental: QueueResponse
+) -> tuple[QueueResponse, tuple[_PolicyField, ...]]:
+    """Fill field-level gaps without replacing the cluster observation or combining maps."""
+    if (
+        primary.type != supplemental.type
+        or primary.arguments.queue_type != supplemental.arguments.queue_type
+        or primary.durable != supplemental.durable
+        or primary.auto_delete != supplemental.auto_delete
+        or (
+            primary.exclusive is not None
+            and supplemental.exclusive is not None
+            and primary.exclusive != supplemental.exclusive
+        )
+    ):
+        raise AuditCaptureError("Inconsistent queue declarations between cluster and vhost listings")
+    original = primary.model_dump(by_alias=True, exclude_unset=True)
+    extra = supplemental.model_dump(by_alias=True, exclude_unset=True, include=set[str](_POLICY_FIELDS))
+    added: list[_PolicyField] = []
+    for field in _POLICY_FIELDS:
+        if not _has_policy_field(supplemental, field):
+            continue
+        if not _has_policy_field(primary, field):
+            original[field] = extra[field]
+            added.append(field)
+            continue
+        # Compare literal JSON types (including true versus 1) independently of map order.
+        if json.dumps(original[field], sort_keys=True) != json.dumps(extra[field], sort_keys=True):
+            raise AuditCaptureError(f"Conflicting {field} between cluster and vhost queue listings")
+    if not added:
+        return primary, ()
+    return QueueResponse.model_validate(original), tuple(added)
+
+
+def _supplement_queue_policies(
+    manager: QueueManager, queues: tuple[QueueResponse, ...], page_size: int
+) -> tuple[tuple[QueueResponse, ...], tuple[AuditCaptureQueuePolicyRead, ...]]:
+    by_vhost, needed = _index_queue_policies(queues)
+    if not needed:
+        return queues, ()
+    reads = []
+    for vhost in sorted(needed):
+        rows, listing = _list_resources(
+            partial(manager._for_vhost(vhost).list_page_by_vhost, disable_stats=True), _VHOST_QUEUES, page_size
+        )
+        primary = by_vhost[vhost]
+        if len(rows) != len(primary) or any(row.vhost != vhost or row.name not in primary for row in rows):
+            raise AuditCaptureError("Inconsistent queue identities between cluster and vhost listings")
+        supplemented = []
+        for row in rows:
+            primary[row.name], fields = _merge_queue_policy_fields(primary[row.name], row)
+            if fields:
+                supplemented.append(AuditCaptureQueuePolicyFields(name=row.name, fields=fields))
+        reads.append(
+            AuditCaptureQueuePolicyRead(
+                vhost=vhost, disable_stats=True, listing=listing, supplemented=tuple(supplemented)
+            )
+        )
+    return tuple(by_vhost[queue.vhost][queue.name] for queue in queues), tuple(reads)
+
+
 def _sanitize(bundle: _Bundle) -> _Bundle:
     try:
         sanitizer = CaptureSanitizer(bundle)
@@ -240,11 +389,14 @@ class AuditCapture:
         exchanges: ExchangeManager,
         *,
         page_size: int,
+        supplement_queue_policies: bool,
         overview_version: str | None,
         overview_cluster_name: str | None,
     ) -> AuditCapture:
         if type(page_size) is not int or not 1 <= page_size <= _MAX_PAGE_SIZE:
             raise AuditCaptureError(f"Capture page_size must be an integer from 1 to {_MAX_PAGE_SIZE}")
+        if type(supplement_queue_policies) is not bool:
+            raise AuditCaptureError("supplement_queue_policies must be a boolean")
         started_at = datetime.now(UTC)
         definitions = _read(admin.export_definitions, "/api/definitions")
         definitions_version = _definitions_version(definitions)
@@ -255,6 +407,13 @@ class AuditCapture:
         )
         queue_rows, queue_read = _list_resources(queues.list_page, "/api/queues", page_size)
         exchange_rows, exchange_read = _list_resources(exchanges.list_page, "/api/exchanges", page_size)
+        policy_reads = None
+        if supplement_queue_policies:
+            # Validation and encoding errors can include the original observation.
+            with suppress(TypeError, ValueError, RecursionError):
+                queue_rows, policy_reads = _supplement_queue_policies(queues, queue_rows, page_size)
+            if policy_reads is None:
+                raise AuditCaptureError("Could not supplement queue policy observations")
         broker_version = definitions_version or overview_version
         broker_version_source: Literal["definitions", "overview"] | None = None
         if definitions_version:
@@ -267,7 +426,7 @@ class AuditCapture:
         if cluster_name is None:
             cluster_name = overview_cluster_name
         manifest = AuditCaptureManifest(
-            schema_version=1,
+            schema_version=_POLICY_READS_VERSION if supplement_queue_policies else 1,
             scope="cluster",
             cluster_id=definitions.internal_cluster_id,
             cluster_name=cluster_name,
@@ -276,6 +435,7 @@ class AuditCapture:
             definitions=definitions_read,
             queues=queue_read,
             exchanges=exchange_read,
+            queue_policy_reads=policy_reads,
         )
         bundle = _Bundle(manifest=manifest, definitions=definitions, queues=queue_rows, exchanges=exchange_rows)
         return cls(_sanitize(bundle))
@@ -318,7 +478,7 @@ class AuditCapture:
 
     @classmethod
     def load(cls, path: Path) -> AuditCapture:
-        """Open a version 1 bundle and validate the manifest and paired acquisition evidence.
+        """Open a version 1 or 2 bundle and validate the manifest and acquisition evidence.
 
         Raises:
             AuditCaptureError: If the file cannot be read or has an invalid
@@ -336,7 +496,7 @@ class AuditCapture:
             _check_listing("/api/queues", bundle.manifest.queues, bundle.queues)
             _check_listing("/api/exchanges", bundle.manifest.exchanges, bundle.exchanges)
             return cls(_sanitize(bundle))
-        raise AuditCaptureError("Could not load audit capture (expected a version 1 bundle)")
+        raise AuditCaptureError("Could not load audit capture (expected a version 1 bundle or a version 2 bundle)")
 
     def to_auditor(
         self,

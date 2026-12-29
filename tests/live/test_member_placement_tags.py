@@ -30,7 +30,6 @@ if TYPE_CHECKING:
     from tests.shared.live_broker import ManagementAPI
 
     from rabbitmq_management_sdk import RabbitMQClient
-    from rabbitmq_management_sdk.resources.v4.queues.schemas.queue_response import QueueResponse
 
 pytestmark = pytest.mark.live
 
@@ -135,9 +134,13 @@ def test_member_placement_tag_policy_and_capture_round_trip(
     assert queue.effective_policy_definition.member_placement_tag == "rack"
 
     path = tmp_path / "capture.json"
-    live_client.collect_audit_capture().save(path)
+    live_client.collect_audit_capture(supplement_queue_policies=True).save(path)
     loaded = AuditCapture.load(path)
-    definitions = loaded.to_auditor().definitions
+    auditor = loaded.to_auditor()
+    (node,) = (row for row in auditor.topology.queues if row.id.vhost == live_vhost)
+    assert node.quorum_member_placement_tag is not None
+    assert node.quorum_member_placement_tag.value == "rack"
+    definitions = auditor.definitions
     (declared,) = (row for row in definitions.queues if row.vhost == live_vhost)
     (regular,) = (row for row in definitions.policies if row.vhost == live_vhost)
     (operator,) = (
@@ -151,16 +154,18 @@ def test_member_placement_tag_policy_and_capture_round_trip(
     captured = json.loads(path.read_text(encoding="utf-8"))
     (observation,) = (row for row in captured["queues"] if row["vhost"] == live_vhost)
     assert observation["arguments"]["x-member-placement-tag"] == "az"
+    assert observation["policy"] == "placement-regular"
+    assert observation["operator_policy"] == "placement-operator"
+    assert observation["effective_policy_definition"]["member-placement-tag"] == "rack"
     assert all(row["password_hash"] == "[redacted]" for row in captured["definitions"]["users"])
     output = os.getenv("RABBIT_PLACEMENT_TAG_EVIDENCE_DIR")
     if output:
-        _save_placement_replay(Path(output) / "placement-tags.json", captured, queue)
+        _save_placement_replay(Path(output) / "placement-tags.json", captured, live_vhost)
 
 
-def _save_placement_replay(path: Path, captured: dict[str, Any], queue_with_policy: QueueResponse) -> None:
-    """Project one vhost and include policy fields from its no-statistics listing."""
+def _save_placement_replay(path: Path, captured: dict[str, Any], vhost: str) -> None:
+    """Project one vhost from the supplemented capture."""
     definitions = captured["definitions"]
-    vhost = queue_with_policy.vhost
     vhost_name = "captured"
     projection = {
         key: [{**row, "vhost": vhost_name} for row in definitions[key] if row["vhost"] == vhost]
@@ -171,14 +176,6 @@ def _save_placement_replay(path: Path, captured: dict[str, Any], queue_with_poli
     node_name = "rabbit@captured-node"
     assert queue["leader"] == node and queue["members"] == queue["online"] == [node]
     queue.update(node=node_name, leader=node_name, members=[node_name], online=[node_name])
-    queue.update(
-        queue_with_policy.model_dump(
-            mode="json",
-            by_alias=True,
-            exclude_unset=True,
-            include={"policy", "operator_policy", "effective_policy_definition"},
-        )
-    )
     exchanges = [{**row, "vhost": vhost_name} for row in captured["exchanges"] if row["vhost"] == vhost]
     replay = {
         "definitions": {

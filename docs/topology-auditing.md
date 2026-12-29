@@ -83,6 +83,8 @@ if report.structural_cycles.truncated:
 The `with` block closes the client's HTTP connections. `ClusterAuditor` then
 works with the captured values offline. To save the inputs and acquisition
 manifest, see [Collect, save, and replay an audit capture](capture-contract.md#collect-save-and-replay-an-audit-capture).
+For incomplete queue policy fields, the collector can
+[read the affected vhosts](capture-contract.md#supplement-missing-queue-policies).
 A cycle limit
 bounds the output, not the time taken; see
 [Keep cycle searches bounded](#keep-cycle-searches-bounded).
@@ -268,6 +270,7 @@ pagination, publication, sanitization, and audit replay with saved evidence.
 
 | Facade methods / report fields | Evidence needed | Limits and uncertainty | Implementation and focused tests |
 | --- | --- | --- | --- |
+| `RabbitMQClient.collect_audit_capture(supplement_queue_policies=True)` | Cluster observations and matching vhost queue pages | Fills unavailable selectors and omitted effective definitions. Additional reads extend the capture window. | [Collector](../src/rabbitmq_management_sdk/client/audit_capture.py), [replay tests](../tests/integration/test_audit_capture.py), [live policies](../tests/live/test_policies.py), [live placement](../tests/live/test_member_placement_tags.py) |
 | `structural_cycles`, `message_loop_candidates`; also SCC methods | Contained route nodes/edges; policy and locality evidence when those determine edges | Dangling hops excluded; caps may truncate; candidates are not proven runtime loops | [Cycles](../src/rabbitmq_management_sdk/topology/cycles.py), [cycle tests](../tests/unit/test_cycles.py) |
 | `black_hole_exchanges`, `unreachable_internal_exchanges`, `queues_without_declared_ingress`, `dangling_edges` | Declared endpoints and captured edges | Degree-only facts; default exchange and dangling-endpoint rules differ from contextual routing | [Reachability](../src/rabbitmq_management_sdk/topology/reachability.py), [degree tests](../tests/unit/test_reachability.py), [model tests](../tests/unit/test_models.py) |
 | `direct_dependencies(resource)`, `direct_dependency_inventory` | Captured bindings, resolved DLX and alternate routes, and fixed, confirmed-local shovel endpoints | Direct references only. Missing target nodes are retained. Implicit default-exchange bindings are outside the inventory. | [Dependency analysis](../src/rabbitmq_management_sdk/topology/dependencies.py), [unit tests](../tests/unit/test_direct_dependencies.py), [4.2 and 4.3 captures](../tests/integration/test_direct_dependency_captures.py) |
