@@ -1064,7 +1064,7 @@ wheels = [
 
 [[package]]
 name = "rabbitmq-management-sdk"
-version = "0.10.0"
+version = "0.11.0"
 source = { editable = "." }
 dependencies = [
     { name = "httpx2" },
@@ -1084,8 +1084,8 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "httpx2", specifier = ">=2.18,<3.0.0" },
-    { name = "pydantic", specifier = ">=2.14,<3.0.0" },
+    { name = "httpx2", specifier = ">=2.18.0,<3.0.0" },
+    { name = "pydantic", specifier = ">=2.14.0,<3.0.0" },
     { name = "typing-extensions", specifier = ">=4.16.0,<5.0.0" },
 ]
 
